@@ -314,7 +314,7 @@ add_action( 'wp_footer', 'chilly_checkout_marker' );
  * Test2 host only; live never publishes from this path.
  */
 function chilly_catalogue_host_ok(): bool {
-	$host = isset( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
+	$host = wp_parse_url( home_url(), PHP_URL_HOST );
 	return 'test2.blackbyte.net' === $host;
 }
 
@@ -333,7 +333,13 @@ function chilly_ensure_woocommerce(): void {
 	require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	$skin     = new Automatic_Upgrader_Skin();
 	$upgrader = new Plugin_Upgrader( $skin );
-	$result   = $upgrader->install( 'https://downloads.wordpress.org/plugin/woocommerce.latest-stable.zip' );
+	$zip_url  = 'https://downloads.wordpress.org/plugin/woocommerce.11.3.2.zip';
+	$zip_file = download_url( $zip_url, 120 );
+	$expected = 'fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455';
+	if ( is_wp_error( $zip_file ) || ! hash_equals( $expected, (string) hash_file( 'sha256', $zip_file ) ) ) {
+		return; // Pinned version + checksum mismatch: never install.
+	}
+	$result = $upgrader->install( $zip_file );
 	if ( true === $result ) {
 		activate_plugin( 'woocommerce/woocommerce.php' );
 	}
@@ -412,6 +418,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		$product->set_name( $pkg->name );
 		$product->set_status( 'draft' );
 		$product->set_virtual( true );
+		$product->set_catalog_visibility( 'hidden' ); // Dry-run: not purchasable.
 		$product->set_sku( $pkg->packageCode );
 		$product->set_regular_price( $pkg->priceDecimal() );
 		$product->set_price( $pkg->priceDecimal() );
@@ -468,6 +475,10 @@ function chilly_esimaccess_sync(): void {
 	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' ) ) {
 		return;
 	}
+	if ( get_transient( 'chilly_catalogue_sync_lock' ) ) {
+		return; // Single writer: concurrent loads never race upserts.
+	}
+	set_transient( 'chilly_catalogue_sync_lock', 1, 300 );
 	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
 	$fetched  = chilly_esimaccess_rows();
 	$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
@@ -485,8 +496,9 @@ function chilly_esimaccess_sync(): void {
 			$done++;
 		}
 	}
-	$index += count( $batch );
-	$complete = $index >= $total;
+	$failures = count( $batch ) - $done;
+	$index   += count( $batch );
+	$complete = $index >= $total && 0 === $failures;
 	if ( $complete ) {
 		// Real catalogue exists: retire the staging test product.
 		$test_id = (int) get_option( 'chilly_test_product_seeded', 0 );
@@ -497,17 +509,26 @@ function chilly_esimaccess_sync(): void {
 	update_option(
 		'chilly_catalogue_sync_v1',
 		array(
-			'state'     => $complete ? 'complete' : 'importing',
+			'state'     => $complete ? 'complete' : ( $failures > 0 && $index >= $total ? 'failed' : 'importing' ),
 			'index'     => $index,
 			'total'     => $total,
 			'rejected'  => $result['rejected'],
 			'source'    => $fetched['source'],
 			'woo'       => class_exists( 'WooCommerce' ) ? 1 : 0,
-			'published' => $index,
+			'published' => $done,
 		)
 	);
 }
 add_action( 'init', 'chilly_esimaccess_sync', 50 );
+
+/** Dry-run enforcement: supplier products are never purchasable. */
+function chilly_catalogue_not_purchasable( bool $purchasable, $product ): bool {
+	if ( $product instanceof WC_Product && 'esimaccess' === $product->get_meta( '_chilly_supplier' ) ) {
+		return false;
+	}
+	return $purchasable;
+}
+add_filter( 'woocommerce_is_purchasable', 'chilly_catalogue_not_purchasable', 10, 2 );
 
 /** Catalogue marker for smoke; unknown renders fail values, never PASS. */
 function chilly_catalogue_marker(): void {
