@@ -37,3 +37,26 @@ class T(unittest.TestCase):
         self.assertIn("_chilly_fup", THEME)
 if __name__ == "__main__":
     unittest.main()
+import shutil, subprocess
+class Behaviour(unittest.TestCase):
+    def test_engine_behaviour(self):
+        php = shutil.which("php") or str(pathlib.Path.home()/"workspace/tools/bin/php")
+        code = r'''
+require "wp-content/plugins/example-hello-v2/src/EsimAccessCatalogue.php";
+use ChillyLean\EsimAccessCatalogue;
+$row = ["packageCode"=>"AA1","slug"=>"AA_1_7","name"=>"A 1GB","locationCode"=>"AA","locationName"=>"Aland","volume"=>1073741824,"duration"=>7,"durationUnit"=>"DAY","retailPrice"=>35000,"currencyCode"=>"USD","speed"=>"4G","fupPolicy"=>"","operators"=>["Op"]];
+$rows = [$row, $row, array_merge($row,["packageCode"=>"AA2","slug"=>"","retailPrice"=>20000]), array_merge($row,["packageCode"=>"AA3","slug"=>"AA_3","retailPrice"=>10000])];
+$r = EsimAccessCatalogue::validate($rows);
+assert(count($r["valid"])===2 && $r["rejected"]===2);
+$sel = EsimAccessCatalogue::selectPerDestination($r["valid"],1);
+assert($sel[0]->packageCode==="AA3");
+assert($sel[0]->priceDecimal()==="1.00");
+assert($sel[0]->dataLabel()==="1 GB");
+$fp = $sel[0]->finePrint();
+assert(!isset($fp["_chilly_fup"]));
+assert(EsimAccessCatalogue::sign("1","r","a","{}","s")===hash_hmac("sha256","1ra{}","s"));
+echo "behaviour OK";
+'''
+        out = subprocess.run([php,"-d","zend.assertions=1","-d","assert.exception=1","-r",code],cwd=ROOT,capture_output=True,text=True)
+        self.assertEqual(out.returncode,0,out.stderr)
+        self.assertIn("behaviour OK",out.stdout)
