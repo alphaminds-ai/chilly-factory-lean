@@ -60,6 +60,12 @@ try {
     const dbProof = await page.evaluate(() => document.querySelector("[data-db-proof]")?.dataset || null);
     if (!dbProof || dbProof.debitsOk !== "10" || dbProof.balance !== "0" || dbProof.orders !== "1" || dbProof.ledger !== "0")
       throw new Error(`Smoke ${view.name}: dbProof ${JSON.stringify(dbProof)}`);
+    const supplier = await page.evaluate(() => document.querySelector("[data-supplier-import]")?.dataset || null);
+    if (!supplier || Number(supplier.imported) < 1 || supplier.rejected !== "2" || supplier.dryRun !== "1" || Number(supplier.drafts) < 1)
+      throw new Error(`Smoke ${view.name}: supplierImport ${JSON.stringify(supplier)}`);
+    const checkout = await page.evaluate(() => document.querySelector("[data-checkout-dry-run]")?.dataset || null);
+    if (!checkout || checkout.orders !== "1" || checkout.replayOrders !== "1" || checkout.balance !== "7500" || checkout.ledger !== "7500" || checkout.state !== "dry_run_complete" || checkout.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: checkoutDryRun ${JSON.stringify(checkout)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
