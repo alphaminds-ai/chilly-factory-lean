@@ -1,0 +1,4 @@
+:root{--chilly-bg:#ffffff;--chilly-fg:#111827;--chilly-accent:#0066cc;--chilly-radius:12px;--chilly-space:16px}
+@media (prefers-color-scheme: dark){:root{--chilly-bg:#0b1220;--chilly-fg:#f9fafb;--chilly-accent:#66aaff}}
+.chilly-card{background:var(--chilly-bg);color:var(--chilly-fg);border-radius:var(--chilly-radius);padding:var(--chilly-space);max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.chilly-card a{color:var(--chilly-accent)}
