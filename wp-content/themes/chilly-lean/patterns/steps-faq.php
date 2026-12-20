@@ -1,0 +1,9 @@
+<?php
+/** Title: Steps FAQ
+ * Slug: chilly-lean/steps-faq
+ * Categories: chilly
+ */
+?>
+<!-- wp:group {"style":{"spacing":{"padding":{"top":"40px","bottom":"40px","left":"24px","right":"24px"}}}} -->
+<div class="wp-block-group" style="padding:40px 24px"><!-- wp:heading {"fontSize":"h2"} --><h2 class="wp-block-heading has-h2-font-size">Connected in three steps</h2><!-- /wp:heading --><!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><div class="chilly-card"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">1. Choose</h3><!-- /wp:heading --><!-- wp:paragraph --><p>Select destination and data.</p><!-- /wp:paragraph --></div></div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column"><div class="chilly-card"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">2. Install</h3><!-- /wp:heading --><!-- wp:paragraph --><p>Scan the code we send you.</p><!-- /wp:paragraph --></div></div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column"><div class="chilly-card"><!-- wp:heading {"level":3} --><h3 class="wp-block-heading">3. Travel</h3><!-- /wp:heading --><!-- wp:paragraph --><p>Turn on data roaming on arrival.</p><!-- /wp:paragraph --></div></div><!-- /wp:column --></div><!-- /wp:columns --><!-- wp:heading {"fontSize":"h2"} --><h2 class="wp-block-heading has-h2-font-size">Questions</h2><!-- /wp:heading --><!-- wp:details --><details class="wp-block-details"><summary>Does my phone support eSIM?</summary><!-- wp:paragraph --><p>Most recent phones do. Check settings for add eSIM before buying.</p><!-- /wp:paragraph --></details><!-- /wp:details --><!-- wp:details --><details class="wp-block-details"><summary>When does validity start?</summary><!-- wp:paragraph --><p>Validity starts when the plan first connects at your destination.</p><!-- /wp:paragraph --></details><!-- /wp:details --></div>
+<!-- /wp:group -->

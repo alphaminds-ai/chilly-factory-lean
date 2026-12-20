@@ -45,7 +45,7 @@ jobs:
             *) echo "::error::TEST2_URL must be https://test2.blackbyte.net"; exit 1 ;;
           esac
           echo "deployed=true" >> "$GITHUB_OUTPUT"
-      - name: FTPS upload wp-content/plugins/example-* to test2
+      - name: FTPS upload wp-content plugins and chilly-lean theme to test2
         if: steps.gate.outputs.deployed == 'true'
         env:
           TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
@@ -55,12 +55,13 @@ jobs:
         run: |
           python3 - <<'PY'
           import ftplib, os, pathlib, posixpath
-          root = pathlib.Path("wp-content/plugins")
-          files = sorted(p for d in root.glob("example-*") if d.is_dir()
+          roots = [pathlib.Path("wp-content/plugins"), pathlib.Path("wp-content/themes")]
+          files = sorted(p for root in roots for d in root.iterdir() if d.is_dir()
+                         and (d.name.startswith("example-") or d.name == "chilly-lean")
                          for p in d.rglob("*") if p.is_file()
                          and "tests" not in p.parts)
           if not files:
-              raise SystemExit("no example-* plugin files to deploy")
+              raise SystemExit("no deployable wp-content files")
           base = os.environ["TEST2_FTP_SERVER_DIR"].strip("/")
           ftp = ftplib.FTP_TLS(os.environ["TEST2_FTP_HOST"], timeout=60)
           ftp.login(os.environ["TEST2_FTP_USERNAME"],
