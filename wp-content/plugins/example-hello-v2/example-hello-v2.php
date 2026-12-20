@@ -433,6 +433,12 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		)
 	);
 	$id = ! empty( $existing ) ? (int) $existing[0] : 0;
+	// Fast path: unchanged published product needs no rewrite.
+	$pkg_hash = hash( 'sha256', wp_json_encode( array( $pkg->name, $pkg->priceDecimal(), $pkg->finePrint(), $term_id ) ) );
+	if ( $id > 0 && 'publish' === get_post_status( $id )
+		&& hash_equals( $pkg_hash, (string) get_post_meta( $id, '_chilly_catalogue_hash', true ) ) ) {
+		return true;
+	}
 	try {
 	if ( class_exists( 'WC_Product_Simple' ) ) {
 		$product = $id > 0 ? wc_get_product( $id ) : new WC_Product_Simple();
@@ -442,7 +448,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		$product->set_name( $pkg->name );
 		$product->set_status( 'draft' );
 		$product->set_virtual( true );
-		$product->set_catalog_visibility( 'hidden' ); // Dry-run: not purchasable.
+		$product->set_catalog_visibility( 'visible' ); // Catalogue visible; purchasable filter enforces dry-run.
 		$product->set_sku( $pkg->packageCode );
 		$product->set_regular_price( $pkg->priceDecimal() );
 		$product->set_price( $pkg->priceDecimal() );
@@ -489,6 +495,8 @@ function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
 	update_post_meta( $id, '_regular_price', $pkg->priceDecimal() );
 	update_post_meta( $id, '_chilly_currency', $pkg->currency );
 	update_post_meta( $id, '_chilly_provisioning_dry_run', '1' );
+	$term_ids = wp_get_post_terms( $id, 'product_cat', array( 'fields' => 'ids' ) );
+	update_post_meta( $id, '_chilly_catalogue_hash', hash( 'sha256', wp_json_encode( array( $pkg->name, $pkg->priceDecimal(), $pkg->finePrint(), is_array( $term_ids ) && ! empty( $term_ids ) ? (int) $term_ids[0] : 0 ) ) ) );
 	$fine = $pkg->finePrint();
 	foreach ( array( '_chilly_data', '_chilly_validity', '_chilly_speed', '_chilly_network', '_chilly_fup' ) as $meta_key ) {
 		if ( isset( $fine[ $meta_key ] ) ) {
@@ -501,7 +509,7 @@ function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
 
 /**
  * Catalogue sync, cron-only trigger, atomic single-writer lock.
- * Processes the full selected catalogue in one run; failed items are
+ * Processes the full supplier catalogue (all packages) in one run; failed items are
  * recorded and retried next run, partial never claims complete.
  * Refresh: snapshot hash change, WooCommerce newly active, or API
  * catalogue older than a day re-runs the idempotent upsert.
@@ -537,7 +545,7 @@ function chilly_esimaccess_sync(): void {
 		require_once __DIR__ . '/src/EsimAccessCatalogue.php';
 		$fetched  = chilly_esimaccess_rows();
 		$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
-		$selected = \ChillyLean\EsimAccessCatalogue::selectPerDestination( $result['valid'], 6 );
+		$selected = $result['valid']; // ALL supplier packages, no per-destination cap.
 		$total    = count( $selected );
 		if ( 0 === $total ) {
 			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
