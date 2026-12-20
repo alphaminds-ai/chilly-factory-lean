@@ -2,3 +2,4 @@ story,lead_min,active_min,wait_min,tokens,human_min,first_pass,rework_rounds,gat
 story-1-frontend-tokens,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
 story-2-wallet-debit,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
 story-3-idempotent-order,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
+story-4-ledger,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
