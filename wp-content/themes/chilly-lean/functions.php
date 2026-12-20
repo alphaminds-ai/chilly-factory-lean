@@ -88,7 +88,8 @@ function chilly_lean_plans(): string {
 			'post_type'      => 'product',
 			'post_status'    => 'publish',
 			'posts_per_page' => 6,
-			'orderby'        => 'menu_order title',
+			'meta_key'       => '_price',
+			'orderby'        => 'meta_value_num',
 			'order'          => 'ASC',
 		)
 	);
@@ -102,7 +103,7 @@ function chilly_lean_plans(): string {
 		$items   .= '<li><strong>' . esc_html( get_the_title( $product ) ) . '</strong>'
 			. ( is_string( $price ) && '' !== $price
 				? '<br>' . esc_html( ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' ) . $price ) : '' );
-		foreach ( array( '_chilly_speed', '_chilly_hotspot', '_chilly_network', '_chilly_validity' ) as $meta_key ) {
+		foreach ( array( '_chilly_data', '_chilly_validity', '_chilly_speed', '_chilly_network', '_chilly_fup', '_chilly_hotspot' ) as $meta_key ) {
 			$meta_val = get_post_meta( $product->ID, $meta_key, true );
 			if ( is_string( $meta_val ) && '' !== $meta_val ) {
 				$items .= '<br>' . esc_html( $meta_val );
