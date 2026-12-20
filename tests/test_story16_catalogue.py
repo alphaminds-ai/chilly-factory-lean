@@ -31,6 +31,9 @@ class T(unittest.TestCase):
                   "ESIMACCESS_ACCESS_CODE", "RT-Signature", "package/list"]:
             self.assertIn(s, PLUGIN)
         self.assertIn("data-catalogue", SMOKE)
+        # Scheduler gate mirrors sync: changed hash / Woo state reschedules.
+        self.assertGreaterEqual(PLUGIN.count("state['hash']"), 2)
+        self.assertGreaterEqual(PLUGIN.count("state['woo']"), 2)
         self.assertNotIn("Test plan (staging proof)", SMOKE)
     def test_frontend_derives_live(self):
         self.assertIn("meta_value_num", THEME)
