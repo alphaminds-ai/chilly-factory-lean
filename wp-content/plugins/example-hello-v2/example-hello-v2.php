@@ -579,7 +579,13 @@ function chilly_schedule_catalogue_sync(): void {
 		return;
 	}
 	$state = get_option( 'chilly_catalogue_sync_v1', array() );
-	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' ) && ! defined( 'ESIMACCESS_ACCESS_CODE' ) ) {
+	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';
+	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
+	$woo   = class_exists( 'WooCommerce' ) ? 1 : 0;
+	// Mirror sync early-return: changed hash or Woo state must schedule.
+	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
+		&& ( $state['hash'] ?? '' ) === $hash && (int) ( $state['woo'] ?? 0 ) === $woo
+		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
 		return;
 	}
 	if ( ! wp_next_scheduled( 'chilly_catalogue_sync_cron' ) ) {
