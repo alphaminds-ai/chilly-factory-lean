@@ -39,7 +39,7 @@ class ThemeV2(unittest.TestCase):
   for p in ["patterns/hero-search.php","patterns/destinations.php","patterns/regions.php","patterns/steps-faq.php","patterns/why-cta.php","templates/front-page.html","templates/404.html"]:
    self.assertTrue((T/p).exists(),p)
   s=theme_text()
-  for b in ["wp:group","wp:heading","wp:search","wp:details","wp:navigation","wp:shortcode"]:
+  for b in ["wp:group","wp:heading","wp:search","wp:details","wp:navigation","wp:html"]:
    self.assertIn(b,s)
   self.assertNotIn("elementor",s.lower()); self.assertNotIn("saily",s.lower())
  def test_yellow_cta_black_text(self):
@@ -54,6 +54,6 @@ class ThemeV2(unittest.TestCase):
   self.assertIn("repeat(3,1fr)",css); self.assertIn(".chilly-plan-grid",css)
   self.assertTrue((T/"patterns/destination-picker.php").exists())
   self.assertIn("chilly_plans",(T/"functions.php").read_text())
-  self.assertIn("wp-block-shortcode",s); self.assertIn("chilly-tabs",s); self.assertIn("Speed and fair use",s)
+  self.assertIn("chilly-tabs",s); self.assertIn("Speed and fair use",s)
   hero=(T/"patterns/hero-search.php").read_text(); self.assertIn("chilly-hero-card",hero)
 if __name__=="__main__": unittest.main()
