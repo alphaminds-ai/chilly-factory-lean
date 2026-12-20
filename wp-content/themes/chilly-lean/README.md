@@ -1,2 +1,2 @@
-# Chilly Lean block theme
-Stitch project 18242224946632186388 desktop+mobile. Native core blocks, theme.json tokens, patterns, parts. Original copy/assets, layout-pattern inspired only.
+# Chilly Lean block theme v2
+Approved Stitch direction (DRD design-review). Native core blocks, Site Editor editable. Destinations derive live from published product categories via [chilly_destinations]; empty catalogue shows honest placeholder, never invented rows.

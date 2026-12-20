@@ -60,6 +60,15 @@ try {
     if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
+    if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
+    if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
+    const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
+    if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
+    if (view.width <= 640) {
+      const heroH = await page.evaluate(() => document.querySelector(".chilly-hero")?.getBoundingClientRect().height || 0);
+      if (!heroH || heroH > 560) throw new Error(`Smoke ${view.name}: mobile hero height ${heroH}`);
+      console.log(`Mobile hero height: ${Math.round(heroH)}`);
+    }
     console.log(`Theme smoke: ${theme} overflow=${overflow}`);
     console.log(`Schema smoke: code=${schema.code} stored=${schema.stored} marker=${schema.marker}`);
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
