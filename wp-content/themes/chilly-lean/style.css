@@ -16,7 +16,7 @@ body{background:var(--chilly-paper);color:var(--chilly-text);font-family:"Plus J
 .chilly-logo{font-weight:800;font-size:1.5rem;letter-spacing:-.03em;color:var(--chilly-text);text-decoration:none}
 .chilly-logo span{color:#B8860B}
 .chilly-header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--chilly-paper) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--chilly-line)}
-.chilly-hero{background:url("assets/hero.svg") center/cover no-repeat #EAF3FE;color:#101418;border-radius:0 0 32px 32px}
+.chilly-hero{padding:72px 24px;background:url("assets/hero.svg") center/cover no-repeat #EAF3FE;color:#101418;border-radius:0 0 32px 32px}
 .chilly-hero-card{background:#FFFFFF;border-radius:28px;padding:40px;max-width:640px;box-shadow:0 12px 32px rgb(16 20 24/10%)}
 .chilly-sky{background:var(--chilly-sky)}
 .chilly-tabs{display:inline-flex;gap:4px;background:var(--chilly-mist);border:1px solid var(--chilly-line);border-radius:999px;padding:4px}
