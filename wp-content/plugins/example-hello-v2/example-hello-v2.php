@@ -323,10 +323,9 @@ function chilly_ensure_woocommerce(): void {
 	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) {
 		return;
 	}
-	if ( get_option( 'chilly_woo_install_attempted' ) ) {
-		return;
+	if ( ! add_option( 'chilly_woo_install_lock', time(), '', 'no' ) ) {
+		return; // Atomic single-writer install lock.
 	}
-	update_option( 'chilly_woo_install_attempted', 1 );
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/misc.php';
 	require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
@@ -337,14 +336,30 @@ function chilly_ensure_woocommerce(): void {
 	$zip_file = download_url( $zip_url, 120 );
 	$expected = 'fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455';
 	if ( is_wp_error( $zip_file ) || ! hash_equals( $expected, (string) hash_file( 'sha256', $zip_file ) ) ) {
-		return; // Pinned version + checksum mismatch: never install.
+		delete_option( 'chilly_woo_install_lock' );
+		return; // Pinned version + checksum mismatch: never install, retry allowed.
 	}
 	$result = $upgrader->install( $zip_file );
 	if ( true === $result ) {
-		activate_plugin( 'woocommerce/woocommerce.php' );
+		$activated = activate_plugin( 'woocommerce/woocommerce.php' );
+		if ( is_wp_error( $activated ) ) {
+			delete_option( 'chilly_woo_install_lock' );
+			return;
+		}
+	} else {
+		delete_option( 'chilly_woo_install_lock' );
 	}
 }
-add_action( 'init', 'chilly_ensure_woocommerce', 5 );
+add_action( 'chilly_woo_install_cron', 'chilly_ensure_woocommerce' );
+/** Schedule Woo install via cron only; visitors never trigger install. */
+function chilly_schedule_woo_install(): void {
+	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) { return; }
+	if ( ! wp_next_scheduled( 'chilly_woo_install_cron' ) ) {
+		wp_schedule_single_event( time(), 'chilly_woo_install_cron' );
+		spawn_cron();
+	}
+}
+add_action( 'init', 'chilly_schedule_woo_install', 5 );
 
 /**
  * Fetch supplier packages: signed API when credentials configured,
@@ -388,6 +403,9 @@ function chilly_esimaccess_rows(): array {
 	$file = __DIR__ . '/data/esimaccess-catalogue.json';
 	$raw  = is_readable( $file ) ? file_get_contents( $file ) : false; // phpcs:ignore
 	$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
+	if ( defined( 'ESIMACCESS_ACCESS_CODE' ) && defined( 'ESIMACCESS_SECRET_KEY' ) ) {
+		return array( 'rows' => array(), 'source' => 'esimaccess-api-failed' ); // Fail closed, never stale snapshot.
+	}
 	$rows = is_array( $data ) && is_array( $data['packages'] ?? null ) ? $data['packages'] : array();
 	return array( 'rows' => $rows, 'source' => 'esimaccess-mcp-packages' );
 }
@@ -399,6 +417,9 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => strtolower( $pkg->locationCode ) ) );
 	}
 	$term_id = is_array( $term ) ? (int) $term['term_id'] : 0;
+	if ( $term_id <= 0 ) {
+		return false; // Category-derived ensures: never publish uncategorised.
+	}
 	$existing = get_posts(
 		array(
 			'post_type'      => 'product',
@@ -410,6 +431,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		)
 	);
 	$id = ! empty( $existing ) ? (int) $existing[0] : 0;
+	try {
 	if ( class_exists( 'WC_Product_Simple' ) ) {
 		$product = $id > 0 ? wc_get_product( $id ) : new WC_Product_Simple();
 		if ( ! $product instanceof WC_Product_Simple ) {
@@ -429,6 +451,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		if ( $id <= 0 ) {
 			return false;
 		}
+		chilly_catalogue_meta( $id, $pkg ); // Supplier/dry-run meta before publish.
 		$product->set_status( 'publish' );
 		$product->save();
 	} else {
@@ -444,11 +467,18 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		if ( $id <= 0 ) {
 			return false;
 		}
-		if ( $term_id > 0 ) {
-			wp_set_post_terms( $id, array( $term_id ), 'product_cat' );
-		}
+		wp_set_post_terms( $id, array( $term_id ), 'product_cat' );
+		chilly_catalogue_meta( $id, $pkg );
 		wp_update_post( array( 'ID' => $id, 'post_status' => 'publish', 'post_title' => $pkg->name ) );
 	}
+	} catch ( Throwable $e ) {
+		return false; // Woo save/SKU exception: failed item, retry next sync.
+	}
+	return true;
+}
+
+/** Supplier + fine-print meta, written while still draft. */
+function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
 	update_post_meta( $id, '_chilly_supplier_sku', $pkg->packageCode );
 	update_post_meta( $id, '_chilly_supplier', 'esimaccess' );
 	update_post_meta( $id, '_chilly_supplier_slug', $pkg->slug );
@@ -460,12 +490,14 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 	foreach ( $pkg->finePrint() as $meta_key => $label ) {
 		update_post_meta( $id, $meta_key, $label );
 	}
-	return true;
 }
 
 /**
- * Batched catalogue sync with persisted progress. Partial import
- * never claims complete; re-run is idempotent by supplier SKU.
+ * Catalogue sync, cron-only trigger, atomic single-writer lock.
+ * Processes the full selected catalogue in one run; failed items are
+ * recorded and retried next run, partial never claims complete.
+ * Refresh: snapshot hash change, WooCommerce newly active, or API
+ * catalogue older than a day re-runs the idempotent upsert.
  */
 function chilly_esimaccess_sync(): void {
 	if ( ! chilly_catalogue_host_ok() ) {
@@ -474,59 +506,82 @@ function chilly_esimaccess_sync(): void {
 	$state = get_option( 'chilly_catalogue_sync_v1', array() );
 	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';
 	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
+	$woo   = class_exists( 'WooCommerce' ) ? 1 : 0;
 	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
-		&& ( $state['hash'] ?? '' ) === $hash && ! defined( 'ESIMACCESS_ACCESS_CODE' ) ) {
-		return; // Complete for this catalogue version; new snapshot re-syncs.
-	}
-	if ( is_array( $state ) && ( $state['hash'] ?? '' ) !== $hash ) {
-		$state = array(); // Catalogue changed: restart idempotent upsert.
-	}
-	if ( get_transient( 'chilly_catalogue_sync_lock' ) ) {
-		return; // Single writer: concurrent loads never race upserts.
-	}
-	set_transient( 'chilly_catalogue_sync_lock', 1, 300 );
-	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
-	$fetched  = chilly_esimaccess_rows();
-	$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
-	$selected = \ChillyLean\EsimAccessCatalogue::selectPerDestination( $result['valid'], 6 );
-	$total    = count( $selected );
-	if ( 0 === $total ) {
-		update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'] ) );
+		&& ( $state['hash'] ?? '' ) === $hash && (int) ( $state['woo'] ?? 0 ) === $woo
+		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
 		return;
 	}
-	$index = is_array( $state ) ? (int) ( $state['index'] ?? 0 ) : 0;
-	$batch = array_slice( $selected, $index, 200 );
-	$done  = 0;
-	foreach ( $batch as $pkg ) {
-		if ( chilly_catalogue_upsert( $pkg ) ) {
-			$done++;
+	if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', 'no' ) ) {
+		$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
+		if ( time() - $lock_at < 900 ) {
+			return; // Another writer owns the sync.
+		}
+		delete_option( 'chilly_catalogue_sync_lock' );
+		if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', 'no' ) ) {
+			return;
 		}
 	}
-	$failures = count( $batch ) - $done;
-	$index   += count( $batch );
-	$complete = $index >= $total && 0 === $failures;
-	if ( $complete ) {
-		// Real catalogue exists: retire the staging test product.
-		$test_id = (int) get_option( 'chilly_test_product_seeded', 0 );
-		if ( $test_id > 0 ) {
-			wp_update_post( array( 'ID' => $test_id, 'post_status' => 'draft' ) );
+	try {
+		require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+		$fetched  = chilly_esimaccess_rows();
+		$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
+		$selected = \ChillyLean\EsimAccessCatalogue::selectPerDestination( $result['valid'], 6 );
+		$total    = count( $selected );
+		if ( 0 === $total ) {
+			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
+			return;
 		}
+		$done   = 0;
+		$failed = array();
+		foreach ( $selected as $pkg ) {
+			if ( chilly_catalogue_upsert( $pkg ) ) {
+				$done++;
+			} else {
+				$failed[] = $pkg->packageCode;
+			}
+		}
+		$complete = array() === $failed && $done === $total;
+		if ( $complete ) {
+			$test_id = (int) get_option( 'chilly_test_product_seeded', 0 );
+			if ( $test_id > 0 ) {
+				wp_update_post( array( 'ID' => $test_id, 'post_status' => 'draft' ) );
+			}
+		}
+		update_option(
+			'chilly_catalogue_sync_v1',
+			array(
+				'state'     => $complete ? 'complete' : 'failed',
+				'total'     => $total,
+				'rejected'  => $result['rejected'],
+				'failed'    => $failed,
+				'source'    => $fetched['source'],
+				'woo'       => $woo,
+				'published' => $done,
+				'hash'      => $hash,
+				'synced_at' => time(),
+			)
+		);
+	} finally {
+		delete_option( 'chilly_catalogue_sync_lock' );
 	}
-	update_option(
-		'chilly_catalogue_sync_v1',
-		array(
-			'state'     => $complete ? 'complete' : ( $failures > 0 && $index >= $total ? 'failed' : 'importing' ),
-			'index'     => $index,
-			'total'     => $total,
-			'rejected'  => $result['rejected'],
-			'source'    => $fetched['source'],
-			'woo'       => class_exists( 'WooCommerce' ) ? 1 : 0,
-			'published' => $done,
-			'hash'      => $hash,
-		)
-	);
 }
-add_action( 'init', 'chilly_esimaccess_sync', 50 );
+add_action( 'chilly_catalogue_sync_cron', 'chilly_esimaccess_sync' );
+/** Schedule catalogue sync via cron only; visitors never trigger it. */
+function chilly_schedule_catalogue_sync(): void {
+	if ( ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	$state = get_option( 'chilly_catalogue_sync_v1', array() );
+	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' ) && ! defined( 'ESIMACCESS_ACCESS_CODE' ) ) {
+		return;
+	}
+	if ( ! wp_next_scheduled( 'chilly_catalogue_sync_cron' ) ) {
+		wp_schedule_single_event( time(), 'chilly_catalogue_sync_cron' );
+		spawn_cron();
+	}
+}
+add_action( 'init', 'chilly_schedule_catalogue_sync', 50 );
 
 /** Dry-run enforcement: supplier products are never purchasable. */
 function chilly_catalogue_not_purchasable( bool $purchasable, mixed $product ): bool {
