@@ -18,10 +18,7 @@ const views = [
   { name: "mobile-light", width: 390, height: 844, scheme: "light" },
   { name: "mobile-dark", width: 390, height: 844, scheme: "dark" },
 ];
-const proxyUrl = process.env.https_proxy || process.env.HTTPS_PROXY || "";
-let proxy;
-if (proxyUrl) { const u = new URL(proxyUrl); proxy = { server: `${u.protocol}//${u.host}`, username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) }; }
-const browser = await chromium.launch(proxy ? { proxy } : {});
+const browser = await chromium.launch();
 let firstProduct = null, firstCategory = null;
 for (const view of views) {
   const ctx = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.scheme });
