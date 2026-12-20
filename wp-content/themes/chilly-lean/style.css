@@ -72,6 +72,7 @@ a{color:inherit}
 .chilly-hero h1{letter-spacing:-.035em;line-height:1.04;margin:0 0 16px;font-weight:800}
 .chilly-hero-card>p{font-size:1.12rem;color:var(--chilly-muted);margin:0 0 24px}
 .chilly-chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+@media (max-width: 640px){.chilly-chips{gap:8px;margin-top:12px}.chilly-chip{padding:7px 14px;font-size:.88rem}}
 .chilly-chip{border-radius:999px;background:var(--chilly-chip);
   border:1px solid var(--chilly-line);padding:9px 18px;white-space:nowrap;
   color:var(--chilly-text);font-weight:600;font-size:.95rem;margin:0}
@@ -137,9 +138,9 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   .wp-block-column{flex-basis:100%!important;width:100%}
 }
 @media (max-width: 640px){
-  .chilly-hero{padding:20px 16px 28px!important;border-radius:0 0 24px 24px}
-  .chilly-hero-card{padding:24px 20px;border-radius:24px}
-  .chilly-hero h1{font-size:2rem!important}
+  .chilly-hero{padding:16px 16px 22px!important;border-radius:0 0 24px 24px}
+  .chilly-hero-card{padding:20px;border-radius:24px}
+  .chilly-hero h1{font-size:1.85rem!important;margin-bottom:10px}
   .chilly-hero-card>p{font-size:1rem;margin-bottom:18px}
   .chilly-eyebrow{font-size:.8rem}
   .wp-block-search__button{padding:0 18px!important}
