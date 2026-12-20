@@ -4,3 +4,10 @@
 - Five TEST2 secrets set sealed by name only; scoped FTP account home = test2 docroot only; values never printed/logged.
 - Lean tree local_ci PASS (44 tests) before push. Five sync stages + async remediation, proven gates only, auto-approve OFF, dry-run, test2 only, V1 paused, live parked.
 - Stories 1-5 in stories/ built through lean process; metrics in metrics.csv (unknown = unknown).
+- CI fix PR #2 merged d0050c1 (gitleaks binary pinned; org action license blocker), main CI+staging success.
+- Story1 PR #4 merge 6726952 CI 50645888224 staging 50645888126 success.
+- Story2 PR #6 merge 3abbc2b CI 50646231552 staging 50646231500 success.
+- Story3 PR #8 merge 5dbf941 CI 50646642469 staging 50646642473 success.
+- Story4 PR #10 merge 10b8ff4 CI 50647046598 staging 50647046731 success.
+- Story5 PR #12 merge 07dbf1d CI 50647508109 staging 50647508247 success, test2 home 200.
+- All five first-pass CI yes, rework 0, escapes 0 known; lead/tokens/human unknown (not invented). Financial code dry-run core only; WP DB tables not yet migrated on test2.
