@@ -518,7 +518,8 @@ function chilly_esimaccess_sync(): void {
 			return; // Another writer owns the sync.
 		}
 		delete_option( 'chilly_catalogue_sync_lock' );
-		if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', false ) ) {
+		$reacquired = add_option( 'chilly_catalogue_sync_lock', time(), '', false );
+		if ( false === $reacquired ) {
 			return;
 		}
 	}
