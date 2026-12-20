@@ -73,7 +73,7 @@ try {
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     if (/Test plan \(staging proof\)/.test(text)) throw new Error(`Smoke ${view.name}: staging test product still rendering`);
     const catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
-    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.published) < 500 || Number(catalogue.categories) < 100 || catalogue.dryRun !== "1")
+    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.published) < 500 || Number(catalogue.categories) < 100 || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
     if (!/USD \d+\.\d{2}/.test(text)) throw new Error(`Smoke ${view.name}: derived plan price missing`);
     if (!/validity/.test(text)) throw new Error(`Smoke ${view.name}: derived fine print missing`);
