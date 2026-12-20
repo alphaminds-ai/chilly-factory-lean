@@ -82,7 +82,7 @@ final class EsimPackage {
 			$str( 'fupPolicy' ),
 			array_values( array_unique( $operators ) )
 		);
-		if ( '' === $pkg->packageCode || '' === $pkg->name || '' === $pkg->locationCode
+		if ( '' === $pkg->packageCode || '' === $pkg->slug || '' === $pkg->name || 1 !== preg_match( '/^[A-Z]{2}(-[A-Z0-9]+)?$/', $pkg->locationCode )
 			|| $pkg->volumeBytes <= 0 || $pkg->duration <= 0 || $pkg->retailPriceUnits <= 0
 			|| 1 !== preg_match( '/^[A-Z]{3}$/', $pkg->currency ) ) {
 			return Result::err( 'invalid esim package row' );
