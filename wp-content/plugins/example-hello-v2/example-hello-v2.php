@@ -489,8 +489,13 @@ function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
 	update_post_meta( $id, '_regular_price', $pkg->priceDecimal() );
 	update_post_meta( $id, '_chilly_currency', $pkg->currency );
 	update_post_meta( $id, '_chilly_provisioning_dry_run', '1' );
-	foreach ( $pkg->finePrint() as $meta_key => $label ) {
-		update_post_meta( $id, $meta_key, $label );
+	$fine = $pkg->finePrint();
+	foreach ( array( '_chilly_data', '_chilly_validity', '_chilly_speed', '_chilly_network', '_chilly_fup' ) as $meta_key ) {
+		if ( isset( $fine[ $meta_key ] ) ) {
+			update_post_meta( $id, $meta_key, $fine[ $meta_key ] );
+		} else {
+			delete_post_meta( $id, $meta_key ); // Absent field = absent claim.
+		}
 	}
 }
 
@@ -538,6 +543,8 @@ function chilly_esimaccess_sync(): void {
 			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
 			return;
 		}
+		// Persist importing state before first upsert: partial never renders complete.
+		update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'importing', 'total' => $total, 'published' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
 		$done   = 0;
 		$failed = array();
 		foreach ( $selected as $pkg ) {
@@ -546,9 +553,24 @@ function chilly_esimaccess_sync(): void {
 			} else {
 				$failed[] = $pkg->packageCode;
 			}
+			if ( 0 === ( $done + count( $failed ) ) % 200 ) {
+				update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'importing', 'total' => $total, 'published' => $done, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
+			}
 		}
 		$complete = array() === $failed && $done === $total;
 		if ( $complete ) {
+			// Unpublish deselected/discontinued supplier products.
+			$keep = array();
+			foreach ( $selected as $pkg ) {
+				$keep[ $pkg->packageCode ] = true;
+			}
+			$all = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'meta_key' => '_chilly_supplier', 'meta_value' => 'esimaccess', 'fields' => 'ids', 'posts_per_page' => 5000 ) ); // phpcs:ignore
+			foreach ( $all as $pid ) {
+				$sku = (string) get_post_meta( (int) $pid, '_chilly_supplier_sku', true );
+				if ( ! isset( $keep[ $sku ] ) ) {
+					wp_update_post( array( 'ID' => (int) $pid, 'post_status' => 'draft' ) );
+				}
+			}
 			$test_id = (int) get_option( 'chilly_test_product_seeded', 0 );
 			if ( $test_id > 0 ) {
 				wp_update_post( array( 'ID' => $test_id, 'post_status' => 'draft' ) );
