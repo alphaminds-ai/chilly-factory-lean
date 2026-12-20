@@ -3,46 +3,152 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.0.0
+Version: 2.1.0
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
 License: GPLv2 or later
 Text Domain: chilly-lean
 */
-:root{--chilly-yellow:#FFD02E;--chilly-ink:#101418;--chilly-paper:#FFFFFF;--chilly-mist:#F6F7F9;--chilly-line:#E6E8EC;--chilly-sky:#EAF3FE;--chilly-card:#FFFFFF;--chilly-text:#101418}
+/* Story 8: this stylesheet is enqueued by functions.php (block themes do
+   not auto-load style.css on the frontend — that was the mismatch bug). */
+:root{
+  --chilly-yellow:#FFD02E;--chilly-ink:#101418;--chilly-paper:#FFFFFF;
+  --chilly-mist:#F6F7F9;--chilly-line:#E6E8EC;--chilly-sky:#EAF3FE;
+  --chilly-card:#FFFFFF;--chilly-text:#101418;--chilly-muted:#4B5563;
+  --chilly-hero-card:#FFFFFF;--chilly-chip:#FFFFFF;--chilly-tab-bg:#EEF1F5;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --chilly-paper:#0E1116;--chilly-card:#171C24;--chilly-mist:#171C24;
+  --chilly-line:#2A323E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
+  --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
+  --chilly-tab-bg:#1E2632;color-scheme:dark;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --chilly-paper:#0E1116;--chilly-card:#171C24;--chilly-mist:#171C24;
+    --chilly-line:#2A323E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
+    --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
+    --chilly-tab-bg:#1E2632;color-scheme:dark;
+  }
+}
 html,body{overflow-x:hidden;max-width:100%}
-body{background:var(--chilly-paper);color:var(--chilly-text);font-family:"Plus Jakarta Sans",system-ui,sans-serif;margin:0}
-.chilly-logo{font-weight:800;font-size:1.5rem;letter-spacing:-.03em;color:var(--chilly-text);text-decoration:none}
+body{background:var(--chilly-paper);color:var(--chilly-text);
+  font-family:"Plus Jakarta Sans",system-ui,-apple-system,sans-serif;
+  margin:0;line-height:1.6;-webkit-font-smoothing:antialiased}
+body p{color:inherit}
+a{color:inherit}
+/* Header / footer */
+.chilly-header{position:sticky;top:0;z-index:50;
+  background:color-mix(in srgb,var(--chilly-paper) 92%,transparent);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--chilly-line)}
+.chilly-header .wp-block-navigation{font-weight:600}
+.chilly-header .wp-block-navigation a{text-decoration:none;padding:8px 4px}
+.chilly-header .wp-block-navigation a:hover{box-shadow:inset 0 -3px 0 var(--chilly-yellow)}
+.chilly-logo{display:inline-flex;align-items:center;gap:10px;font-weight:800;
+  font-size:1.45rem;letter-spacing:-.03em;color:var(--chilly-text);text-decoration:none}
+.chilly-logo-mark{display:inline-flex;align-items:center;justify-content:center;
+  width:38px;height:38px;border-radius:11px;background:var(--chilly-yellow);
+  color:#101418;font-size:1.25rem;line-height:1}
 .chilly-logo span{color:#B8860B}
-.chilly-header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--chilly-paper) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--chilly-line)}
-.chilly-hero{padding:72px 24px;background:url("assets/hero.svg") center/cover no-repeat #EAF3FE;color:#101418;border-radius:0 0 32px 32px}
-.chilly-hero-card{background:#FFFFFF;border-radius:28px;padding:40px;max-width:640px;box-shadow:0 12px 32px rgb(16 20 24/10%)}
+.chilly-theme-toggle{display:inline-flex;align-items:center;justify-content:center;
+  width:44px;height:44px;border-radius:999px;border:1px solid var(--chilly-line);
+  background:var(--chilly-mist);color:var(--chilly-text);cursor:pointer;font-size:1.1rem}
+.chilly-theme-toggle:hover{border-color:var(--chilly-yellow)}
+.chilly-footer{background:var(--chilly-paper);color:var(--chilly-text);
+  border-top:1px solid var(--chilly-line)}
+.chilly-footer .wp-block-navigation a{text-decoration:none;font-weight:600}
+/* Hero: artwork + white rounded card + pill search (approved Stitch) */
+.chilly-hero{padding:64px 24px 72px;
+  background:url("assets/hero.svg") center/cover no-repeat #EAF3FE;
+  border-radius:0 0 36px 36px}
+:root[data-theme="dark"] .chilly-hero{background-color:#14202F}
+.chilly-hero-card{background:var(--chilly-hero-card);color:var(--chilly-text);
+  border-radius:28px;padding:40px;max-width:680px;
+  box-shadow:0 16px 40px rgb(16 20 24/14%);box-sizing:border-box}
+.chilly-eyebrow{display:inline-block;background:#101418;color:var(--chilly-yellow);
+  border-radius:999px;padding:7px 16px;font-size:.88rem;font-weight:700;margin:0 0 18px}
+.chilly-hero h1{letter-spacing:-.035em;line-height:1.04;margin:0 0 16px;font-weight:800}
+.chilly-hero-card>p{font-size:1.12rem;color:var(--chilly-muted);margin:0 0 24px}
+.chilly-chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.chilly-chip{border-radius:999px;background:var(--chilly-chip);
+  border:1px solid var(--chilly-line);padding:9px 18px;white-space:nowrap;
+  color:var(--chilly-text);font-weight:600;font-size:.95rem;margin:0}
+/* Pill search: white pill, borderless input, dark button inside */
+.wp-block-search__inside-wrapper{display:flex;align-items:center;gap:6px;
+  background:var(--chilly-card);border:1px solid var(--chilly-line);
+  border-radius:999px;padding:6px;box-shadow:0 8px 24px rgb(16 20 24/10%)}
+.wp-block-search__input{flex:1;min-width:0;border:0!important;background:transparent;
+  min-height:48px;padding:0 18px!important;font-size:1.05rem;color:var(--chilly-text)}
+.wp-block-search__input:focus{outline:none}
+.wp-block-search__button{border-radius:999px!important;background:#101418!important;
+  color:var(--chilly-yellow)!important;min-height:48px;padding:0 28px!important;
+  font-weight:700;border:0!important;cursor:pointer;white-space:nowrap}
+/* Sections */
+.chilly-section{max-width:1200px;margin:0 auto;box-sizing:border-box}
+.chilly-section h2{letter-spacing:-.025em;font-weight:800;margin:0 0 14px}
 .chilly-sky{background:var(--chilly-sky)}
-.chilly-tabs{display:inline-flex;gap:4px;background:var(--chilly-mist);border:1px solid var(--chilly-line);border-radius:999px;padding:4px}
-.chilly-tabs span{border-radius:999px;padding:8px 20px;font-weight:700}
+.chilly-sky>*{max-width:1200px;margin-left:auto;margin-right:auto}
+body .chilly-card{background:var(--chilly-card);color:var(--chilly-text);
+  border:1px solid var(--chilly-line);border-radius:20px;padding:24px;
+  box-shadow:0 10px 28px rgb(16 20 24/7%);box-sizing:border-box;
+  overflow-wrap:anywhere;height:100%}
+.chilly-card h3{margin:0 0 10px;letter-spacing:-.02em}
+.chilly-card p{color:var(--chilly-muted);margin:0}
+.wp-block-columns{gap:20px}
+.chilly-tabs{display:inline-flex;gap:4px;background:var(--chilly-tab-bg);
+  border:1px solid var(--chilly-line);border-radius:999px;padding:4px;margin:10px 0 22px}
+.chilly-tabs span{border-radius:999px;padding:8px 22px;font-weight:700;color:var(--chilly-muted)}
 .chilly-tabs .is-active{background:#101418;color:#FFFFFF}
-.chilly-plan-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.chilly-plan-grid li{border:1px solid var(--chilly-line);border-radius:20px;padding:18px;background:var(--chilly-card)}
-.chilly-split{display:grid;grid-template-columns:1fr 1.2fr;gap:32px;align-items:start}
-.chilly-photo{border-radius:28px;min-height:420px;background:url("assets/hero.svg") center/cover no-repeat #EAF3FE}
-.chilly-dark{background:#101418;color:#FFFFFF;border-radius:32px}
-.chilly-fineprint{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.chilly-fineprint div{background:var(--chilly-mist);border-radius:16px;padding:14px 16px}
-.chilly-hero h1{letter-spacing:-.03em;line-height:1.05;margin:.4em 0}
-.chilly-eyebrow{display:inline-block;background:#101418;color:#FFD02E;border-radius:999px;padding:6px 14px;font-size:.85rem;font-weight:700}
-.chilly-card{background:var(--chilly-card);border:1px solid var(--chilly-line);border-radius:20px;padding:24px;box-shadow:0 12px 32px rgb(16 20 24/8%);box-sizing:border-box;overflow-wrap:anywhere}
-.chilly-chip{border-radius:999px;background:var(--chilly-paper);border:1px solid var(--chilly-line);padding:8px 16px;white-space:nowrap;color:var(--chilly-text)}
-.chilly-chips{overflow-x:auto;flex-wrap:nowrap!important;padding-bottom:8px;scrollbar-width:none}
-.chilly-dest-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.chilly-dest-list a{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:16px 20px;border:1px solid var(--chilly-line);border-radius:20px;color:var(--chilly-text);text-decoration:none;font-weight:700;background:var(--chilly-card)}
-.chilly-empty{border:1px dashed var(--chilly-line);border-radius:20px;padding:24px;background:var(--chilly-mist)}
-.chilly-cta{background:var(--chilly-sky);color:var(--chilly-text);border-radius:32px}
-.chilly-footer{background:var(--chilly-paper);color:var(--chilly-text);border-top:1px solid var(--chilly-line)}
-.wp-block-button__link{border-radius:999px;background:var(--chilly-yellow);color:#101418;font-weight:700;min-height:48px;display:inline-flex;align-items:center}
-.wp-block-search__input{border-radius:999px!important;border:1px solid var(--chilly-line)!important;min-height:56px;padding:0 20px!important;font-size:1.05rem}
-.wp-block-search__button{border-radius:999px!important;background:#101418!important;color:#FFD02E!important;min-height:56px;padding:0 28px!important;font-weight:700}
-a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #101418;outline-offset:2px}
-@media (max-width: 640px){.chilly-split{grid-template-columns:1fr}.chilly-photo{min-height:220px}.chilly-plan-grid{grid-template-columns:repeat(2,1fr)}.chilly-hero-card{padding:24px}.chilly-hero{border-radius:0 0 24px 24px}.chilly-hero{padding:16px!important}.chilly-hero-card{padding:20px}.chilly-hero h1{font-size:1.9rem!important}.chilly-hero p{margin:.5em 0}.wp-block-search{display:flex;flex-wrap:nowrap}.wp-block-search__input{min-width:0;flex:1}.wp-block-search__button{padding:0 16px!important}.chilly-chips{margin-top:8px}.chilly-card{padding:16px}h1{font-size:2.25rem!important}.chilly-dest-list{grid-template-columns:1fr}}
-@media (prefers-color-scheme: dark){:root{--chilly-paper:#0E1116;--chilly-card:#171C24;--chilly-mist:#171C24;--chilly-line:#2A323E;--chilly-text:#F6F7F9}body{background:#0E1116;color:#F6F7F9}.chilly-header{background:#0E1116}.chilly-chip{background:#171C24;color:#F6F7F9}.chilly-empty{background:#171C24}}
+.chilly-dest-list{list-style:none;margin:0;padding:0;display:grid;
+  grid-template-columns:repeat(3,1fr);gap:16px}
+.chilly-dest-list a{display:flex;justify-content:space-between;align-items:center;
+  min-height:56px;padding:16px 20px;border:1px solid var(--chilly-line);
+  border-radius:20px;color:var(--chilly-text);text-decoration:none;
+  font-weight:700;background:var(--chilly-card)}
+.chilly-empty{border:1px dashed var(--chilly-line);border-radius:20px;
+  padding:24px;background:var(--chilly-mist);color:var(--chilly-text)}
+.chilly-empty p{color:var(--chilly-muted)}
+.chilly-split{display:grid;grid-template-columns:1fr 1.2fr;gap:36px;align-items:start}
+.chilly-photo{border-radius:28px;min-height:420px;
+  background:url("assets/hero.svg") center/cover no-repeat #EAF3FE}
+.chilly-plan-grid{list-style:none;margin:0 0 18px;padding:0;display:grid;
+  grid-template-columns:repeat(3,1fr);gap:12px}
+.chilly-plan-grid li{border:1px solid var(--chilly-line);border-radius:20px;
+  padding:18px;background:var(--chilly-card);color:var(--chilly-text)}
+.chilly-fineprint{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.chilly-fineprint div{background:var(--chilly-mist);border:1px solid var(--chilly-line);
+  border-radius:16px;padding:14px 16px;color:var(--chilly-muted)}
+.chilly-fineprint strong{color:var(--chilly-text)}
+.chilly-dark{background:#101418;color:#FFFFFF;border-radius:32px;margin:28px 0}
+.chilly-dark p{color:#C9D2DE}
+.chilly-cta{background:var(--chilly-sky);color:var(--chilly-text);border-radius:32px;margin-top:28px}
+.wp-block-button__link{border-radius:999px;background:var(--chilly-yellow);
+  color:#101418;font-weight:700;min-height:48px;display:inline-flex;
+  align-items:center;padding:0 26px;text-decoration:none}
+.wp-block-details{border:1px solid var(--chilly-line);border-radius:16px;
+  padding:16px 20px;margin:0 0 12px;background:var(--chilly-card)}
+.wp-block-details summary{font-weight:700;cursor:pointer}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
+  outline:3px solid var(--chilly-yellow);outline-offset:2px}
+@media (max-width: 782px){
+  .wp-block-columns{flex-direction:column}
+  .wp-block-column{flex-basis:100%!important;width:100%}
+}
+@media (max-width: 640px){
+  .chilly-hero{padding:20px 16px 28px!important;border-radius:0 0 24px 24px}
+  .chilly-hero-card{padding:24px 20px;border-radius:24px}
+  .chilly-hero h1{font-size:2rem!important}
+  .chilly-hero-card>p{font-size:1rem;margin-bottom:18px}
+  .chilly-eyebrow{font-size:.8rem}
+  .wp-block-search__button{padding:0 18px!important}
+  .chilly-split{grid-template-columns:1fr}
+  .chilly-photo{min-height:200px}
+  .chilly-plan-grid{grid-template-columns:repeat(2,1fr)}
+  .chilly-dest-list{grid-template-columns:1fr}
+  .chilly-fineprint{grid-template-columns:1fr}
+  .chilly-header{padding-left:16px!important;padding-right:16px!important}
+  h1{font-size:2rem!important}
+}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}

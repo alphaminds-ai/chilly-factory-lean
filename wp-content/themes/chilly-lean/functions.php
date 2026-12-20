@@ -9,6 +9,28 @@ function chilly_lean_setup(): void {
 	register_block_pattern_category( 'chilly', array( 'label' => __( 'Chilly', 'chilly-lean' ) ) );
 }
 add_action( 'after_setup_theme', 'chilly_lean_setup' );
+/** Story 8: block themes do NOT auto-load style.css on the frontend.
+ * Enqueue it (after plugin token styles) plus the theme toggle script. */
+function chilly_lean_assets(): void {
+	$version = (string) wp_get_theme()->get( 'Version' );
+	wp_enqueue_style( 'chilly-lean', get_stylesheet_uri(), array(), $version );
+	wp_enqueue_script(
+		'chilly-lean-toggle',
+		get_theme_file_uri( 'assets/theme-toggle.js' ),
+		array(),
+		$version,
+		array( 'strategy' => 'defer', 'in_footer' => true )
+	);
+}
+add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
+/** Set data-theme before paint: stored choice wins, else system scheme. */
+function chilly_lean_early_theme(): void {
+	echo '<script>(function(){try{var t=localStorage.getItem("chilly-theme");'
+		. 'if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}'
+		. 'document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>';
+}
+add_action( 'wp_head', 'chilly_lean_early_theme', 1 );
+
 function chilly_lean_marker(): void {
 	echo '<p data-chilly-theme="chilly-lean" hidden>Chilly Lean theme</p>';
 }
