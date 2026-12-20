@@ -414,14 +414,19 @@ function chilly_esimaccess_rows(): array {
 
 /** Upsert one package as a WooCommerce product: draft first, then publish. */
 function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
-	$term = term_exists( $pkg->locationName, 'product_cat' );
-	if ( ! $term ) {
-		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => strtolower( $pkg->locationCode ) ) );
+	// Category identity is the supplier locationCode (slug); names can
+	// repeat across codes (regional packages) and must not collapse.
+	$slug     = strtolower( $pkg->locationCode );
+	$existing_term = get_term_by( 'slug', $slug, 'product_cat' );
+	if ( $existing_term instanceof WP_Term ) {
+		$term_id = (int) $existing_term->term_id;
+	} else {
+		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => $slug ) );
+		if ( ! is_array( $term ) || empty( $term['term_id'] ) ) {
+			return false; // Category-derived ensures: never publish uncategorised.
+		}
+		$term_id = (int) $term['term_id'];
 	}
-	if ( ! is_array( $term ) || empty( $term['term_id'] ) ) {
-		return false; // Category-derived ensures: never publish uncategorised.
-	}
-	$term_id = (int) $term['term_id'];
 	$existing = get_posts(
 		array(
 			'post_type'      => 'product',
@@ -594,6 +599,7 @@ function chilly_esimaccess_sync(): void {
 				'source'    => $fetched['source'],
 				'woo'       => $woo,
 				'published' => $done,
+				'destinations' => count( array_unique( array_map( static fn( $pkg ) => $pkg->locationCode, $selected ) ) ),
 				'hash'      => $hash,
 				'synced_at' => time(),
 			)
@@ -644,14 +650,18 @@ function chilly_catalogue_marker(): void {
 			'meta_key'       => '_chilly_supplier', // phpcs:ignore
 			'meta_value'     => 'esimaccess', // phpcs:ignore
 			'fields'         => 'ids',
-			'posts_per_page' => 2000,
+			'posts_per_page' => 10000,
 		)
 	);
 	$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'fields' => 'ids' ) );
 	$state = is_array( $p ) && isset( $p['state'] ) ? (string) $p['state'] : 'unknown';
 	$source = is_array( $p ) && isset( $p['source'] ) ? (string) $p['source'] : 'unknown';
+	$total = is_array( $p ) && isset( $p['total'] ) ? (int) $p['total'] : 0;
+	$destinations = is_array( $p ) && isset( $p['destinations'] ) ? (int) $p['destinations'] : 0;
 	echo '<p data-catalogue="1" data-state="' . esc_attr( $state ) . '" data-source="' . esc_attr( $source )
 		. '" data-published="' . esc_attr( (string) count( $published ) )
+		. '" data-total="' . esc_attr( (string) $total )
+		. '" data-destinations="' . esc_attr( (string) $destinations )
 		. '" data-categories="' . esc_attr( (string) ( is_array( $terms ) ? count( $terms ) : 0 ) )
 		. '" data-woo="' . esc_attr( class_exists( 'WooCommerce' ) ? '1' : '0' )
 		. '" data-dry-run="1" hidden>catalogue</p>';
