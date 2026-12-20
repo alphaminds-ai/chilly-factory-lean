@@ -19,8 +19,9 @@ destination, price, carrier, speed or plan list in code.
   fallback only until WooCommerce installs on test2), SKU=packageCode,
   category derived from supplier location, regular price derived from
   retailPrice, draft first then published on staging only, idempotent
-  re-run creates 0 duplicates. Selection rule (policy, not data): up to
-  6 cheapest packages per destination.
+  re-run creates 0 duplicates. ALL supplier packages SHALL load (Sohail 2026-12-20: load all
+  eSIMAccess catalogue via MCP into WooCommerce); no per-destination cap.
+  Catalogue visibility visible; purchasable filter enforces dry-run.
 - Ensures: fine print meta derives only from supplier fields: data,
   validity, speed, network operators, fair-use policy. Absent field =
   absent claim, never invented.

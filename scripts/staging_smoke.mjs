@@ -72,12 +72,12 @@ try {
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     let catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
-    for (let i = 0; catalogue?.state !== "complete" && i < 24; i++) {
+    for (let i = 0; catalogue?.state !== "complete" && i < 240; i++) {
       await page.waitForTimeout(5000);
       await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
       catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
     }
-    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.published) < 500 || Number(catalogue.categories) < 100 || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
+    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.total) < 3000 || Number(catalogue.published) !== Number(catalogue.total) || Number(catalogue.destinations) < 200 || Number(catalogue.categories) < Number(catalogue.destinations) || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
     text = await page.evaluate(() => document.body?.innerText || "");
     const overflowAfter = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
