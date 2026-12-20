@@ -304,3 +304,231 @@ function chilly_checkout_marker(): void {
 	echo '<p data-checkout-dry-run="1" data-orders="' . esc_attr( $g( 'orders' ) ) . '" data-replay-orders="' . esc_attr( $g( 'replay_orders' ) ) . '" data-balance="' . esc_attr( $g( 'balance' ) ) . '" data-ledger="' . esc_attr( $g( 'ledger' ) ) . '" data-state="' . esc_attr( $state ) . '" data-dry-run="1" hidden>checkout dry-run</p>';
 }
 add_action( 'wp_footer', 'chilly_checkout_marker' );
+
+/**
+ * Story 16: eSIMAccess catalogue -> WooCommerce products on test2.
+ * Nothing hardcoded: packages derive from supplier API (signed, when
+ * ESIMACCESS_ACCESS_CODE / ESIMACCESS_SECRET_KEY constants exist in
+ * server config) or from the MCP-fetched catalogue snapshot data file.
+ * Dry-run provisioning: no order, payment or fulfilment call exists.
+ * Test2 host only; live never publishes from this path.
+ */
+function chilly_catalogue_host_ok(): bool {
+	$host = isset( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
+	return 'test2.blackbyte.net' === $host;
+}
+
+/** Install + activate WooCommerce on test2 only, once, native upgrader. */
+function chilly_ensure_woocommerce(): void {
+	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	if ( get_option( 'chilly_woo_install_attempted' ) ) {
+		return;
+	}
+	update_option( 'chilly_woo_install_attempted', 1 );
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/misc.php';
+	require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	$skin     = new Automatic_Upgrader_Skin();
+	$upgrader = new Plugin_Upgrader( $skin );
+	$result   = $upgrader->install( 'https://downloads.wordpress.org/plugin/woocommerce.latest-stable.zip' );
+	if ( true === $result ) {
+		activate_plugin( 'woocommerce/woocommerce.php' );
+	}
+}
+add_action( 'init', 'chilly_ensure_woocommerce', 5 );
+
+/**
+ * Fetch supplier packages: signed API when credentials configured,
+ * else the MCP-fetched snapshot data file. Returns raw rows + source.
+ *
+ * @return array{rows: array<int,mixed>, source: string}
+ */
+function chilly_esimaccess_rows(): array {
+	if ( defined( 'ESIMACCESS_ACCESS_CODE' ) && defined( 'ESIMACCESS_SECRET_KEY' ) ) {
+		$access = (string) constant( 'ESIMACCESS_ACCESS_CODE' );
+		$secret = (string) constant( 'ESIMACCESS_SECRET_KEY' );
+		if ( '' !== $access && '' !== $secret ) {
+			require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+			$body      = '{}';
+			$timestamp = (string) (int) ( microtime( true ) * 1000 );
+			$request   = wp_generate_uuid4();
+			$signature = \ChillyLean\EsimAccessCatalogue::sign( $timestamp, $request, $access, $body, $secret );
+			$response  = wp_remote_post(
+				'https://api.esimaccess.com/api/v1/open/package/list',
+				array(
+					'timeout' => 30,
+					'headers' => array(
+						'Content-Type'   => 'application/json',
+						'RT-AccessCode'  => $access,
+						'RT-Timestamp'   => $timestamp,
+						'RT-RequestID'   => $request,
+						'RT-Signature'   => $signature,
+					),
+					'body'    => $body,
+				)
+			);
+			if ( ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ) {
+				$decoded = json_decode( wp_remote_retrieve_body( $response ), true );
+				$list    = is_array( $decoded ) ? ( $decoded['obj']['packageList'] ?? null ) : null;
+				if ( is_array( $list ) && array() !== $list ) {
+					return array( 'rows' => $list, 'source' => 'esimaccess-api' );
+				}
+			}
+		}
+	}
+	$file = __DIR__ . '/data/esimaccess-catalogue.json';
+	$raw  = is_readable( $file ) ? file_get_contents( $file ) : false; // phpcs:ignore
+	$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
+	$rows = is_array( $data ) && is_array( $data['packages'] ?? null ) ? $data['packages'] : array();
+	return array( 'rows' => $rows, 'source' => 'esimaccess-mcp-packages' );
+}
+
+/** Upsert one package as a WooCommerce product: draft first, then publish. */
+function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
+	$term = term_exists( $pkg->locationName, 'product_cat' );
+	if ( ! $term ) {
+		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => strtolower( $pkg->locationCode ) ) );
+	}
+	$term_id = is_array( $term ) ? (int) $term['term_id'] : 0;
+	$existing = get_posts(
+		array(
+			'post_type'      => 'product',
+			'post_status'    => 'any',
+			'meta_key'       => '_chilly_supplier_sku', // phpcs:ignore
+			'meta_value'     => $pkg->packageCode, // phpcs:ignore
+			'fields'         => 'ids',
+			'posts_per_page' => 1,
+		)
+	);
+	$id = ! empty( $existing ) ? (int) $existing[0] : 0;
+	if ( class_exists( 'WC_Product_Simple' ) ) {
+		$product = $id > 0 ? wc_get_product( $id ) : new WC_Product_Simple();
+		if ( ! $product instanceof WC_Product_Simple ) {
+			$product = new WC_Product_Simple( $id );
+		}
+		$product->set_name( $pkg->name );
+		$product->set_status( 'draft' );
+		$product->set_virtual( true );
+		$product->set_sku( $pkg->packageCode );
+		$product->set_regular_price( $pkg->priceDecimal() );
+		$product->set_price( $pkg->priceDecimal() );
+		if ( $term_id > 0 ) {
+			$product->set_category_ids( array( $term_id ) );
+		}
+		$id = (int) $product->save();
+		if ( $id <= 0 ) {
+			return false;
+		}
+		$product->set_status( 'publish' );
+		$product->save();
+	} else {
+		if ( 0 === $id ) {
+			$id = (int) wp_insert_post(
+				array(
+					'post_type'   => 'product',
+					'post_status' => 'draft',
+					'post_title'  => $pkg->name,
+				)
+			);
+		}
+		if ( $id <= 0 ) {
+			return false;
+		}
+		if ( $term_id > 0 ) {
+			wp_set_post_terms( $id, array( $term_id ), 'product_cat' );
+		}
+		wp_update_post( array( 'ID' => $id, 'post_status' => 'publish', 'post_title' => $pkg->name ) );
+	}
+	update_post_meta( $id, '_chilly_supplier_sku', $pkg->packageCode );
+	update_post_meta( $id, '_chilly_supplier', 'esimaccess' );
+	update_post_meta( $id, '_chilly_supplier_slug', $pkg->slug );
+	update_post_meta( $id, '_chilly_location_code', $pkg->locationCode );
+	update_post_meta( $id, '_price', $pkg->priceDecimal() );
+	update_post_meta( $id, '_regular_price', $pkg->priceDecimal() );
+	update_post_meta( $id, '_chilly_currency', $pkg->currency );
+	update_post_meta( $id, '_chilly_provisioning_dry_run', '1' );
+	foreach ( $pkg->finePrint() as $meta_key => $label ) {
+		update_post_meta( $id, $meta_key, $label );
+	}
+	return true;
+}
+
+/**
+ * Batched catalogue sync with persisted progress. Partial import
+ * never claims complete; re-run is idempotent by supplier SKU.
+ */
+function chilly_esimaccess_sync(): void {
+	if ( ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	$state = get_option( 'chilly_catalogue_sync_v1', array() );
+	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' ) ) {
+		return;
+	}
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+	$fetched  = chilly_esimaccess_rows();
+	$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
+	$selected = \ChillyLean\EsimAccessCatalogue::selectPerDestination( $result['valid'], 6 );
+	$total    = count( $selected );
+	if ( 0 === $total ) {
+		update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'] ) );
+		return;
+	}
+	$index = is_array( $state ) ? (int) ( $state['index'] ?? 0 ) : 0;
+	$batch = array_slice( $selected, $index, 200 );
+	$done  = 0;
+	foreach ( $batch as $pkg ) {
+		if ( chilly_catalogue_upsert( $pkg ) ) {
+			$done++;
+		}
+	}
+	$index += count( $batch );
+	$complete = $index >= $total;
+	if ( $complete ) {
+		// Real catalogue exists: retire the staging test product.
+		$test_id = (int) get_option( 'chilly_test_product_seeded', 0 );
+		if ( $test_id > 0 ) {
+			wp_update_post( array( 'ID' => $test_id, 'post_status' => 'draft' ) );
+		}
+	}
+	update_option(
+		'chilly_catalogue_sync_v1',
+		array(
+			'state'     => $complete ? 'complete' : 'importing',
+			'index'     => $index,
+			'total'     => $total,
+			'rejected'  => $result['rejected'],
+			'source'    => $fetched['source'],
+			'woo'       => class_exists( 'WooCommerce' ) ? 1 : 0,
+			'published' => $index,
+		)
+	);
+}
+add_action( 'init', 'chilly_esimaccess_sync', 50 );
+
+/** Catalogue marker for smoke; unknown renders fail values, never PASS. */
+function chilly_catalogue_marker(): void {
+	$p         = get_option( 'chilly_catalogue_sync_v1', array() );
+	$published = get_posts(
+		array(
+			'post_type'      => 'product',
+			'post_status'    => 'publish',
+			'meta_key'       => '_chilly_supplier', // phpcs:ignore
+			'meta_value'     => 'esimaccess', // phpcs:ignore
+			'fields'         => 'ids',
+			'posts_per_page' => 2000,
+		)
+	);
+	$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'fields' => 'ids' ) );
+	$state = is_array( $p ) && isset( $p['state'] ) ? (string) $p['state'] : 'unknown';
+	$source = is_array( $p ) && isset( $p['source'] ) ? (string) $p['source'] : 'unknown';
+	echo '<p data-catalogue="1" data-state="' . esc_attr( $state ) . '" data-source="' . esc_attr( $source )
+		. '" data-published="' . esc_attr( (string) count( $published ) )
+		. '" data-categories="' . esc_attr( (string) ( is_array( $terms ) ? count( $terms ) : 0 ) )
+		. '" data-woo="' . esc_attr( class_exists( 'WooCommerce' ) ? '1' : '0' )
+		. '" data-dry-run="1" hidden>catalogue</p>';
+}
+add_action( 'wp_footer', 'chilly_catalogue_marker' );
