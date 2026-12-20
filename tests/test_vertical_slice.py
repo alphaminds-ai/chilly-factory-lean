@@ -16,6 +16,6 @@ class TestVerticalSlice(unittest.TestCase):
         t = SMOKE.read_text()
         self.assertIn("schema mismatch/unknown", t)
         self.assertIn("data-v2-hello", t)
-        self.assertIn("EXAMPLE_HELLO_V2_SCHEMA_VERSION', 2", PLUGIN.read_text())
+        self.assertIn("EXAMPLE_HELLO_V2_SCHEMA_VERSION', 3", PLUGIN.read_text())
 if __name__ == "__main__":
     unittest.main()
