@@ -416,10 +416,10 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 	if ( ! $term ) {
 		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => strtolower( $pkg->locationCode ) ) );
 	}
-	$term_id = is_array( $term ) ? (int) $term['term_id'] : 0;
-	if ( ! $term_id ) {
+	if ( ! is_array( $term ) || empty( $term['term_id'] ) ) {
 		return false; // Category-derived ensures: never publish uncategorised.
 	}
+	$term_id = (int) $term['term_id'];
 	$existing = get_posts(
 		array(
 			'post_type'      => 'product',
