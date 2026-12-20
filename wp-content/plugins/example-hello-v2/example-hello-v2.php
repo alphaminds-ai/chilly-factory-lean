@@ -441,8 +441,13 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 	// Fast path: unchanged published product needs no rewrite.
 	$pkg_hash = hash( 'sha256', wp_json_encode( array( $pkg->name, $pkg->priceDecimal(), $pkg->finePrint(), $term_id ) ) );
 	if ( $id > 0 && 'publish' === get_post_status( $id )
-		&& hash_equals( $pkg_hash, (string) get_post_meta( $id, '_chilly_catalogue_hash', true ) ) ) {
-		return true;
+		&& hash_equals( $pkg_hash, (string) get_post_meta( $id, '_chilly_catalogue_hash', true ) )
+		&& 'esimaccess' === get_post_meta( $id, '_chilly_supplier', true )
+		&& '1' === get_post_meta( $id, '_chilly_provisioning_dry_run', true )
+		&& $pkg->packageCode === get_post_meta( $id, '_sku', true )
+		&& $pkg->priceDecimal() === (string) get_post_meta( $id, '_regular_price', true )
+		&& 'visible' === get_post_meta( $id, '_catalog_visibility', true ) ) {
+		return true; // Verified unchanged + dry-run invariants intact.
 	}
 	try {
 	if ( class_exists( 'WC_Product_Simple' ) ) {
