@@ -82,3 +82,13 @@ function example_hello_v2_tokens(): void {
 	wp_enqueue_style( 'chilly-tokens', plugins_url( 'assets/tokens.css', __FILE__ ), array(), '1.0.0' );
 }
 add_action( 'wp_enqueue_scripts', 'example_hello_v2_tokens' );
+
+/** Destination search UI (Story 5): tokens, escaped, no overflow. */
+function example_hello_v2_search(): string {
+	return '<form class="chilly-card" method="get" role="search">'
+		. '<label>' . esc_html__( 'Destination', 'example-hello-v2' )
+		. ' <input type="search" name="chilly_destination" maxlength="80"'
+		. ' placeholder="' . esc_attr__( 'Country or city', 'example-hello-v2' ) . '" /></label>'
+		. '<button type="submit">' . esc_html__( 'Search eSIMs', 'example-hello-v2' ) . '</button></form>';
+}
+add_shortcode( 'chilly_search', 'example_hello_v2_search' );
