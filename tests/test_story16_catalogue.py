@@ -19,9 +19,10 @@ class T(unittest.TestCase):
         self.assertTrue(snap.exists(), "catalogue snapshot missing")
         d = json.loads(snap.read_text())
         self.assertEqual(d["source"], "esimaccess-mcp-packages")
-        self.assertGreaterEqual(len(d["packages"]), 500)
+        self.assertEqual(len(d["packages"]), d["total_supplier_packages"])
+        self.assertGreaterEqual(len(d["packages"]), 3000)
         locs = {p["locationCode"] for p in d["packages"]}
-        self.assertGreaterEqual(len(locs), 100)
+        self.assertGreaterEqual(len(locs), 200)
         for p in d["packages"][:50]:
             self.assertTrue(p["packageCode"] and p["retailPrice"] > 0)
             self.assertNotIn("price", p)  # wholesale cost never published
