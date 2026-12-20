@@ -1,0 +1,133 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/theme.json",
+  "version": 3,
+  "settings": {
+    "appearanceTools": true,
+    "layout": {
+      "contentSize": "1280px",
+      "wideSize": "1280px"
+    },
+    "color": {
+      "palette": [
+        {
+          "slug": "navy",
+          "color": "#0B1F3A",
+          "name": "Navy"
+        },
+        {
+          "slug": "teal",
+          "color": "#0D9488",
+          "name": "Teal"
+        },
+        {
+          "slug": "coral",
+          "color": "#FF6B5B",
+          "name": "Coral"
+        },
+        {
+          "slug": "surface",
+          "color": "#F4F7FA",
+          "name": "Surface"
+        },
+        {
+          "slug": "border",
+          "color": "#E2E8F0",
+          "name": "Border"
+        },
+        {
+          "slug": "white",
+          "color": "#FFFFFF",
+          "name": "White"
+        }
+      ]
+    },
+    "typography": {
+      "fontFamilies": [
+        {
+          "slug": "jakarta",
+          "name": "Plus Jakarta Sans",
+          "fontFamily": "'Plus Jakarta Sans',system-ui,sans-serif"
+        }
+      ],
+      "fontSizes": [
+        {
+          "slug": "hero",
+          "size": "3.5rem",
+          "name": "Hero"
+        },
+        {
+          "slug": "h2",
+          "size": "2.25rem",
+          "name": "H2"
+        },
+        {
+          "slug": "body",
+          "size": "1rem",
+          "name": "Body"
+        }
+      ]
+    },
+    "spacing": {
+      "spacingSizes": [
+        {
+          "slug": "lg",
+          "size": "24px",
+          "name": "Large"
+        },
+        {
+          "slug": "xl",
+          "size": "40px",
+          "name": "Extra large"
+        }
+      ]
+    }
+  },
+  "styles": {
+    "color": {
+      "background": "#F4F7FA",
+      "text": "#0B1F3A"
+    },
+    "typography": {
+      "fontFamily": "var(--wp--preset--font-family--jakarta)",
+      "fontSize": "1rem",
+      "lineHeight": "1.6"
+    },
+    "elements": {
+      "button": {
+        "color": {
+          "background": "#FF6B5B",
+          "text": "#FFFFFF"
+        },
+        "border": {
+          "radius": "16px"
+        }
+      },
+      "link": {
+        "color": {
+          "text": "#0D9488"
+        }
+      }
+    }
+  },
+  "templateParts": [
+    {
+      "name": "header",
+      "title": "Header",
+      "area": "header"
+    },
+    {
+      "name": "footer",
+      "title": "Footer",
+      "area": "footer"
+    }
+  ],
+  "customTemplates": [
+    {
+      "name": "front-page",
+      "title": "Front Page",
+      "postTypes": [
+        "page"
+      ]
+    }
+  ]
+}

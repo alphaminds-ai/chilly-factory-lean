@@ -92,3 +92,12 @@ function example_hello_v2_search(): string {
 		. '<button type="submit">' . esc_html__( 'Search eSIMs', 'example-hello-v2' ) . '</button></form>';
 }
 add_shortcode( 'chilly_search', 'example_hello_v2_search' );
+
+/** Activate Chilly Lean theme on test2 only when present; invalid theme never switches. */
+function chilly_lean_activate_theme(): void {
+	if ( 'chilly-lean' === get_stylesheet() ) { return; }
+	$theme = wp_get_theme( 'chilly-lean' );
+	if ( ! $theme->exists() ) { return; }
+	switch_theme( 'chilly-lean' );
+}
+add_action( 'init', 'chilly_lean_activate_theme' );

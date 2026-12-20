@@ -56,6 +56,11 @@ try {
     if (schema.marker !== wantMarker) {
       throw new Error(`Smoke ${view.name}: marker ${schema.marker} want ${wantMarker}`);
     }
+    const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
+    if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
+    console.log(`Theme smoke: ${theme} overflow=${overflow}`);
     console.log(`Schema smoke: code=${schema.code} stored=${schema.stored} marker=${schema.marker}`);
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     await context.close();

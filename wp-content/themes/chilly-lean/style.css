@@ -1,0 +1,22 @@
+/*
+Theme Name: Chilly Lean
+Theme URI: https://test2.blackbyte.net/
+Author: Chilly
+Description: Native WordPress block theme, Stitch-designed adaptive eSIM storefront. Original copy and assets.
+Version: 1.0.0
+Requires at least: 6.5
+Tested up to: 7.2
+Requires PHP: 8.3
+License: GPLv2 or later
+Text Domain: chilly-lean
+*/
+:root{--chilly-navy:#0B1F3A;--chilly-teal:#0D9488;--chilly-coral:#FF6B5B;--chilly-surface:#F4F7FA;--chilly-border:#E2E8F0;--chilly-card:#FFFFFF}
+html,body{overflow-x:hidden;max-width:100%}
+body{background:var(--chilly-surface);color:var(--chilly-navy);font-family:"Plus Jakarta Sans",system-ui,sans-serif}
+.chilly-hero{background:linear-gradient(135deg,#0B1F3A,#0D9488);color:#fff;border-radius:0 0 32px 32px}
+.chilly-card{background:var(--chilly-card);border:1px solid var(--chilly-border);border-radius:24px;padding:24px;box-shadow:0 8px 24px rgba(11,31,58,.08);box-sizing:border-box;overflow-wrap:anywhere}
+.chilly-chip{border-radius:999px;background:#fff;border:1px solid var(--chilly-border);padding:8px 16px;white-space:nowrap}
+.chilly-chips{overflow-x:auto;flex-wrap:nowrap!important;padding-bottom:8px}
+.wp-block-button__link{border-radius:16px}
+@media (max-width: 767px){.chilly-hero{border-radius:0 0 24px 24px}.chilly-card{padding:16px}h1{font-size:2rem!important}}
+@media (prefers-color-scheme: dark){:root{--chilly-surface:#0B1220;--chilly-card:#132238;--chilly-navy:#F4F7FA;--chilly-border:#24405e}body{background:#0B1220;color:#F4F7FA}.chilly-chip{background:#132238;color:#F4F7FA}}
