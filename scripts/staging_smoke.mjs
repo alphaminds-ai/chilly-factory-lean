@@ -70,8 +70,54 @@ try {
       if (!heroH || heroH > 560) throw new Error(`Smoke ${view.name}: mobile hero height ${heroH}`);
       console.log(`Mobile hero height: ${Math.round(heroH)}`);
     }
+
+    // Story 8: computed-style compare vs approved Stitch design.
+    if (/Sample Page|V2 Hello/.test(text)) throw new Error(`Smoke ${view.name}: auto page nav present`);
+    const cs = await page.evaluate(() => {
+      const g = (sel) => { const el = document.querySelector(sel);
+        return el ? getComputedStyle(el) : null; };
+      const hero = g(".chilly-hero"), card = g(".chilly-hero-card"),
+        wrap = g(".wp-block-search__inside-wrapper"),
+        tab = g(".chilly-tabs .is-active"), body = getComputedStyle(document.body);
+      return {
+        heroBg: hero?.backgroundImage || "none",
+        cardBg: card?.backgroundColor || "", cardRadius: parseFloat(card?.borderRadius || "0"),
+        wrapRadius: parseFloat(wrap?.borderRadius || "0"),
+        tabBg: tab?.backgroundColor || "", bodyBg: body.backgroundColor,
+        theme: document.documentElement.getAttribute("data-theme") || "",
+        toggle: !!document.querySelector(".chilly-theme-toggle"),
+      };
+    });
+    console.log(`Computed ${view.name}:`, JSON.stringify(cs));
+    if (!/hero\.svg/.test(cs.heroBg)) throw new Error(`Smoke ${view.name}: hero artwork missing ${cs.heroBg}`);
+    if (cs.cardRadius < 20) throw new Error(`Smoke ${view.name}: hero card radius ${cs.cardRadius}`);
+    if (cs.wrapRadius < 28) throw new Error(`Smoke ${view.name}: pill search radius ${cs.wrapRadius}`);
+    if (cs.tabBg !== "rgb(16, 20, 24)") throw new Error(`Smoke ${view.name}: active tab bg ${cs.tabBg}`);
+    if (!cs.toggle) throw new Error(`Smoke ${view.name}: theme toggle missing`);
+    const wantTheme = view.scheme;
+    if (cs.theme !== wantTheme) throw new Error(`Smoke ${view.name}: data-theme ${cs.theme} want ${wantTheme}`);
+    const wantBody = wantTheme === "dark" ? "rgb(14, 17, 22)" : "rgb(255, 255, 255)";
+    if (cs.bodyBg !== wantBody) throw new Error(`Smoke ${view.name}: body bg ${cs.bodyBg} want ${wantBody}`);
+    const wantCard = wantTheme === "dark" ? "rgb(23, 28, 36)" : "rgb(255, 255, 255)";
+    if (cs.cardBg !== wantCard) throw new Error(`Smoke ${view.name}: hero card bg ${cs.cardBg} want ${wantCard}`);
+    // Toggle flips, persists in localStorage, survives reload.
+    await page.click(".chilly-theme-toggle");
+    const flipped = await page.evaluate(() => ({
+      theme: document.documentElement.getAttribute("data-theme"),
+      stored: localStorage.getItem("chilly-theme"),
+      pressed: document.querySelector(".chilly-theme-toggle")?.getAttribute("aria-pressed"),
+    }));
+    const other = wantTheme === "dark" ? "light" : "dark";
+    if (flipped.theme !== other || flipped.stored !== other)
+      throw new Error(`Smoke ${view.name}: toggle flip ${JSON.stringify(flipped)}`);
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+    const persisted = await page.evaluate(() =>
+      document.documentElement.getAttribute("data-theme"));
+    if (persisted !== other) throw new Error(`Smoke ${view.name}: toggle not persisted ${persisted}`);
+    await page.evaluate(() => localStorage.removeItem("chilly-theme"));
     console.log(`Theme smoke: ${theme} overflow=${overflow}`);
     console.log(`Schema smoke: code=${schema.code} stored=${schema.stored} marker=${schema.marker}`);
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     await context.close();
     console.log(`Staging smoke passed: ${view.name}`);
