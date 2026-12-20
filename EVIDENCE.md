@@ -12,3 +12,5 @@
 - Story5 PR #12 merge 07dbf1d CI 50647508109 staging 50647508247 success, test2 home 200.
 - All five first-pass CI yes, rework 0, escapes 0 known; lead/tokens/human unknown (not invented). Financial code dry-run core only; WP DB tables not yet migrated on test2.
 - Story6 Stitch theme PR #15 merge b4f39ed CI 50650190748 staging 50650190699 success; smoke asserts chilly-lean theme + no overflow mobile/desktop light/dark. Stitch project 18242224946632186388 desktop+mobile.
+- Story8 theme mismatch fix: root cause style.css never enqueued frontend. PR #27 merge f00a77f, staging smoke FAIL mobile hero 570>560 (desktop light/dark computed compare passed). PR #29 merge c503bfa, CI 50657793951 + staging 50657793990 success, smoke computed-style compare + toggle persist mobile/desktop light/dark. Rework 1.
+- Stories 9-11 contracts written 2026-12-20: independent visual gate (baseline+visual_gate), DB concurrency proof schema3, real product derivation. Red tests first (6 failures+1 error), local 78 tests PASS.

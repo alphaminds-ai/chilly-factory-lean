@@ -6,4 +6,7 @@ story-4-ledger,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
 story-5-search-ui,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
 story-6-stitch-theme,unknown,unknown,unknown,unknown,unknown,yes,0,0,0
 story-7-stitch-approved-theme,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
-story-8-theme-mismatch-fix,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
+story-8-theme-mismatch-fix,unknown,unknown,unknown,unknown,unknown,no,1,1,0
+story-9-visual-reviewer-gate,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
+story-10-db-concurrency,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
+story-11-real-product-derivation,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0

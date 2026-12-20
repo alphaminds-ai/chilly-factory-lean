@@ -1,7 +1,8 @@
 // Post-deploy smoke for test2 staging only. Asserts HTTP success,
 // noindex (meta robots or X-Robots-Tag), and a hello marker, on
 // mobile and desktop in light and dark, after a hard refresh.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+const computedStyles = {};
 
 const target = process.env.TEST2_URL || "";
 const url = new URL(target);
@@ -56,12 +57,15 @@ try {
     if (schema.marker !== wantMarker) {
       throw new Error(`Smoke ${view.name}: marker ${schema.marker} want ${wantMarker}`);
     }
+    const dbProof = await page.evaluate(() => document.querySelector("[data-db-proof]")?.dataset || null);
+    if (!dbProof || dbProof.debitsOk !== "10" || dbProof.balance !== "0" || dbProof.orders !== "1" || dbProof.ledger !== "0")
+      throw new Error(`Smoke ${view.name}: dbProof ${JSON.stringify(dbProof)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
-    if (!/Plans updating/.test(text)) throw new Error(`Smoke ${view.name}: honest placeholder missing (shortcode not rendered?)`);
+    if (!/Test plan \(staging proof\)/.test(text)) throw new Error(`Smoke ${view.name}: derived test product missing`);
     if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
     const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
     if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
@@ -89,6 +93,7 @@ try {
       };
     });
     console.log(`Computed ${view.name}:`, JSON.stringify(cs));
+    computedStyles[view.name] = cs;
     if (!/hero\.svg/.test(cs.heroBg)) throw new Error(`Smoke ${view.name}: hero artwork missing ${cs.heroBg}`);
     if (cs.cardRadius < 20) throw new Error(`Smoke ${view.name}: hero card radius ${cs.cardRadius}`);
     if (cs.wrapRadius < 28) throw new Error(`Smoke ${view.name}: pill search radius ${cs.wrapRadius}`);
@@ -122,6 +127,7 @@ try {
     await context.close();
     console.log(`Staging smoke passed: ${view.name}`);
   }
+writeFileSync("test-results/computed-styles.json", JSON.stringify(computedStyles, null, 2));
 } finally {
   await browser.close();
 }

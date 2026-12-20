@@ -1,0 +1,6 @@
+[    1265ms] [ERROR] Failed to load resource: the server responded with a status of 403 () @ https://saily.com/:1
+[    2696ms] [ERROR] Failed to load resource: the server responded with a status of 403 () @ https://saily.com/favicon.ico:1
+[    2728ms] [WARNING] No available adapters. @ https://saily.com/:1
+[    4496ms] [WARNING] Failed to execute 'postMessage' on 'DOMWindow': The target origin provided ('https://challenges.cloudflare.com') does not match the recipient window's origin ('https://saily.com'). @ https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js?onload=_202024494ec322dba8c9ba1f&render=explicit:2
+[    5728ms] [ERROR] Failed to load resource: the server responded with a status of 403 () @ https://saily.com/favicon.ico:1
+[    6313ms] [WARNING] No available adapters. @ https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/vr3ju/0x4AAAAAAADnPIDROrmt1Wwj/light/fbE/new/normal?lang=auto&cpfb=Cr_1pXAigdfIi5SVKzGp1Nh7YLwtpKpjkCBopf2shW25B4Px1V3HFl7q_dwWA16KQLIDWZwh0HYfrmg0nCg2N79Q_0zFvwUxh_KEw2OtxB52rPJ4v-yieGyU_55hCGiQuD2Z0sJv-QBMzrycaG4No4xF59dtDpP5aG7_bqx2aoqisfQe:1

@@ -27,6 +27,17 @@ jobs:
           git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
           FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
           python3 scripts/factory/sabotage_suite.py /tmp/pr.diff "$FILES" $POLICY
+      - name: Visual baseline guard (builder cannot move goalposts)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qx 'design/visual-baseline.json'; then
+            case ",$PR_LABELS," in *,policy-approved,*) echo "baseline change policy-approved";; *) echo "::error::visual-baseline change needs policy-approved"; exit 1;; esac
+          fi
+          python3 -c "import json; json.load(open('design/visual-baseline.json')); print('visual-baseline valid')"
       - name: Secret scan (gitleaks binary pinned; action needs org license)
         run: |
           V=8.30.1

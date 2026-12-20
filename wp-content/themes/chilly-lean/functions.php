@@ -97,11 +97,18 @@ function chilly_lean_plans(): string {
 	}
 	$items = '';
 	foreach ( $products as $product ) {
-		$price  = get_post_meta( $product->ID, '_price', true );
-		$items .= '<li><strong>' . esc_html( get_the_title( $product ) ) . '</strong>'
+		$price    = get_post_meta( $product->ID, '_price', true );
+		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
+		$items   .= '<li><strong>' . esc_html( get_the_title( $product ) ) . '</strong>'
 			. ( is_string( $price ) && '' !== $price
-				? '<br>' . esc_html( $price ) : '' )
-			. '<br><a href="' . esc_url( (string) get_permalink( $product ) ) . '">'
+				? '<br>' . esc_html( ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' ) . $price ) : '' );
+		foreach ( array( '_chilly_speed', '_chilly_hotspot', '_chilly_network', '_chilly_validity' ) as $meta_key ) {
+			$meta_val = get_post_meta( $product->ID, $meta_key, true );
+			if ( is_string( $meta_val ) && '' !== $meta_val ) {
+				$items .= '<br>' . esc_html( $meta_val );
+			}
+		}
+		$items .= '<br><a href="' . esc_url( (string) get_permalink( $product ) ) . '">'
 			. esc_html__( 'View plan', 'chilly-lean' ) . '</a></li>';
 	}
 	return '<ul class="chilly-plan-grid">' . $items . '</ul>';
