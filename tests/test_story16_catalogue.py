@@ -24,6 +24,7 @@ class T(unittest.TestCase):
         self.assertGreaterEqual(len(locs), 100)
         for p in d["packages"][:50]:
             self.assertTrue(p["packageCode"] and p["retailPrice"] > 0)
+            self.assertNotIn("price", p)  # wholesale cost never published
     def test_woo_publish_and_marker(self):
         for s in ["chilly_esimaccess_sync", "WC_Product_Simple", "set_sku",
                   "set_regular_price", "product_cat", "data-catalogue",
