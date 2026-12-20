@@ -323,7 +323,9 @@ function chilly_ensure_woocommerce(): void {
 	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) {
 		return;
 	}
-	if ( ! add_option( 'chilly_woo_install_lock', time(), '', false ) ) {
+	global $wpdb;
+	$woo_locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_woo_install_lock', (string) time() ) ); // phpcs:ignore
+	if ( 1 !== (int) $woo_locked ) {
 		return; // Atomic single-writer install lock.
 	}
 	require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -512,14 +514,17 @@ function chilly_esimaccess_sync(): void {
 		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
 		return;
 	}
-	if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', false ) ) {
+	global $wpdb;
+	// Atomic lock: unique option_name key, insert wins, others lose.
+	$locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) time() ) ); // phpcs:ignore
+	if ( 1 !== (int) $locked ) {
 		$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
 		if ( time() - $lock_at < 900 ) {
 			return; // Another writer owns the sync.
 		}
 		delete_option( 'chilly_catalogue_sync_lock' );
-		$reacquired = add_option( 'chilly_catalogue_sync_lock', time(), '', false );
-		if ( false === $reacquired ) {
+		$locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) time() ) ); // phpcs:ignore
+		if ( 1 !== (int) $locked ) {
 			return;
 		}
 	}
