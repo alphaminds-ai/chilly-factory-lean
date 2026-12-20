@@ -61,6 +61,7 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
+    if (!/Plans updating/.test(text)) throw new Error(`Smoke ${view.name}: honest placeholder missing (shortcode not rendered?)`);
     if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
     const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
     if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
