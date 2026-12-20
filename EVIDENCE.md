@@ -11,3 +11,4 @@
 - Story4 PR #10 merge 10b8ff4 CI 50647046598 staging 50647046731 success.
 - Story5 PR #12 merge 07dbf1d CI 50647508109 staging 50647508247 success, test2 home 200.
 - All five first-pass CI yes, rework 0, escapes 0 known; lead/tokens/human unknown (not invented). Financial code dry-run core only; WP DB tables not yet migrated on test2.
+- Story6 Stitch theme PR #15 merge b4f39ed CI 50650190748 staging 50650190699 success; smoke asserts chilly-lean theme + no overflow mobile/desktop light/dark. Stitch project 18242224946632186388 desktop+mobile.

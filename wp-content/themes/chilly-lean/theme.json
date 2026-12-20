@@ -4,40 +4,40 @@
   "settings": {
     "appearanceTools": true,
     "layout": {
-      "contentSize": "1280px",
-      "wideSize": "1280px"
+      "contentSize": "1200px",
+      "wideSize": "1200px"
     },
     "color": {
       "palette": [
         {
-          "slug": "navy",
-          "color": "#0B1F3A",
-          "name": "Navy"
+          "slug": "yellow",
+          "color": "#FFD02E",
+          "name": "Signal Yellow"
         },
         {
-          "slug": "teal",
-          "color": "#0D9488",
-          "name": "Teal"
+          "slug": "ink",
+          "color": "#101418",
+          "name": "Ink"
         },
         {
-          "slug": "coral",
-          "color": "#FF6B5B",
-          "name": "Coral"
-        },
-        {
-          "slug": "surface",
-          "color": "#F4F7FA",
-          "name": "Surface"
-        },
-        {
-          "slug": "border",
-          "color": "#E2E8F0",
-          "name": "Border"
-        },
-        {
-          "slug": "white",
+          "slug": "paper",
           "color": "#FFFFFF",
-          "name": "White"
+          "name": "Paper"
+        },
+        {
+          "slug": "mist",
+          "color": "#F6F7F9",
+          "name": "Mist"
+        },
+        {
+          "slug": "line",
+          "color": "#E6E8EC",
+          "name": "Line"
+        },
+        {
+          "slug": "sky",
+          "color": "#EAF3FE",
+          "name": "Pale Sky"
         }
       ]
     },
@@ -52,12 +52,12 @@
       "fontSizes": [
         {
           "slug": "hero",
-          "size": "3.5rem",
+          "size": "clamp(2.25rem,5vw,3.5rem)",
           "name": "Hero"
         },
         {
           "slug": "h2",
-          "size": "2.25rem",
+          "size": "clamp(1.75rem,3vw,2.25rem)",
           "name": "H2"
         },
         {
@@ -76,7 +76,7 @@
         },
         {
           "slug": "xl",
-          "size": "40px",
+          "size": "56px",
           "name": "Extra large"
         }
       ]
@@ -84,8 +84,8 @@
   },
   "styles": {
     "color": {
-      "background": "#F4F7FA",
-      "text": "#0B1F3A"
+      "background": "#FFFFFF",
+      "text": "#101418"
     },
     "typography": {
       "fontFamily": "var(--wp--preset--font-family--jakarta)",
@@ -95,16 +95,16 @@
     "elements": {
       "button": {
         "color": {
-          "background": "#FF6B5B",
-          "text": "#FFFFFF"
+          "background": "#FFD02E",
+          "text": "#101418"
         },
         "border": {
-          "radius": "16px"
+          "radius": "999px"
         }
       },
       "link": {
         "color": {
-          "text": "#0D9488"
+          "text": "#101418"
         }
       }
     }
