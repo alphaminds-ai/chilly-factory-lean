@@ -72,11 +72,20 @@ try {
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     if (/Test plan \(staging proof\)/.test(text)) throw new Error(`Smoke ${view.name}: staging test product still rendering`);
-    const catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+    let catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+    for (let i = 0; catalogue?.state !== "complete" && i < 24; i++) {
+      await page.waitForTimeout(5000);
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+      catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+    }
     if (!catalogue || catalogue.state !== "complete" || Number(catalogue.published) < 500 || Number(catalogue.categories) < 100 || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
     if (!/USD \d+\.\d{2}/.test(text)) throw new Error(`Smoke ${view.name}: derived plan price missing`);
     if (!/validity/.test(text)) throw new Error(`Smoke ${view.name}: derived fine print missing`);
+    const destCount = await page.evaluate(() => document.querySelectorAll(".chilly-dest-list li").length);
+    if (destCount < 50) throw new Error(`Smoke ${view.name}: destination list ${destCount}`);
+    const planCount = await page.evaluate(() => document.querySelectorAll(".chilly-plan-grid li").length);
+    if (planCount < 3) throw new Error(`Smoke ${view.name}: plan cards ${planCount}`);
     if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
     const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
     if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
