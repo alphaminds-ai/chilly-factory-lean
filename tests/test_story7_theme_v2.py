@@ -54,6 +54,6 @@ class ThemeV2(unittest.TestCase):
   self.assertIn("repeat(3,1fr)",css); self.assertIn(".chilly-plan-grid",css)
   self.assertTrue((T/"patterns/destination-picker.php").exists())
   self.assertIn("chilly_plans",(T/"functions.php").read_text())
-  self.assertIn("chilly-tabs",s); self.assertIn("Speed and fair use",s)
+  self.assertIn("wp-block-shortcode",s); self.assertIn("chilly-tabs",s); self.assertIn("Speed and fair use",s)
   hero=(T/"patterns/hero-search.php").read_text(); self.assertIn("chilly-hero-card",hero)
 if __name__=="__main__": unittest.main()
