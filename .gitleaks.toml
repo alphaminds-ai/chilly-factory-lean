@@ -1,0 +1,11 @@
+title = "Factory v2 zero-leak secret policy"
+
+[extend]
+useDefault = true
+
+# Strict, regex-only allowlist: only the two dummy 40-hex test heads,
+# and only inside the verdict-parser test file. No directory-wide pass.
+[[allowlists]]
+description = "Dummy verdict test heads only"
+regexes = ['''a{40}''', '''b{40}''']
+paths = ['''tests/test_verdict_parser\.py''']

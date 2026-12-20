@@ -1,0 +1,111 @@
+name: Staging Deploy (test2 only)
+# Rollback: revert the offending PR (removes changes) or redeploy
+# previous main via workflow_dispatch; then smoke must pass again.
+# Traceability: issue -> spec -> PR -> this deploy -> smoke job.
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: staging-deploy-test2
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      deployed: ${{ steps.gate.outputs.deployed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: gate
+        name: Check test2 secrets by name (values never printed)
+        env:
+          TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
+          TEST2_FTP_USERNAME: ${{ secrets.TEST2_FTP_USERNAME }}
+          TEST2_FTP_PASSWORD: ${{ secrets.TEST2_FTP_PASSWORD }}
+          TEST2_FTP_SERVER_DIR: ${{ secrets.TEST2_FTP_SERVER_DIR }}
+          TEST2_URL: ${{ secrets.TEST2_URL }}
+        run: |
+          missing=""
+          for name in TEST2_FTP_HOST TEST2_FTP_USERNAME \
+              TEST2_FTP_PASSWORD TEST2_FTP_SERVER_DIR TEST2_URL; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::Missing secret names:$missing - skipping staging deploy and smoke (not Done, unproven)"
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$TEST2_URL" in
+            https://test2.blackbyte.net|https://test2.blackbyte.net/*) ;;
+            *) echo "::error::TEST2_URL must be https://test2.blackbyte.net"; exit 1 ;;
+          esac
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: FTPS upload wp-content/plugins/example-* to test2
+        if: steps.gate.outputs.deployed == 'true'
+        env:
+          TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
+          TEST2_FTP_USERNAME: ${{ secrets.TEST2_FTP_USERNAME }}
+          TEST2_FTP_PASSWORD: ${{ secrets.TEST2_FTP_PASSWORD }}
+          TEST2_FTP_SERVER_DIR: ${{ secrets.TEST2_FTP_SERVER_DIR }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, os, pathlib, posixpath
+          root = pathlib.Path("wp-content/plugins")
+          files = sorted(p for d in root.glob("example-*") if d.is_dir()
+                         for p in d.rglob("*") if p.is_file()
+                         and "tests" not in p.parts)
+          if not files:
+              raise SystemExit("no example-* plugin files to deploy")
+          base = os.environ["TEST2_FTP_SERVER_DIR"].strip("/")
+          ftp = ftplib.FTP_TLS(os.environ["TEST2_FTP_HOST"], timeout=60)
+          ftp.login(os.environ["TEST2_FTP_USERNAME"],
+                    os.environ["TEST2_FTP_PASSWORD"])
+          ftp.prot_p()  # encrypt the data channel too (FTPS)
+          made = set()
+          for path in files:
+              rel = path.relative_to(".").as_posix()
+              remote = posixpath.join(base, rel)
+              parent = posixpath.dirname(remote)
+              cur = ""
+              for part in parent.split("/"):
+                  cur = posixpath.join(cur, part)
+                  if cur not in made:
+                      try:
+                          ftp.mkd(cur)
+                      except ftplib.error_perm:
+                          pass  # already exists
+                      made.add(cur)
+              with path.open("rb") as fh:
+                  ftp.storbinary(f"STOR {remote}", fh)
+              print(f"uploaded {rel}")
+          ftp.quit()
+          print(f"FTPS deploy complete: {len(files)} files")
+          PY
+  smoke:
+    needs: deploy
+    if: needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.49.0-noble
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Playwright smoke test2 (mobile/desktop, light/dark)
+        env:
+          TEST2_URL: ${{ secrets.TEST2_URL }}
+        run: |
+          npm install --no-save playwright@1.49.0
+          node scripts/staging_smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: staging-smoke-screenshots
+          path: test-results/
+          if-no-files-found: ignore

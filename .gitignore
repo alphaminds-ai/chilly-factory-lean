@@ -1,0 +1,12 @@
+runtime/
+vendor/
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+semgrep.json
+sbom-prod.json
+test-results/
+playwright-report/

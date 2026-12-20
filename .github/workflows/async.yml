@@ -1,0 +1,16 @@
+name: Async blockers and remediation
+"on":
+  schedule: [{cron: "17 2 * * *"}]
+  workflow_dispatch:
+permissions: {contents: read, issues: write}
+jobs:
+  async:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - name: Remediation classifier self-check (bounded, never auto-merge)
+        run: python3 -c "import sys; sys.path.insert(0,'scripts/factory'); import remediation; print('remediation module OK')"
+      - name: Metrics present
+        run: test -f metrics.csv && cat metrics.csv

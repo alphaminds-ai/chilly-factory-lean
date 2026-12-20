@@ -1,0 +1,7 @@
+{
+  "name": "factory-v2-e2e-gate",
+  "private": true,
+  "type": "module",
+  "scripts": { "test:e2e": "node scripts/qa_gate.mjs" },
+  "devDependencies": { "playwright": "1.49.0" }
+}
