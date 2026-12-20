@@ -76,3 +76,9 @@ function example_hello_v2_header(): void {
 	}
 }
 add_action( 'send_headers', 'example_hello_v2_header' );
+
+/** Enqueue design tokens (Story 1: Stitch concept -> Figma token system). */
+function example_hello_v2_tokens(): void {
+	wp_enqueue_style( 'chilly-tokens', plugins_url( 'assets/tokens.css', __FILE__ ), array(), '1.0.0' );
+}
+add_action( 'wp_enqueue_scripts', 'example_hello_v2_tokens' );
