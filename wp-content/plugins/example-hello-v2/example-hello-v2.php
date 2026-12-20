@@ -472,8 +472,14 @@ function chilly_esimaccess_sync(): void {
 		return;
 	}
 	$state = get_option( 'chilly_catalogue_sync_v1', array() );
-	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' ) ) {
-		return;
+	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';
+	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
+	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
+		&& ( $state['hash'] ?? '' ) === $hash && ! defined( 'ESIMACCESS_ACCESS_CODE' ) ) {
+		return; // Complete for this catalogue version; new snapshot re-syncs.
+	}
+	if ( is_array( $state ) && ( $state['hash'] ?? '' ) !== $hash ) {
+		$state = array(); // Catalogue changed: restart idempotent upsert.
 	}
 	if ( get_transient( 'chilly_catalogue_sync_lock' ) ) {
 		return; // Single writer: concurrent loads never race upserts.
@@ -516,13 +522,14 @@ function chilly_esimaccess_sync(): void {
 			'source'    => $fetched['source'],
 			'woo'       => class_exists( 'WooCommerce' ) ? 1 : 0,
 			'published' => $done,
+			'hash'      => $hash,
 		)
 	);
 }
 add_action( 'init', 'chilly_esimaccess_sync', 50 );
 
 /** Dry-run enforcement: supplier products are never purchasable. */
-function chilly_catalogue_not_purchasable( bool $purchasable, $product ): bool {
+function chilly_catalogue_not_purchasable( bool $purchasable, mixed $product ): bool {
 	if ( $product instanceof WC_Product && 'esimaccess' === $product->get_meta( '_chilly_supplier' ) ) {
 		return false;
 	}
