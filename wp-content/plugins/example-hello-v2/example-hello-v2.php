@@ -323,7 +323,7 @@ function chilly_ensure_woocommerce(): void {
 	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) {
 		return;
 	}
-	if ( ! add_option( 'chilly_woo_install_lock', time(), '', 'no' ) ) {
+	if ( ! add_option( 'chilly_woo_install_lock', time(), '', false ) ) {
 		return; // Atomic single-writer install lock.
 	}
 	require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -417,7 +417,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => strtolower( $pkg->locationCode ) ) );
 	}
 	$term_id = is_array( $term ) ? (int) $term['term_id'] : 0;
-	if ( $term_id <= 0 ) {
+	if ( ! $term_id ) {
 		return false; // Category-derived ensures: never publish uncategorised.
 	}
 	$existing = get_posts(
@@ -512,13 +512,13 @@ function chilly_esimaccess_sync(): void {
 		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
 		return;
 	}
-	if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', 'no' ) ) {
+	if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', false ) ) {
 		$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
 		if ( time() - $lock_at < 900 ) {
 			return; // Another writer owns the sync.
 		}
 		delete_option( 'chilly_catalogue_sync_lock' );
-		if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', 'no' ) ) {
+		if ( ! add_option( 'chilly_catalogue_sync_lock', time(), '', false ) ) {
 			return;
 		}
 	}
