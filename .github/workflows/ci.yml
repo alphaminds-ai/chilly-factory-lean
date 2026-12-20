@@ -27,9 +27,15 @@ jobs:
           git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
           FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
           python3 scripts/factory/sabotage_suite.py /tmp/pr.diff "$FILES" $POLICY
+      - name: Secret scan (gitleaks binary pinned; action needs org license)
+        run: |
+          V=8.30.1
+          curl -sSfL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          curl -sSfL -o /tmp/checksums.txt "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_checksums.txt"
+          grep "gitleaks_${V}_linux_x64.tar.gz" /tmp/checksums.txt | sed 's|gitleaks_.*|/tmp/gitleaks.tar.gz|' | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --no-git --redact --config .gitleaks.toml
       - name: Unit tests
         run: python3 tests/run.py
       - name: PHPStan
         run: composer install --no-interaction --prefer-dist && composer run phpstan
-      - name: Secret scan
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
