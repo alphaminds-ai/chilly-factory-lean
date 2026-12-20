@@ -63,17 +63,30 @@ for (const view of views) {
     // toggle flip+persist
     await page.click(".chilly-theme-toggle");
     const flipped = await page.evaluate(() => ({ t: document.documentElement.getAttribute("data-theme"), s: localStorage.getItem("chilly-theme") }));
-    rec("toggle-flip-persist", view.name, flipped.t !== view.scheme && flipped.s === flipped.t, JSON.stringify(flipped));
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
+    const persisted = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    rec("toggle-flip-persist", view.name, flipped.t !== view.scheme && flipped.s === flipped.t && persisted === flipped.t, JSON.stringify({ ...flipped, persisted }));
     await page.evaluate(() => localStorage.removeItem("chilly-theme"));
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
 
+    // PLAN SELECTION: first plan card link is selectable and navigates
+    const planHref = await page.evaluate(() => document.querySelector(".chilly-plan-grid li a")?.getAttribute("href") || "");
+    rec("plan-selection-link", view.name, /\/product\//.test(planHref), planHref);
+    if (planHref) {
+      await page.click(".chilly-plan-grid li a");
+      await page.waitForLoadState("domcontentloaded");
+      rec("plan-selection-navigates", view.name, /\/product\//.test(page.url()), page.url());
+      await page.screenshot({ path: `${OUT}screenshots/${view.name}-plan-selected.png` });
+    }
     // SEARCH real destination
     r = await go("/?s=Japan&post_type=product");
     const search = await page.evaluate(() => ({
       text: document.body.innerText.slice(0, 3000),
       products: document.querySelectorAll('a[href*="/product/"]').length,
+      japanLinks: [...document.querySelectorAll('a[href*="/product/"]')].filter(a => /japan/i.test(a.getAttribute("href") + a.textContent)).length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
-    rec("search-japan", view.name, r.status() < 400 && /japan/i.test(search.text) && search.products > 0 && search.overflow <= 1, `status=${r.status()} productLinks=${search.products} overflow=${search.overflow}`);
+    rec("search-japan", view.name, r.status() < 400 && search.japanLinks > 0 && search.overflow <= 1, `status=${r.status()} japanLinks=${search.japanLinks} overflow=${search.overflow}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search.png` });
 
     // SHOP catalogue
@@ -87,10 +100,12 @@ for (const view of views) {
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-shop.png` });
 
     // DESTINATION category (first real link or japan)
-    const catPath = firstCategory ? new URL(firstCategory, BASE).pathname : "/product-category/japan/";
+    if (!firstCategory) throw new Error("no live destination link on home");
+    const catPath = new URL(firstCategory, BASE).pathname;
     r = await go(catPath);
     const cat = await page.evaluate(() => ({
       products: document.querySelectorAll('a[href*="/product/"]').length,
+      japanLinks: [...document.querySelectorAll('a[href*="/product/"]')].filter(a => /japan/i.test(a.getAttribute("href") + a.textContent)).length,
       priced: /USD|\$\d/.test(document.body.innerText),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
@@ -98,31 +113,39 @@ for (const view of views) {
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination.png` });
 
     // PRODUCT + plan selection / dry-run purchasable state
-    const prodPath = firstProduct ? new URL(firstProduct, BASE).pathname : "/product/ireland-50gb-180days/";
+    if (!firstProduct) throw new Error("no live product link on home");
+    const prodPath = new URL(firstProduct, BASE).pathname;
     r = await go(prodPath);
     const prod = await page.evaluate(() => ({
       text: document.body.innerText.slice(0, 4000),
       price: !!document.querySelector(".price, .woocommerce-Price-amount"),
-      addBtn: !!document.querySelector(".single_add_to_cart_button, button[name=add-to-cart], .add_to_cart_button"),
+      addBtn: (() => { const b = document.querySelector(".single_add_to_cart_button, button[name=add-to-cart], .add_to_cart_button"); return b ? !(b.disabled || b.classList.contains("disabled")) : false; })(),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
-    rec("product-page", view.name, r.status() < 400 && prod.price && prod.overflow <= 1, `${prodPath} status=${r.status()} price=${prod.price} addBtn=${prod.addBtn}`);
+    rec("product-page", view.name, r.status() < 400 && prod.price && prod.overflow <= 1, `${prodPath} status=${r.status()} price=${prod.price}`);
+    rec("product-dryrun-not-purchasable", view.name, prod.addBtn === false, `enabledAddBtn=${prod.addBtn}`);
     rec("product-fineprint", view.name, /validity|days|GB|data/i.test(prod.text), prod.text.replace(/\s+/g, " ").slice(0, 160));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-product.png` });
 
     // CART / CHECKOUT / ACCOUNT render (no order, no account creation)
     for (const [label, path, re] of [
       ["cart", "/cart/", /cart|basket|empty/i],
-      ["checkout", "/checkout/", /checkout|billing|cart|empty/i],
-      ["account", "/my-account/", /login|username|email|password|register/i],
+      ["checkout", "/checkout/", /checkout|billing|cart is empty/i],
+      ["account", "/my-account/", /login/i],
     ]) {
       r = await go(path);
       const d = await page.evaluate(() => ({
-        text: document.body.innerText.slice(0, 2500),
+        text: document.body.innerText.slice(0, 4000),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        form: !!document.querySelector("form"),
+        userField: !!document.querySelector('input[name="username"], input#username'),
+        passField: !!document.querySelector('input[name="password"], input#password, input[type="password"]'),
+        marker: document.querySelector("[data-checkout-dry-run]")?.dataset || null,
+        url: location.pathname,
       }));
-      rec(`${label}-render`, view.name, r.status() < 400 && re.test(d.text) && d.overflow <= 1, `status=${r.status()} form=${d.form} overflow=${d.overflow}`);
+      let ok = r.status() < 400 && re.test(d.text) && d.overflow <= 1;
+      if (label === "account") ok = ok && d.userField && d.passField;
+      if (label === "checkout") ok = ok && d.marker && d.marker.state === "dry_run_complete" && d.marker.balance === d.marker.ledger && (/cart is empty/i.test(d.text) || /billing/i.test(d.text));
+      rec(`${label}-render`, view.name, ok, `status=${r.status()} url=${d.url} user=${d.userField} pass=${d.passField} marker=${JSON.stringify(d.marker)} overflow=${d.overflow}`);
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
     }
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
@@ -136,6 +159,8 @@ for (const view of views) {
 }
 await browser.close();
 const fails = results.filter(x => !x.pass);
+writeFileSync(OUT + "report.md", "# Story 17 UI/UX functional gate\n\n" +
+  results.map(x => `- ${x.pass ? "PASS" : "FAIL"} [${x.view}] ${x.clause} :: ${x.detail}`).join("\n") + "\n");
 writeFileSync(OUT + "results.json", JSON.stringify({ at: new Date().toISOString(), base: BASE, total: results.length, pass: results.length - fails.length, fail: fails.length, results }, null, 2));
 console.log(`\nTOTAL ${results.length} PASS ${results.length - fails.length} FAIL ${fails.length}`);
 process.exit(fails.length ? 1 : 0);
