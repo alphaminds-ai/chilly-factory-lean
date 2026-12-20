@@ -77,7 +77,7 @@ try {
       await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
       catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
     }
-    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.published) < 3000 || Number(catalogue.categories) < 200 || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
+    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.total) < 3000 || Number(catalogue.published) !== Number(catalogue.total) || Number(catalogue.destinations) < 200 || Number(catalogue.categories) < Number(catalogue.destinations) || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
     text = await page.evaluate(() => document.body?.innerText || "");
     const overflowAfter = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
