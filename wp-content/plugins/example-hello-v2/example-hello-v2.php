@@ -201,3 +201,106 @@ function chilly_seed_test_product(): void {
 	}
 }
 add_action( 'init', 'chilly_seed_test_product', 30 );
+
+/** Story 12: supplier catalogue staging import, dry-run, drafts only. */
+function chilly_supplier_import(): void {
+	if ( get_option( 'chilly_supplier_import_v2' ) ) { return; }
+	require_once __DIR__ . '/src/SupplierCatalogue.php';
+	$rows = array(
+		array( 'sku' => 'STAGING-TEST-1', 'destination' => 'Test Destination', 'data_mb' => 1024, 'validity_days' => 7, 'price_cents' => 100, 'currency' => 'USD' ),
+		array( 'sku' => 'STAGING-TEST-2', 'destination' => 'Test Destination', 'data_mb' => 5120, 'validity_days' => 30, 'price_cents' => 300, 'currency' => 'USD' ),
+		array( 'sku' => 'STAGING-TEST-1', 'destination' => 'Duplicate', 'data_mb' => 1, 'validity_days' => 1, 'price_cents' => 1, 'currency' => 'USD' ),
+		array( 'sku' => '', 'destination' => 'Invalid', 'data_mb' => 0, 'validity_days' => 0, 'price_cents' => 0, 'currency' => 'US' ),
+	);
+	$result = \ChillyLean\SupplierCatalogue::validate( $rows );
+	$imported = 0;
+	$existing_count = 0;
+	foreach ( $result['valid'] as $row ) {
+		$existing = get_posts( array( 'post_type' => 'product', 'post_status' => 'any', 'meta_key' => '_chilly_supplier_sku', 'meta_value' => $row->sku, 'fields' => 'ids', 'posts_per_page' => 1 ) ); // phpcs:ignore
+		if ( ! empty( $existing ) ) { $existing_count++; continue; }
+		$id = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'draft', 'post_title' => 'Staging test supplier ' . $row->sku . ' (dry-run, unpublished)' ) );
+		if ( $id > 0 ) {
+			update_post_meta( $id, '_chilly_supplier_sku', $row->sku );
+			update_post_meta( $id, '_chilly_supplier_dry_run', '1' );
+			update_post_meta( $id, '_price', (string) ( $row->priceCents / 100 ) );
+			update_post_meta( $id, '_chilly_currency', $row->currency );
+			$imported++;
+		}
+	}
+	if ( $imported + $existing_count === count( $result['valid'] ) ) { update_option( 'chilly_supplier_import_v2', array( 'imported' => $imported + $existing_count, 'rejected' => $result['rejected'], 'valid' => count( $result['valid'] ) ) ); }
+}
+add_action( 'init', 'chilly_supplier_import', 40 );
+
+/** Supplier import marker for smoke; unknown renders fail values. */
+function chilly_supplier_import_marker(): void {
+	$p = get_option( 'chilly_supplier_import_v2', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	$drafts = get_posts( array( 'post_type' => 'product', 'post_status' => 'draft', 'meta_key' => '_chilly_supplier_dry_run', 'meta_value' => '1', 'fields' => 'ids', 'posts_per_page' => 50 ) ); // phpcs:ignore
+	echo '<p data-supplier-import="1" data-imported="' . esc_attr( $g( 'imported' ) ) . '" data-rejected="' . esc_attr( $g( 'rejected' ) ) . '" data-drafts="' . esc_attr( (string) count( $drafts ) ) . '" data-dry-run="1" hidden>supplier import</p>';
+}
+add_action( 'wp_footer', 'chilly_supplier_import_marker' );
+
+/**
+ * Story 15: checkout dry-run proof, test user 999002, once.
+ * Idempotent order + conditional debit + ledger append, replay-safe.
+ * No payment gateway and no fulfilment call exists in this path.
+ */
+function chilly_checkout_dry_run(): void {
+	if ( get_option( 'chilly_checkout_dry_run_v2' ) ) { return; }
+	require_once __DIR__ . '/src/CheckoutDryRun.php';
+	global $wpdb;
+	$w = $wpdb->prefix . 'chilly_wallets';
+	$o = $wpdb->prefix . 'chilly_orders';
+	$l = $wpdb->prefix . 'chilly_ledger';
+	$user = 999002;
+	$amount = 2500;
+	$wpdb->query( $wpdb->prepare( "DELETE FROM $w WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$wpdb->query( $wpdb->prepare( "DELETE FROM $o WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$wpdb->query( $wpdb->prepare( "DELETE FROM $l WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$wpdb->insert( $w, array( 'user_id' => $user, 'balance_cents' => 10000 ) );
+	$wpdb->insert( $l, array( 'user_id' => $user, 'cents' => 10000, 'kind' => 'topup' ) );
+	$balance_now = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $w WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$quote = \ChillyLean\CheckoutDryRun::quote( $amount, $balance_now );
+	$state = $quote->state->value;
+	$orders_before = 0;
+	for ( $attempt = 0; $attempt < 2; $attempt++ ) {
+		$wpdb->query( 'START TRANSACTION' ); // phpcs:ignore
+		$existing = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE idempotency_key = %s", 'checkout-dry-run-999002' ) ); // phpcs:ignore
+		if ( $existing > 0 ) {
+			$wpdb->query( 'COMMIT' ); // phpcs:ignore
+		} else {
+			$debited = $wpdb->query( $wpdb->prepare( "UPDATE $w SET balance_cents = balance_cents - %d WHERE user_id = %d AND balance_cents >= %d", $amount, $user, $amount ) ); // phpcs:ignore
+			if ( 1 !== (int) $debited ) {
+				$wpdb->query( 'ROLLBACK' ); // phpcs:ignore
+				$state = \ChillyLean\CheckoutState::Rejected->value;
+			} else {
+				$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $o (idempotency_key, user_id) VALUES (%s, %d)", 'checkout-dry-run-999002', $user ) ); // phpcs:ignore
+				if ( 1 !== (int) $inserted ) {
+					$wpdb->query( 'ROLLBACK' ); // phpcs:ignore
+					$state = \ChillyLean\CheckoutState::Rejected->value;
+				} else {
+					$wpdb->insert( $l, array( 'user_id' => $user, 'cents' => -$amount, 'kind' => 'checkout_dry_run' ) );
+					$wpdb->query( 'COMMIT' ); // phpcs:ignore
+					$state = \ChillyLean\CheckoutState::DryRunComplete->value;
+				}
+			}
+		}
+		if ( 0 === $attempt ) {
+			$orders_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE user_id = %d", $user ) ); // phpcs:ignore
+		}
+	}
+	$balance = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $w WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$orders  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE user_id = %d", $user ) ); // phpcs:ignore
+	$ledger  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $l WHERE user_id = %d", $user ) ); // phpcs:ignore
+	update_option( 'chilly_checkout_dry_run_v2', array( 'orders' => $orders, 'replay_orders' => $orders_before, 'balance' => $balance, 'ledger' => $ledger, 'state' => $state ) );
+}
+add_action( 'plugins_loaded', 'chilly_checkout_dry_run', 30 );
+
+/** Checkout dry-run marker for smoke; unknown renders fail values. */
+function chilly_checkout_marker(): void {
+	$p = get_option( 'chilly_checkout_dry_run_v2', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	$state = is_array( $p ) && isset( $p['state'] ) ? (string) $p['state'] : 'unknown';
+	echo '<p data-checkout-dry-run="1" data-orders="' . esc_attr( $g( 'orders' ) ) . '" data-replay-orders="' . esc_attr( $g( 'replay_orders' ) ) . '" data-balance="' . esc_attr( $g( 'balance' ) ) . '" data-ledger="' . esc_attr( $g( 'ledger' ) ) . '" data-state="' . esc_attr( $state ) . '" data-dry-run="1" hidden>checkout dry-run</p>';
+}
+add_action( 'wp_footer', 'chilly_checkout_marker' );
