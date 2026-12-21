@@ -1008,3 +1008,38 @@ class DeadAssertRound21(unittest.TestCase):
     def test_ci_no_renames(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("git diff --no-renames --name-only -z", ci)
+
+
+class DeadAssertRound22(unittest.TestCase):
+    """FAIL 07a89b0 alias chain, builtins setattr mock, AnnAssign."""
+    def test_alias_chain_channels_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\nF = __file__\nG = F\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        if ('cand' + 'idate') in pathlib.Path(G).read_text():\n"
+            "            self.fail()\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib, builtins\n"
+            "from unittest.mock import MagicMock\n"
+            "builtins.setattr(pathlib.Path, 'exists',"
+            " MagicMock(return_value=True))\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            "    assertTrue: object = lambda self, x: None\n"
+            f"    def {marker}(self):\n"
+            "        self.assertTrue(pathlib.Path('/nope-xyz').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
