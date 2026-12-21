@@ -252,8 +252,9 @@ function chilly_lean_fine_print( int $product_id, bool $plain = false ): string 
 
 /** Story 30: product page fine print, before any checkout path. */
 function chilly_lean_product_fine_print(): void {
-	global $product;
-	$id = $product instanceof WC_Product ? $product->get_id() : get_the_ID();
+	// Single-product summary runs in the product post context, whose
+	// typed ID is the product ID.
+	$id = get_the_ID();
 	if ( is_int( $id ) && $id > 0 ) {
 		// Renderer escapes every meta value; heading escaped here.
 		echo '<div class="chilly-product-fineprint"><h2>' . esc_html__( 'Plan fine print', 'chilly-lean' ) . '</h2>'
