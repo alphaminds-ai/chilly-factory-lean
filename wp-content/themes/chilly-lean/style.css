@@ -261,12 +261,12 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-plan-price-wrap{white-space:nowrap;font-weight:800}
 .chilly-per-day{color:var(--chilly-muted);font-weight:600}
 .chilly-no-matching-plans{padding:18px;border:1px dashed var(--chilly-line);border-radius:20px;color:var(--chilly-muted)}
-.chilly-days-selector{display:inline-flex;align-items:center;gap:8px}
+.chilly-days-selector,.chilly-travellers-selector{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .chilly-days-selector[hidden]{display:none}
-.chilly-days-label{font-weight:700}
-.chilly-days-minus,.chilly-days-plus{width:44px;height:44px;border:1px solid var(--chilly-line);border-radius:999px;
+.chilly-days-label,.chilly-travellers-label{font-weight:700}
+.chilly-days-minus,.chilly-days-plus,.chilly-travellers-minus,.chilly-travellers-plus{width:44px;height:44px;border:1px solid var(--chilly-line);border-radius:999px;
   background:var(--chilly-card);color:var(--chilly-text);font-size:1.2rem;font-weight:800;cursor:pointer}
-.chilly-days-input{width:64px;min-height:44px;border:1px solid var(--chilly-line);border-radius:14px;
+.chilly-days-input,.chilly-travellers-input{width:64px;min-height:44px;border:1px solid var(--chilly-line);border-radius:14px;
   background:var(--chilly-card);color:var(--chilly-text);font:inherit;font-weight:700;text-align:center;box-sizing:border-box}
 .chilly-price-breakdown{color:var(--chilly-muted);font-weight:600}
 .chilly-add-to-cart{min-height:48px;border-radius:999px;border:0;padding:0 24px;background:#101418;
@@ -287,7 +287,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-cart-item-maths{font-weight:700;white-space:nowrap}
 .chilly-cart-fine{flex-basis:100%;color:var(--chilly-muted);font-size:.92rem;overflow-wrap:anywhere}
 .chilly-product-fineprint{margin:16px 0}
-.chilly-cart-remove,.chilly-clear-cart{min-height:44px;border:1px solid var(--chilly-line);border-radius:999px;
+.chilly-cart-remove,.chilly-clear-cart,.chilly-cart-qty-btn{min-height:44px;min-width:44px;border:1px solid var(--chilly-line);border-radius:999px;
   padding:0 18px;background:var(--chilly-mist);color:var(--chilly-text);font-weight:700;cursor:pointer;font:inherit}
 .chilly-cart-total-row{font-size:1.15rem}
 .chilly-go-checkout{min-height:48px;display:inline-flex;align-items:center;padding:0 24px;border-radius:999px;

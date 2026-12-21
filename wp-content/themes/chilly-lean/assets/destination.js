@@ -1,18 +1,28 @@
-/* Story 18/53/54: plan selection, Unlimited/Fixed toggle, days selector
-   for one-day plans, and a clear browser-only dry-run cart/checkout.
-   No order, payment or provisioning: products stay not purchasable. */
+/* Story 18/53/54/61: plan selection, Unlimited/Fixed toggle, days
+   selector, travellers 1-10, browser-only dry-run cart/checkout.
+   Total = unit x days x travellers. No order/payment/provisioning. */
 (function () {
   "use strict";
   var CART_KEY = "chilly-dryrun-cart";
   function fmt(usd) {
     return window.chillyFormatPrice ? window.chillyFormatPrice(usd) : "USD " + usd.toFixed(2);
   }
+  /* Story 61: travellers whole 1-10; missing/unreadable/out-of-range
+     stored values clamp, legacy items default to 1. */
+  function clampTravellers(v) {
+    var n = parseInt(v, 10);
+    return Math.max(1, Math.min(10, isFinite(n) ? n : 1));
+  }
+  function lineTotal(unitUsd, days, travellers) {
+    return unitUsd * days * clampTravellers(travellers);
+  }
+  window.chillyCartMath = { clampTravellers: clampTravellers, lineTotal: lineTotal };
   function loadCart() {
     try {
       var items = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
       return Array.isArray(items) ? items.filter(function (i) {
         return i && isFinite(i.unitUsd) && isFinite(i.days) && i.title;
-      }) : [];
+      }).map(function (i) { i.travellers = clampTravellers(i.travellers); return i; }) : [];
     } catch (e) { return []; }
   }
   function saveCart(items) {
@@ -21,9 +31,10 @@
   }
   function updateBadge(items) {
     items = items || loadCart();
+    var count = items.reduce(function (sum, i) { return sum + clampTravellers(i.travellers); }, 0);
     document.querySelectorAll(".chilly-cart-count").forEach(function (el) {
-      el.textContent = String(items.length);
-      el.hidden = items.length === 0;
+      el.textContent = String(count);
+      el.hidden = count === 0;
     });
   }
 
@@ -34,15 +45,26 @@
     var out = form.querySelector(".chilly-selected-price");
     var breakdown = form.querySelector(".chilly-price-breakdown");
     var selector = form.querySelector(".chilly-days-selector");
-    var daysInput = form.querySelector(".chilly-days-input");
     var note = form.querySelector(".chilly-added-note");
     function checked() { return form.querySelector(".chilly-plan-row input:checked"); }
-    function days() {
-      var n = parseInt(daysInput && daysInput.value, 10);
-      if (!isFinite(n)) n = 1;
-      n = Math.max(1, Math.min(30, n));
-      if (daysInput) daysInput.value = String(n);
-      return n;
+    /* One stepper for days (1-30) and travellers (1-10). */
+    function stepper(name, max) {
+      var input = form.querySelector(".chilly-" + name + "-input");
+      function value() {
+        var n = parseInt(input && input.value, 10);
+        if (!isFinite(n)) n = 1;
+        n = Math.max(1, Math.min(max, n));
+        if (input) input.value = String(n);
+        return n;
+      }
+      if (input) input.addEventListener("change", render);
+      [["minus", -1], ["plus", 1]].forEach(function (pair) {
+        var btn = form.querySelector(".chilly-" + name + "-" + pair[0]);
+        if (btn) btn.addEventListener("click", function () {
+          if (input) input.value = String(value() + pair[1]); render();
+        });
+      });
+      return value;
     }
     function render() {
       var r = checked();
@@ -63,28 +85,24 @@
       var oneDay = r.getAttribute("data-one-day") === "1";
       if (selector) selector.hidden = !oneDay;
       var d = oneDay ? days() : 1;
-      var total = unit * d; // d is clamped days for one-day plans, else 1
+      var t = travellers();
+      var total = lineTotal(unit, d, t);
       out.setAttribute("data-chilly-price-usd", String(total));
       out.textContent = fmt(total);
       if (breakdown) {
-        breakdown.textContent = oneDay
-          ? "(" + fmt(unit) + " × " + d + (d === 1 ? " day" : " days") + " = " + fmt(total) + ")"
-          : "";
+        var parts = [fmt(unit)];
+        if (oneDay) parts.push(d + (d === 1 ? " day" : " days"));
+        if (t > 1 || !oneDay) parts.push(t + (t === 1 ? " traveller" : " travellers"));
+        breakdown.textContent = parts.length > 1
+          ? "(" + parts.join(" × ") + " = " + fmt(total) + ")" : "";
       }
     }
     rows.forEach(function (row) {
       var r = row.querySelector("input[type=radio]");
       if (r) r.addEventListener("change", render);
     });
-    if (daysInput) daysInput.addEventListener("change", render);
-    var minus = form.querySelector(".chilly-days-minus");
-    var plus = form.querySelector(".chilly-days-plus");
-    if (minus) minus.addEventListener("click", function () {
-      daysInput.value = String(Math.max(1, days() - 1)); render();
-    });
-    if (plus) plus.addEventListener("click", function () {
-      daysInput.value = String(Math.min(30, days() + 1)); render();
-    });
+    var days = stepper("days", 30);
+    var travellers = stepper("travellers", 10);
     /* Unlimited / Fixed data toggle, counts derived server-side. */
     var toggleBtns = document.querySelectorAll(".chilly-data-toggle-btn");
     var noMatch = form.querySelector(".chilly-no-matching-plans");
@@ -114,14 +132,15 @@
       var r = checked();
       if (!r || r.closest(".chilly-plan-row").hidden) return;
       var unit = parseFloat(r.getAttribute("data-price-usd")) || 0;
-      var d = r.getAttribute("data-one-day") === "1" ? days() : 1;
+      var oneDay = r.getAttribute("data-one-day") === "1";
       var items = loadCart().filter(function (i) { return i.id !== r.value; });
       items.push({
         id: r.value,
         title: r.getAttribute("data-plan-title") || "",
         destination: r.getAttribute("data-destination") || "",
         finePrint: r.getAttribute("data-fine-print") || "",
-        unitUsd: unit, days: d
+        unitUsd: unit, days: oneDay ? days() : 1,
+        travellers: travellers(), oneDay: oneDay
       });
       saveCart(items);
       if (note) note.textContent = "Added to cart.";
@@ -139,7 +158,7 @@
       box.textContent = "";
       var grand = 0;
       items.forEach(function (item, idx) {
-        var line = item.unitUsd * item.days;
+        var line = lineTotal(item.unitUsd, item.days, item.travellers);
         grand += line;
         var row = document.createElement("div");
         row.className = "chilly-cart-item";
@@ -148,8 +167,11 @@
         main.textContent = item.title + (item.destination ? " — " + item.destination : "");
         var maths = document.createElement("span");
         maths.className = "chilly-cart-item-maths";
-        maths.textContent = fmt(item.unitUsd) + " × " + item.days +
-          (item.days === 1 ? " day" : " days") + " = " + fmt(line);
+        /* DEF-024: fixed plans make no day claim; validity is in fine print. */
+        maths.textContent = fmt(item.unitUsd) +
+          (item.oneDay === false ? "" : " × " + item.days + (item.days === 1 ? " day" : " days")) +
+          " × " + item.travellers + (item.travellers === 1 ? " traveller" : " travellers") +
+          " = " + fmt(line);
         row.appendChild(main); row.appendChild(maths);
         /* Story 30: repeat plan fine print in cart and checkout. */
         var fine = document.createElement("span");
@@ -158,6 +180,19 @@
           "Plan fine print was not saved with this cart item — check the plan before checkout.";
         row.appendChild(fine);
         if (panel.getAttribute("data-dryrun-panel") === "cart") {
+          [["minus", "−", -1], ["plus", "+", 1]].forEach(function (pair) {
+            var qb = document.createElement("button");
+            qb.type = "button"; qb.textContent = pair[1];
+            qb.className = "chilly-cart-qty-btn chilly-cart-qty-" + pair[0];
+            qb.setAttribute("aria-label", (pair[2] < 0 ? "Remove one traveller from " :
+              "Add one traveller to ") + item.title);
+            qb.addEventListener("click", function () {
+              var next = loadCart();
+              if (next[idx]) { next[idx].travellers =
+                clampTravellers(next[idx].travellers + pair[2]); saveCart(next); renderCart(); }
+            });
+            row.appendChild(qb);
+          });
           var rm = document.createElement("button");
           rm.type = "button"; rm.className = "chilly-cart-remove";
           rm.textContent = "Remove";

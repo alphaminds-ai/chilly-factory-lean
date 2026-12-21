@@ -153,6 +153,20 @@
    "clause": "hand-rolled routes render template parts before wp_head so block script modules enqueue before import map; QA console/page errors name their page; zero console errors, no whitelist",
    "test": "tests/test_story59_compatibility_console.py",
    "marker": "qa console-errors data-compatibility-check-live"
+  },
+  {
+   "id": "DEF-024",
+   "name": "cart maths printed x 1 day for fixed multi-day plans because the stored days multiplier is 1, inventing a one-day validity",
+   "clause": "new cart items record one-day or fixed; fixed cart and checkout maths makes no day claim and validity stays in fine print; travellers 1-10 multiply the total and legacy items default to 1 traveller",
+   "test": "tests/test_story61_travellers_quantity.py",
+   "marker": "qa travellers-quantity travellers-legacy-cart"
+  },
+  {
+   "id": "DEF-025",
+   "name": "QA nullish-coalescing masked a correct null cookie choice as missing, and a string-marker test for the old days clamp hid behind an earlier gate failure until a later CI run",
+   "clause": "QA distinguishes a missing chillyConsent function (missing, fails) from a null no-choice-yet result (consent0.choice === null strict); days/travellers stepper bounds 30/10 and the shared Math.max(1, Math.min(max, n)) clamp are asserted as the behaviour contract, never a dead literal marker; a gate failure does not hide later unit-test failures",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa cookie-consent"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
