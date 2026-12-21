@@ -1048,7 +1048,17 @@ function chilly_email_code_request(): void {
 	if ( is_email( $email ) && strlen( $email ) <= 120 && $rate <= 10 && $email_rate <= 5 ) {
 		$code = (string) wp_rand( 100000, 999999 );
 		$key = 'chilly_code_' . md5( strtolower( $email ) );
-		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
+		// DEF-027: same per-email lock deletion holds; a tombstoned account
+		// gets no new code, and no code can be set during deletion.
+		$lock = chilly_delete_account_email_lock_name( $email );
+		if ( ! chilly_delete_account_lock_acquire( $lock ) ) { wp_safe_redirect( home_url( '/login/?login=sent' ) ); exit; }
+		$existing = get_user_by( 'email', $email );
+		$tombstoned = $existing instanceof WP_User && '' !== (string) get_user_meta( $existing->ID, 'chilly_account_tombstone', true );
+		if ( ! $tombstoned ) {
+			set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
+		}
+		chilly_delete_account_lock_release( $lock );
+		if ( $tombstoned ) { wp_safe_redirect( home_url( '/login/?login=sent' ) ); exit; }
 		$mailed = wp_mail( $email, 'Your Chilly login code', 'Your login code is ' . $code . '. It expires in 10 minutes. If you did not request it, ignore this email.' );
 		if ( ! $mailed ) {
 			delete_transient( $key );
@@ -1072,6 +1082,11 @@ function chilly_email_code_verify(): void {
 	$rate = chilly_rate_count( 'verify', $ip );
 	$email_rate = chilly_rate_count( 'verifymail', md5( strtolower( $email ) ) );
 	$key = 'chilly_code_' . md5( strtolower( $email ) );
+	// DEF-027: hold the per-email lock deletion also holds, from reading the
+	// pending code through setting the auth cookie, so a code read before
+	// deletion cannot complete after it and auto-create a fresh account.
+	$lock = chilly_delete_account_email_lock_name( $email );
+	if ( ! chilly_delete_account_lock_acquire( $lock ) ) { wp_safe_redirect( home_url( '/login/?login=rejected' ) ); exit; }
 	$data = get_transient( $key );
 	$ok = false;
 	$role = 'customer';
@@ -1088,10 +1103,16 @@ function chilly_email_code_verify(): void {
 		}
 	}
 	if ( ! $ok || ! is_email( $email ) ) {
+		chilly_delete_account_lock_release( $lock );
 		wp_safe_redirect( home_url( '/login/?login=rejected' ) );
 		exit;
 	}
 	$user = get_user_by( 'email', $email );
+	if ( $user instanceof WP_User && '' !== (string) get_user_meta( $user->ID, 'chilly_account_tombstone', true ) ) {
+		chilly_delete_account_lock_release( $lock );
+		wp_safe_redirect( home_url( '/login/?login=rejected' ) );
+		exit;
+	}
 	if ( ! $user instanceof WP_User ) {
 		$base = sanitize_user( strstr( $email, '@', true ), true );
 		if ( '' === $base ) { $base = 'customer'; }
@@ -1102,11 +1123,13 @@ function chilly_email_code_verify(): void {
 		$user = is_int( $user_id ) ? get_user_by( 'id', $user_id ) : false;
 	}
 	if ( ! $user instanceof WP_User || in_array( 'administrator', $user->roles, true ) ) {
+		chilly_delete_account_lock_release( $lock );
 		wp_safe_redirect( home_url( '/login/?login=rejected' ) );
 		exit;
 	}
 	wp_set_current_user( $user->ID );
 	wp_set_auth_cookie( $user->ID, true );
+	chilly_delete_account_lock_release( $lock );
 	wp_safe_redirect( home_url( '/wallet/' ) );
 	exit;
 }
@@ -1195,20 +1218,42 @@ add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
 
 /** Story 64: delete own account. Pure decision, executed in tests.
  * @param array<string,mixed> $s Decision inputs. */
+/** DEF-027: roles must be a non-empty subset of the eligible set exactly;
+ * any extra role (editor, shop_manager, subscriber, ...) blocks.
+ * @param array<int,mixed> $roles Role slugs. */
+function chilly_delete_account_roles_eligible( array $roles ): bool {
+	return array() !== $roles && array() === array_diff( $roles, array( 'customer', 'chilly_reseller', 'chilly_affiliate' ) );
+}
+/** DEF-027: unavailable WooCommerce order storage is unknown, never zero. */
+function chilly_delete_account_woo_unknown( bool $wc_get_orders_exists ): bool {
+	return ! $wc_get_orders_exists;
+}
+/** DEF-027: GET_LOCK returns 1 only when acquired; 0, null, false fail closed.
+ * @param mixed $result Raw GET_LOCK result. */
+function chilly_delete_account_lock_ok( $result ): bool {
+	return 1 === $result || '1' === $result;
+}
 function chilly_delete_account_decision( array $s ): string {
 	if ( empty( $s['logged_in'] ) ) { return 'login'; }
 	if ( ! empty( $s['can_manage'] ) || ! empty( $s['is_admin'] ) ) { return 'admin'; }
-	if ( empty( $s['eligible_role'] ) ) { return 'role'; }
+	if ( ! isset( $s['roles'] ) || ! is_array( $s['roles'] ) || ! chilly_delete_account_roles_eligible( $s['roles'] ) ) { return 'role'; }
 	if ( 'DELETE' !== ( $s['confirm'] ?? '' ) || empty( $s['understand'] ) ) { return 'confirm'; }
 	if ( ! empty( $s['unknown'] ) || null === ( $s['balance_cents'] ?? null ) || null === ( $s['records'] ?? null ) ) { return 'unknown'; }
 	if ( 0 !== (int) $s['balance_cents'] || (int) $s['records'] > 0 ) { return 'blocked'; }
 	return 'ok';
 }
 /** Audited storage only; any query doubt is unknown, never zero.
+ * $email is captured before deletion for the post-delete sweep, when the
+ * user row no longer exists to look it up from.
  * @return array{balance_cents:?int,records:?int,unknown:bool} */
-function chilly_delete_account_state( int $user_id ): array {
+function chilly_delete_account_state( int $user_id, string $email = '' ): array {
 	global $wpdb;
 	$unknown = is_multisite();
+	if ( '' === $email ) {
+		$owner = get_userdata( $user_id );
+		if ( false === $owner ) { $unknown = true; } else { $email = $owner->user_email; }
+	}
+	if ( '' === $email ) { $unknown = true; }
 	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user_id ) );
 	if ( '' !== (string) $wpdb->last_error ) { $unknown = true; }
 	$records = 0;
@@ -1216,27 +1261,57 @@ function chilly_delete_account_state( int $user_id ): array {
 		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}{$table} WHERE user_id = %d", $user_id ) );
 		if ( '' !== (string) $wpdb->last_error || null === $count ) { $unknown = true; } else { $records += (int) $count; }
 	}
-	if ( function_exists( 'wc_get_orders' ) ) {
-		$owner = get_userdata( $user_id );
-		if ( false === $owner ) { $unknown = true; }
+	// DEF-027: WooCommerce absent (deactivated/uninstalled, HPOS data possibly
+	// retained) is unknown and blocks; absent is never counted as zero orders.
+	// status all, not any: any excludes search-excluded statuses such as
+	// checkout-draft and trash, which still retain billing personal data.
+	if ( chilly_delete_account_woo_unknown( function_exists( 'wc_get_orders' ) ) ) {
+		$unknown = true;
+	} else {
 		try {
-			foreach ( array( array( 'customer_id' => $user_id ), array( 'billing_email' => false === $owner ? '' : $owner->user_email ) ) as $query ) {
-				$woo = wc_get_orders( $query + array( 'limit' => 1, 'return' => 'ids', 'status' => 'any' ) );
+			foreach ( array( array( 'customer_id' => $user_id ), array( 'billing_email' => $email ) ) as $query ) {
+				$woo = wc_get_orders( $query + array( 'limit' => 1, 'return' => 'ids', 'status' => 'all' ) );
 				if ( is_wp_error( $woo ) || ! is_array( $woo ) ) { $unknown = true; } else { $records += count( $woo ); }
 			}
 		} catch ( Throwable $e ) { $unknown = true; }
-	} elseif ( class_exists( 'WooCommerce' ) ) { $unknown = true; }
+	}
 	$markup = get_user_meta( $user_id, 'chilly_markup_percent', true );
 	if ( ! is_scalar( $markup ) ) { $unknown = true; } elseif ( '' !== (string) $markup && '0' !== (string) $markup ) { $records++; }
-	$posts = get_posts( array( 'author' => $user_id, 'post_type' => 'any', 'post_status' => 'any', 'fields' => 'ids', 'posts_per_page' => 1 ) );
-	if ( '' !== (string) $wpdb->last_error ) { $unknown = true; }
-	$records += count( $posts );
-	$comments = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d", $user_id ) );
+	// Authored posts counted directly: every type and status, trash included
+	// (post_status any excludes trash, so a trashed post would slip through).
+	$posts = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_author = %d", $user_id ) );
+	if ( '' !== (string) $wpdb->last_error || null === $posts ) { $unknown = true; } else { $records += (int) $posts; }
+	// Comments by user_id in every status, plus guest comments/reviews left
+	// under the same email (user_id 0 still retains name, email and IP).
+	$comments = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d OR LOWER(comment_author_email) = LOWER(%s)", $user_id, $email ) );
 	if ( '' !== (string) $wpdb->last_error || null === $comments ) { $unknown = true; } else { $records += (int) $comments; }
 	return array( 'balance_cents' => $unknown ? null : (int) $balance, 'records' => $unknown ? null : $records, 'unknown' => $unknown );
 }
+/** Per-user MySQL named lock; short timeout, fail closed if not acquired. */
+function chilly_delete_account_lock_acquire( string $name ): bool {
+	global $wpdb;
+	$result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 2)', $name ) );
+	return '' === (string) $wpdb->last_error && chilly_delete_account_lock_ok( $result );
+}
+function chilly_delete_account_lock_release( string $name ): void {
+	global $wpdb;
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+}
+function chilly_delete_account_email_lock_name( string $email ): string {
+	return 'chilly_delete_email_' . md5( strtolower( $email ) );
+}
+/** Undo a tombstone after a failed/blocked deletion: roles and meta restored.
+ * @param array<int,string> $roles Original roles. */
+function chilly_delete_account_untombstone( WP_User $user, array $roles ): void {
+	delete_user_meta( $user->ID, 'chilly_account_tombstone' );
+	$first = true;
+	foreach ( $roles as $role ) {
+		if ( $first ) { $user->set_role( $role ); $first = false; } else { $user->add_role( $role ); }
+	}
+	clean_user_cache( $user->ID );
+}
 function chilly_delete_account_eligible( WP_User $user ): bool {
-	return array() !== array_intersect( $user->roles, array( 'customer', 'chilly_reseller', 'chilly_affiliate' ) );
+	return chilly_delete_account_roles_eligible( $user->roles );
 }
 /** Dashboard and My Account section; logged-out sees login, no form. */
 function chilly_delete_account_section(): string {
@@ -1250,7 +1325,7 @@ function chilly_delete_account_section(): string {
 		return sprintf( $card, 'blocked-role', '<p>This account cannot be deleted here. Please <a href="' . esc_url( home_url( '/support/' ) ) . '">contact support</a>.</p>' );
 	}
 	$state = chilly_delete_account_state( $user->ID );
-	$pre = chilly_delete_account_decision( array( 'logged_in' => true, 'can_manage' => false, 'is_admin' => false, 'eligible_role' => true, 'confirm' => 'DELETE', 'understand' => true ) + $state );
+	$pre = chilly_delete_account_decision( array( 'logged_in' => true, 'can_manage' => false, 'is_admin' => false, 'roles' => $user->roles, 'confirm' => 'DELETE', 'understand' => true ) + $state );
 	$warn = '<p>Deleting is permanent. Your wallet balance and ledger, orders, and affiliate or reseller records are checked first: if your wallet balance is not zero or active records exist, deletion is blocked here and you must <a href="' . esc_url( home_url( '/support/' ) ) . '">contact support</a>. No payment or payout is made. You are signed in with an email code, so no password is asked for.</p>';
 	$status = isset( $_GET['delete-account'] ) && is_string( $_GET['delete-account'] ) ? sanitize_text_field( wp_unslash( $_GET['delete-account'] ) ) : '';
 	$messages = array( 'confirm' => 'Type DELETE exactly and tick the box to continue.', 'blocked' => 'Deletion is blocked because records need support review. Please contact support.', 'unknown' => 'We could not check your records, so nothing was deleted. Please contact support.', 'failed' => 'Your account was not deleted. Please contact support.' );
@@ -1279,34 +1354,100 @@ function chilly_delete_account_handle(): void {
 	$input = array(
 		'logged_in' => true, 'can_manage' => current_user_can( 'manage_options' ),
 		'is_admin' => is_super_admin( $user->ID ) || in_array( 'administrator', $user->roles, true ),
-		'eligible_role' => chilly_delete_account_eligible( $user ),
+		'roles' => $user->roles,
 		'confirm' => isset( $_POST['delete_confirm'] ) ? wp_unslash( $_POST['delete_confirm'] ) : '',
 		'understand' => isset( $_POST['delete_understand'] ) && '1' === wp_unslash( $_POST['delete_understand'] ),
 	);
 	$decision = chilly_delete_account_decision( $input + $state );
 	if ( 'ok' !== $decision ) { wp_safe_redirect( home_url( '/wallet/?delete-account=' . $decision ) ); exit; }
-	// Fresh balance/record check immediately before deletion (same request).
-	$decision = chilly_delete_account_decision( $input + chilly_delete_account_state( $user->ID ) );
-	if ( 'ok' !== $decision ) { wp_safe_redirect( home_url( '/wallet/?delete-account=' . $decision ) ); exit; }
-	delete_transient( 'chilly_code_' . md5( strtolower( $user->user_email ) ) ); // Pending email code must not resurrect the account.
-	WP_Session_Tokens::get_instance( $user->ID )->destroy_all(); // Every session, not only this browser.
-	require_once ABSPATH . 'wp-admin/includes/user.php';
-	if ( true !== wp_delete_user( $user->ID ) ) { wp_safe_redirect( home_url( '/wallet/?delete-account=failed' ) ); exit; }
-	global $wpdb;
-	$wpdb->delete( $wpdb->prefix . 'chilly_wallets', array( 'user_id' => $user->ID ) ); // Zero-balance wallet row must not orphan.
-	wp_destroy_current_session();
-	wp_clear_auth_cookie();
-	foreach ( array( 'chilly_ref', 'chilly_cookie_consent' ) as $cookie ) {
-		setcookie( $cookie, '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+	// DEF-027 race guard, strongest feasible in this storage: per-user and
+	// per-email MySQL GET_LOCK (the email-code request/verify handlers take
+	// the email lock, so no code can be issued, verified or auto-create an
+	// account during deletion), tombstone first inside the locks, records
+	// re-checked after tombstone immediately before deletion, conditional
+	// zero-balance wallet delete and a post-delete sweep that fails loudly.
+	// Residual, stated honestly: external writers that do not take these
+	// locks (WooCommerce checkout, core comment/post inserts, a direct
+	// wallet credit) can still write during deletion; the tombstone, role
+	// removal and session destruction stop new authenticated activity from
+	// this account first, and the sweep detects a late record and reports
+	// cleanup instead of success, but no absolute guarantee exists here.
+	$email = $user->user_email;
+	$roles = $user->roles;
+	$user_lock = 'chilly_delete_user_' . $user->ID;
+	if ( ! chilly_delete_account_lock_acquire( $user_lock ) ) { wp_safe_redirect( home_url( '/wallet/?delete-account=unknown' ) ); exit; }
+	$email_lock = chilly_delete_account_email_lock_name( $email );
+	$redirect = '/wallet/?delete-account=unknown';
+	try {
+		if ( chilly_delete_account_lock_acquire( $email_lock ) ) {
+			try {
+				$decision = chilly_delete_account_decision( $input + chilly_delete_account_state( $user->ID, $email ) );
+				if ( 'ok' !== $decision ) {
+					$redirect = '/wallet/?delete-account=' . $decision;
+				} else {
+					// Tombstone first: block-login meta the email-code handlers
+					// check, then remove every role so no capability remains.
+					update_user_meta( $user->ID, 'chilly_account_tombstone', time() );
+					$user->set_role( '' );
+					clean_user_cache( $user->ID );
+					$fresh = get_userdata( $user->ID );
+					if ( false === $fresh || array() !== $fresh->roles || '' === (string) get_user_meta( $user->ID, 'chilly_account_tombstone', true ) ) {
+						chilly_delete_account_untombstone( $user, $roles );
+						$redirect = '/wallet/?delete-account=failed';
+					} else {
+						delete_transient( 'chilly_code_' . md5( strtolower( $email ) ) ); // Pending email code must not resurrect the account.
+						WP_Session_Tokens::get_instance( $user->ID )->destroy_all(); // Every session, not only this browser.
+						// Recheck records after tombstone, immediately before delete.
+						$decision = chilly_delete_account_decision( $input + chilly_delete_account_state( $user->ID, $email ) );
+						if ( 'ok' !== $decision ) {
+							chilly_delete_account_untombstone( $user, $roles );
+							$redirect = '/?delete-account=' . $decision;
+						} else {
+							require_once ABSPATH . 'wp-admin/includes/user.php';
+							if ( true !== wp_delete_user( $user->ID ) ) {
+								chilly_delete_account_untombstone( $user, $roles );
+								$redirect = '/?delete-account=failed';
+							} else {
+								global $wpdb;
+								// Conditional delete only: a credit landing in the
+								// window is never silently deleted with the row.
+								$cleaned = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d AND balance_cents = 0", $user->ID ) );
+								$sweep = chilly_delete_account_state( $user->ID, $email );
+								$wallet_left = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user->ID ) );
+								wp_destroy_current_session();
+								wp_clear_auth_cookie();
+								foreach ( array( 'chilly_ref', 'chilly_cookie_consent' ) as $cookie ) {
+									setcookie( $cookie, '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+								}
+								$dirty = false === $cleaned || '' !== (string) $wpdb->last_error || null === $wallet_left || (int) $wallet_left > 0
+									|| ! empty( $sweep['unknown'] ) || 0 !== (int) ( $sweep['balance_cents'] ?? 1 ) || (int) ( $sweep['records'] ?? 1 ) > 0;
+								$redirect = $dirty ? '/?delete-account=cleanup' : '/?account-deleted=1';
+							}
+						}
+					}
+				}
+			} finally {
+				chilly_delete_account_lock_release( $email_lock );
+			}
+		}
+	} finally {
+		chilly_delete_account_lock_release( $user_lock );
 	}
-	wp_safe_redirect( home_url( '/?account-deleted=1' ) );
+	wp_safe_redirect( home_url( $redirect ) );
 	exit;
 }
 add_action( 'admin_post_chilly_delete_account', 'chilly_delete_account_handle' );
 /** Plain home message after deletion; no personal data in the URL. */
 function chilly_account_deleted_notice(): void {
-	if ( chilly_catalogue_host_ok() && ! is_user_logged_in() && isset( $_GET['account-deleted'] ) && is_string( $_GET['account-deleted'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['account-deleted'] ) ) ) {
+	if ( ! chilly_catalogue_host_ok() || is_user_logged_in() ) { return; }
+	if ( isset( $_GET['account-deleted'] ) && is_string( $_GET['account-deleted'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['account-deleted'] ) ) ) {
 		echo '<p class="chilly-card" role="status" data-account-deleted="1">Your account has been deleted.</p>';
+		return;
+	}
+	$status = isset( $_GET['delete-account'] ) && is_string( $_GET['delete-account'] ) ? sanitize_text_field( wp_unslash( $_GET['delete-account'] ) ) : '';
+	$messages = array( 'blocked' => 'Deletion is blocked because records need support review. Please contact support.', 'unknown' => 'We could not check your records, so nothing was deleted. Please contact support.', 'failed' => 'Your account was not deleted. Please contact support.', 'cleanup' => 'Your account has been deleted, but some records need support review. Please contact support.' );
+	if ( isset( $messages[ $status ] ) ) {
+		echo '<p class="chilly-card" role="alert" data-delete-account-notice="' . esc_attr( $status ) . '">' . esc_html( $messages[ $status ] ) . '</p>';
 	}
 }
 add_action( 'wp_footer', 'chilly_account_deleted_notice', 33 );
