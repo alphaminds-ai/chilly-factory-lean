@@ -1233,6 +1233,7 @@ function chilly_delete_account_woo_unknown( bool $wc_get_orders_exists ): bool {
 function chilly_delete_account_lock_ok( $result ): bool {
 	return 1 === $result || '1' === $result;
 }
+/** @param array<string,mixed> $s Decision inputs. */
 function chilly_delete_account_decision( array $s ): string {
 	if ( empty( $s['logged_in'] ) ) { return 'login'; }
 	if ( ! empty( $s['can_manage'] ) || ! empty( $s['is_admin'] ) ) { return 'admin'; }
@@ -1267,14 +1268,14 @@ function chilly_delete_account_state( int $user_id, string $email = '' ): array 
 	// checkout-draft and trash, which still retain billing personal data.
 	if ( chilly_delete_account_woo_unknown( function_exists( 'wc_get_orders' ) ) ) {
 		$unknown = true;
-	} else {
+	} elseif ( function_exists( 'wc_get_orders' ) ) {
 		try {
 			foreach ( array( array( 'customer_id' => $user_id ), array( 'billing_email' => $email ) ) as $query ) {
 				$woo = wc_get_orders( $query + array( 'limit' => 1, 'return' => 'ids', 'status' => 'all' ) );
 				if ( is_wp_error( $woo ) || ! is_array( $woo ) ) { $unknown = true; } else { $records += count( $woo ); }
 			}
 		} catch ( Throwable $e ) { $unknown = true; }
-	}
+	} else { $unknown = true; }
 	$markup = get_user_meta( $user_id, 'chilly_markup_percent', true );
 	if ( ! is_scalar( $markup ) ) { $unknown = true; } elseif ( '' !== (string) $markup && '0' !== (string) $markup ) { $records++; }
 	// Authored posts counted directly: every type and status, trash included
