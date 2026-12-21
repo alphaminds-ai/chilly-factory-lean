@@ -185,23 +185,73 @@ function chilly_factory_dashboard_is_page( mixed $page ): bool {
 }
 
 /**
+ * DEF-021 slug occupancy: exact slug across page+attachment, every
+ * status including trash/inherit/auto-draft and custom statuses.
+ * That is the namespace WordPress wp_unique_post_slug() checks for a
+ * hierarchical page (no status filter), so an occupant there makes
+ * wp_insert_post() suffix the new page to factory-dashboard-2, -3...
+ * A plain post slug is a separate namespace and does not block.
+ * Returns null when occupancy cannot be verified: fail closed.
+ */
+function chilly_factory_dashboard_slug_occupied(): ?bool {
+	if ( ! function_exists( 'get_posts' ) ) { return null; }
+	$statuses = array( 'publish', 'private', 'draft', 'pending', 'future',
+		'trash', 'inherit', 'auto-draft' );
+	if ( function_exists( 'get_post_stati' ) ) {
+		$statuses = array_values( array_unique( array_merge(
+			$statuses, array_keys( (array) get_post_stati() ) ) ) );
+	}
+	$found = get_posts(
+		array(
+			'post_type'           => array( 'page', 'attachment' ),
+			'name'                => 'factory-dashboard',
+			'post_status'         => $statuses,
+			'posts_per_page'      => 5,
+			'no_found_rows'       => true,
+			'ignore_sticky_posts' => true,
+			'suppress_filters'    => true,
+		)
+	);
+	if ( ! is_array( $found ) ) { return null; }
+	foreach ( $found as $occupant ) {
+		if ( is_object( $occupant )
+			&& in_array( $occupant->post_type ?? '', array( 'page', 'attachment' ), true )
+			&& 'factory-dashboard' === ( $occupant->post_name ?? '' ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Ensure private admin page exists on test2 (idempotent, slug-checked).
  * Repairs a public/draft/shortcode-missing page, preserving content.
  * Admin-triggered only (manage_options, as Story 22): no anonymous
  * write. The page stays private, shortcode admin-only; the marker and
  * smoke prove state truthfully and fail if the page is missing.
+ * DEF-021: if the exact slug is occupied by a non-exact object
+ * (attachment, trash, auto-draft or custom-status page/attachment),
+ * insert nothing: no insert loop, no suffixed-page write amplification
+ * on every admin init. A human must clear the occupant first.
  */
 function chilly_factory_dashboard_page(): void {
 	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) { return; }
-	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' ) ) {
+	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' )
+		|| ! function_exists( 'get_posts' ) || ! function_exists( 'get_post' ) ) {
 		return;
 	}
 	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
-	// DEF-021: only an exact page/slug object may be repaired in place.
-	// An attachment/post/trash/wrong-slug object is never updated and
-	// never counts as the dashboard; create the real private page.
-	if ( ! chilly_factory_dashboard_is_page( $page ) || 'trash' === $page->post_status ) {
-		wp_insert_post(
+	// DEF-021: only an exact page/slug object in a repairable status
+	// may be repaired in place. An attachment/post/trash/wrong-slug
+	// object is never updated and never counts as the dashboard.
+	$repairable = chilly_factory_dashboard_is_page( $page )
+		&& in_array( $page->post_status ?? '', array( 'private', 'publish', 'draft', 'pending', 'future' ), true );
+	if ( ! $repairable ) {
+		// Insert only into a verified-empty slug namespace. Occupied
+		// or unverifiable means insert nothing, however often admin
+		// init runs; the marker stays invalid/missing and smoke fails.
+		if ( false !== chilly_factory_dashboard_slug_occupied() ) { return; }
+		$inserted = wp_insert_post(
 			array(
 				'post_type'    => 'page',
 				'post_status'  => 'private',
@@ -210,6 +260,18 @@ function chilly_factory_dashboard_page(): void {
 				'post_content' => '[chilly_factory_dashboard]',
 			)
 		);
+		if ( ! is_int( $inserted ) || $inserted <= 0 ) { return; }
+		// Verify the inserted post really got the exact slug. If an
+		// occupant raced in and WordPress suffixed it (-2, -3...),
+		// remove only that stray page just created here; the occupant
+		// then blocks every later insert, so nothing accumulates.
+		$created = get_post( $inserted );
+		if ( is_object( $created ) && ! chilly_factory_dashboard_is_page( $created )
+			&& 'page' === ( $created->post_type ?? '' )
+			&& str_starts_with( (string) ( $created->post_name ?? '' ), 'factory-dashboard-' )
+			&& function_exists( 'wp_delete_post' ) ) {
+			wp_delete_post( $inserted, true );
+		}
 		return;
 	}
 	$content = (string) $page->post_content;
@@ -249,8 +311,16 @@ function chilly_factory_dashboard_marker(): void {
 	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
 	$is_page = chilly_factory_dashboard_is_page( $page );
 	$shortcode = $is_page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
-	$state = ! $page ? 'missing'
-		: ( $is_page && 'private' === $page->post_status && $shortcode ? 'ready' : 'invalid' );
+	if ( $is_page && 'private' === $page->post_status && $shortcode ) {
+		$state = 'ready';
+	} elseif ( $page ) {
+		$state = 'invalid';
+	} else {
+		// DEF-021: no exact page but the slug is occupied (attachment/
+		// trash) or occupancy is unverifiable: invalid, never ready.
+		// Verified-empty namespace is honestly missing.
+		$state = false === chilly_factory_dashboard_slug_occupied() ? 'missing' : 'invalid';
+	}
 	echo '<p data-factory-dashboard-page="' . esc_attr( $state )
 		. '" data-factory-dashboard-shortcode="' . ( $shortcode ? '1' : '0' ) . '" hidden>factory dashboard</p>';
 }
