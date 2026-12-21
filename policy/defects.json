@@ -209,6 +209,13 @@
    "clause": "reconcile promotes counts-complete with matching snapshot hash and Woo provenance and stale or absent heartbeat to complete finished 1 idempotently on init; recent heartbeat (age 0-179 seconds) is an active import, never promoted or demoted, state stays honest importing; absent, stale or future-dated lock proves no live writer; smoke waits once bounded 300 seconds and QA 240 seconds with finished and lock evidence logged, assertions unchanged and never weakened",
    "test": "tests/test_story71_catalogue_finished.py",
    "marker": "smoke catalogue poll state reason finished lockActive lockAge published total destinations categories; qa catalogue poll + catalogue-complete"
+  },
+  {
+   "id": "DEF-032",
+   "name": "factory dashboard private page answered anonymous visitors 404 before the shortcode locked message could render, so QA 50876350380 on main d44ffea failed console-errors and failed-requests in all 4 views (276/284) while factory-dashboard-page and gates-acdsp login-text passed; smoke only asserted no pipeline-data leak and logged the status, so the 404 passed smoke",
+   "clause": "on test2, anonymous or non-admin GET/HEAD of the exact /factory-dashboard/ path with the exact private shortcode page ready returns 200 locked/login (data-factory-dashboard=locked, login link) with no pipeline, snapshot or gates data and no external assets; admin manage_options renders the dashboard as before; missing, invalid or occupied page (DEF-021), off-host, other paths and other methods keep truthful 404 with no interception; page never made public; smoke asserts anonymous 200 plus locked plus login and QA gates-acdsp asserts status 200 plus locked plus login in all 4 views, console-errors and failed-requests unchanged with no whitelist",
+   "test": "tests/test_story72_dashboard_locked.py",
+   "marker": "smoke Dashboard page anonymous status=200 locked; qa gates-acdsp status=200 locked login, console-errors and failed-requests none"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

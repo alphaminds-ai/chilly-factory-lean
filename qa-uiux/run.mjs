@@ -120,13 +120,15 @@ for (const view of views) {
       && consent1.hidden && consent1.choice === "rejected" && !consent1.ref && consent1.theme === view.scheme,
       JSON.stringify({ consent0, consent1 }));
     rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
-    // Story 68: gates panel is admin-only; logged out = locked, no leak.
+    // Story 68/72: gates panel is admin-only; logged out = 200
+    // locked/login page (DEF-032), no leak, no 404 console error.
     r = await go("/factory-dashboard/");
     const gatesQa = await page.evaluate(() => ({ text: document.body.innerText,
       locked: !!document.querySelector('[data-factory-dashboard="locked"]'),
+      login: !!document.querySelector('a[href*="wp-login.php"]'),
       panel: !!document.querySelector('[data-gates-acdsp]'),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    rec("gates-acdsp", view.name, gatesQa.overflow <= 1 && !gatesQa.panel && (gatesQa.locked || /log in|login/i.test(gatesQa.text)) && !/Ask Check Decide Save Pick gates/.test(gatesQa.text), JSON.stringify(gatesQa).slice(0, 200));
+    rec("gates-acdsp", view.name, r && r.status() === 200 && gatesQa.overflow <= 1 && gatesQa.locked && gatesQa.login && !gatesQa.panel && !/Ask Check Decide Save Pick gates|Factory staging dashboard|Awaiting approval/.test(gatesQa.text), `status=${r?.status()} ` + JSON.stringify(gatesQa).slice(0, 200));
     await go("/");
     rec("checkout-dryrun-marker", view.name, home.checkout && home.checkout.state === "dry_run_complete" && home.checkout.balance === home.checkout.ledger, JSON.stringify(home.checkout));
     if (!firstProduct && home.productLinks.length) firstProduct = home.productLinks[0];

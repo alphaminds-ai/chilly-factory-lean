@@ -121,7 +121,13 @@ echo "derive OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-4:], ["DEF-028", "DEF-029", "DEF-030", "DEF-031"])
+        self.assertIn("DEF-030", ids)
+        self.assertEqual(ids, sorted(ids))  # append order preserved
+        i30 = ids.index("DEF-030")
+        self.assertGreaterEqual(i30, 2)
+        # DEF-030 keeps its neighbours/order; later defects may follow it.
+        self.assertEqual(ids[i30 - 2:i30 + 2],
+                         ["DEF-028", "DEF-029", "DEF-030", "DEF-031"])
         d30 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-030"]
         self.assertEqual([d["test"] for d in d30],
                          ["tests/test_story70_catalogue_state.py"])
