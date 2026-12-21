@@ -31,3 +31,7 @@
 - Story21 PR #54 policy-approved label applied; CI rerun after label.
 
 - Story21 Done blocked until merged staging smoke plus full QA rerun pass; DEF-009 not closed on header emission alone. Reviewer FAIL 7902583414 bounded fixes: chatbot-close, affiliate/reseller QA clauses, repeatable purge, metrics escapes=1.
+
+- Story21 QA rerun 50736886762: TOTAL 168 PASS 164 FAIL 4, all destination-page links=0 priced=true. DEF-011 QA clause counted product links while Story18 plan rows are radios; fix counts rows. Privacy/shop/chatbot-close/affiliate/reseller clauses PASS. Staging smoke still pending: first deploy success smoke stale-cache fail, two re-dispatch FTPS timeout deploy fail smoke skipped (unknown, not Done).
+
+- DEF-011 PR #56 policy-approved label applied.

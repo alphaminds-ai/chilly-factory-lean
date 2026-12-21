@@ -82,7 +82,7 @@ for (const view of views) {
     r = await go("/?s=Japan&post_type=product");
     const search = await page.evaluate(() => ({
       text: document.body.innerText.slice(0, 3000),
-      products: document.querySelectorAll('a[href*="/product/"]').length,
+      products: Math.max(document.querySelectorAll('a[href*="/product/"]').length, document.querySelectorAll(".chilly-plan-row").length), // Story18 plan rows are selectable radios, not product links (DEF-011)
       japanLinks: [...document.querySelectorAll('a[href*="/product/"]')].filter(a => /japan/i.test(a.getAttribute("href") + a.textContent)).length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
@@ -104,7 +104,7 @@ for (const view of views) {
     const catPath = new URL(firstCategory, BASE).pathname;
     r = await go(catPath);
     const cat = await page.evaluate(() => ({
-      products: document.querySelectorAll('a[href*="/product/"]').length,
+      products: Math.max(document.querySelectorAll('a[href*="/product/"]').length, document.querySelectorAll(".chilly-plan-row").length), // Story18 plan rows are selectable radios, not product links (DEF-011)
       japanLinks: [...document.querySelectorAll('a[href*="/product/"]')].filter(a => /japan/i.test(a.getAttribute("href") + a.textContent)).length,
       priced: /USD|\$\d/.test(document.body.innerText),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
