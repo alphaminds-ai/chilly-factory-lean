@@ -21,6 +21,7 @@ function chilly_lean_assets(): void {
 		$version,
 		array( 'strategy' => 'defer', 'in_footer' => true )
 	);
+	wp_enqueue_script( 'chilly-lean-chatbot', get_theme_file_uri( 'assets/chatbot.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-destination', get_theme_file_uri( 'assets/destination.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 }
 add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
