@@ -113,7 +113,11 @@ def check(manifest, root):
         if not path.is_file():
             errors.append(f"{view}: screenshot file missing {name}")
             continue
-        data = path.read_bytes()
+        with path.open("rb") as fh:
+            data = fh.read(10 * 1024 * 1024 + 1)  # hard cap at load
+        if len(data) > 10 * 1024 * 1024:
+            errors.append(f"{view}: screenshot file over 10 MiB cap")
+            continue
         dims = png_dimensions(data)
         if dims is None:
             errors.append(f"{view}: not a decodable PNG "
