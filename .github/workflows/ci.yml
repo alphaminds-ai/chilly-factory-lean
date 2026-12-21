@@ -34,7 +34,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qx 'design/visual-baseline.json'; then
+          if git diff --name-only -z "$BASE_SHA" "$HEAD_SHA" | grep -zqx 'design/visual-baseline.json'; then
             case ",$PR_LABELS," in *,policy-approved,*) echo "baseline change policy-approved";; *) echo "::error::visual-baseline change needs policy-approved"; exit 1;; esac
           fi
           python3 -c "import json; json.load(open('design/visual-baseline.json')); print('visual-baseline valid')"
@@ -72,12 +72,12 @@ jobs:
             python3 scripts/factory/first_pass.py metrics.csv --base /tmp/base-metrics.csv --stories-dir stories $POLICY --min-rate 0.35
             # Screenshot baseline manifest/images: builder cannot move
             # goalposts; change or deletion needs policy-approved.
-            if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qiE '^(wp-content/(themes|plugins)/|.*\.(css|js|mjs|scss|tsx|jsx|vue|svelte|html)$)'; then
+            if git diff --name-only -z "$BASE_SHA" "$HEAD_SHA" | grep -zqiE '^(wp-content/(themes|plugins)/|.*\.(css|js|mjs|scss|tsx|jsx|vue|svelte|html)$)'; then
               if [ ! -e design/screenshot-manifest.json ]; then
                 echo "::error::UI diff needs design/screenshot-manifest.json (omission not waivable; policy-approved covers baseline change only)"; exit 1
               fi
             fi
-            if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^design/(screenshot-manifest\.json|screenshots/)'; then
+            if git diff --name-only -z "$BASE_SHA" "$HEAD_SHA" | grep -zqE '^design/(screenshot-manifest\.json|screenshots/)'; then
               case ",$PR_LABELS," in *,policy-approved,*) echo "screenshot baseline change policy-approved";; *) echo "::error::screenshot baseline change needs policy-approved"; exit 1;; esac
             fi
           else
