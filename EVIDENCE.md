@@ -29,3 +29,5 @@
 - Remaining parity gaps plainly: social provider credentials/OAuth, AI chatbot key (guided links only now), payment/provisioning dry-run, multisite reseller storefronts, daily catalogue live refresh, analytics IDs, controlled paid order. Tokens/human minutes unknown, never invented.
 
 - Story21 PR #54 policy-approved label applied; CI rerun after label.
+
+- Story21 Done blocked until merged staging smoke plus full QA rerun pass; DEF-009 not closed on header emission alone. Reviewer FAIL 7902583414 bounded fixes: chatbot-close, affiliate/reseller QA clauses, repeatable purge, metrics escapes=1.
