@@ -1265,6 +1265,18 @@ function chilly_support_shortcode(): string {
 add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
 
 /**
+ * Typed read of the database error. PHPStan narrows $wpdb->last_error
+ * to '' after the first check and does not invalidate that narrowing
+ * across wpdb calls, so re-reading the property directly looks like
+ * dead code (CI 50888509320). This accessor returns string and reads
+ * the property fresh on every call, so each check stays live.
+ */
+function chilly_db_last_error(): string {
+	global $wpdb;
+	return (string) $wpdb->last_error;
+}
+
+/**
  * Story 66 (DEF-026): support rate counters expire. The hour bucket is
  * readable in the row name so cleanup can tell old rows from current
  * ones; the IP stays hashed, never raw. Current and previous hour
@@ -1283,12 +1295,12 @@ function chilly_support_rate_count( string $ip ): int {
 	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
 	// Check each write before the next query can clear last_error: a failed
 	// write on an existing row must fail closed, not read back a stale count.
-	if ( false === $inserted || '' !== (string) $wpdb->last_error ) { return 6; }
+	if ( false === $inserted || '' !== chilly_db_last_error() ) { return 6; }
 	// A corrupt stored value goes over the limit, never resets to a free pass.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
-	if ( false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error ) { return 6; }
+	if ( false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error() ) { return 6; }
 	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
-	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 6; }
+	if ( null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value ) ) { return 6; }
 	return (int) $value;
 }
 
@@ -1589,12 +1601,12 @@ function chilly_rate_count( string $bucket, string $identifier ): int {
 	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
 	// Check each write before the next query can clear last_error: a failed
 	// write on an existing row must fail closed, not read back a stale count.
-	if ( false === $inserted || '' !== (string) $wpdb->last_error ) { return 21; }
+	if ( false === $inserted || '' !== chilly_db_last_error() ) { return 21; }
 	// A corrupt stored value goes over the limit, never resets to a free pass.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 21 END WHERE option_name = %s", $name ) );
-	if ( false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error ) { return 21; }
+	if ( false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error() ) { return 21; }
 	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
-	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 21; }
+	if ( null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value ) ) { return 21; }
 	return (int) $value;
 }
 
