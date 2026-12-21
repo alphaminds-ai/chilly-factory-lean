@@ -1001,7 +1001,9 @@ function chilly_affiliate_attribution(): void {
 	if ( is_user_logged_in() && isset( $_COOKIE['chilly_ref'] ) ) {
 		$raw = sanitize_text_field( wp_unslash( $_COOKIE['chilly_ref'] ) );
 		$parts = explode( '.', $raw, 2 );
-		if ( wp_get_current_user()->user_login === ( $parts[0] ) ) {
+		$ref_id = absint( $parts[0] );
+		$sig_ok = isset( $parts[1] ) && hash_equals( hash_hmac( 'sha256', (string) $ref_id, wp_salt() ), $parts[1] );
+		if ( $sig_ok && get_current_user_id() === $ref_id ) {
 			setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
 			return;
 		}
