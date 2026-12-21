@@ -216,6 +216,28 @@ def _marker_live(marker, test_path):
                 "set", "tuple", "any", "all", "print", "range", "sorted",
                 "min", "max", "sum", "abs", "repr", "type", "isinstance"}
 
+    imported = set()
+    local_defs = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                imported.add((a.asname or a.name).split(".")[0])
+        if isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                imported.add(a.asname or a.name)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            local_defs.add(n.name)
+    banned_shapes = any(
+        (isinstance(n, ast.FunctionDef) and n.name in ("load_tests", "run", "setUp"))
+        or (isinstance(n, ast.Call) and (
+            (isinstance(n.func, ast.Attribute) and n.func.attr in
+             ("skipTest", "skipIf", "skipUnless", "_exit"))
+            or (isinstance(n.func, ast.Name) and n.func.id in
+                ("eval", "exec", "compile"))))
+        or (isinstance(n, ast.Attribute) and n.attr in
+            ("skipTest", "skipIf", "skipUnless"))
+        for n in ast.walk(tree))
+
     def external_expr(expr, func):
         assigned = set()
         if func is not None:
@@ -223,8 +245,8 @@ def _marker_live(marker, test_path):
                 if isinstance(n, ast.Assign) and any(
                         isinstance(c, ast.Call) and not (
                             isinstance(c.func, ast.Name)
-                            and c.func.id in BUILTINS)
-                        or isinstance(c, (ast.Attribute, ast.Subscript))
+                            and (c.func.id in BUILTINS
+                                 or c.func.id in ("eval", "exec")))
                         for c in ast.walk(n.value)):
                     for t in n.targets:
                         if isinstance(t, ast.Name):
@@ -235,7 +257,7 @@ def _marker_live(marker, test_path):
                         isinstance(n.func.value, ast.Name)
                         and n.func.value.id == "self"):
                     return True
-                if isinstance(n.func, ast.Name) and n.func.id not in BUILTINS:
+                if isinstance(n.func, ast.Name) and n.func.id in imported:
                     return True
             if isinstance(n, ast.Name) and n.id in assigned:
                 return True
@@ -262,20 +284,49 @@ def _marker_live(marker, test_path):
 
     name_candidate_lines = set()
     candidates = set()
+    def is_testcase_class(cls):
+        if len(cls.bases) != 1 or cls.decorator_list:
+            return False
+        base = cls.bases[0]
+        return (isinstance(base, ast.Attribute) and base.attr == "TestCase") or (
+            isinstance(base, ast.Name) and base.id == "TestCase")
+
+    def direct_candidate(sub, func):
+        cur = sub
+        while cur in parents and parents[cur] is not func:
+            cur = parents[cur]
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                ast.Lambda, ast.While, ast.Try, ast.With,
+                                ast.BoolOp, ast.IfExp)):
+                return False
+            if isinstance(cur, ast.If) and isinstance(
+                    cur.test, ast.Constant):
+                return False
+        return True
+
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)) and marker in node.name:
-            for sub in ast.walk(node):
-                if isinstance(sub, ast.Assert) and falsifiable(sub):
-                    candidates.add(sub.lineno)
-                    name_candidate_lines.add(sub.lineno)
-                if isinstance(sub, ast.Call):
-                    fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
-                             else sub.func.id if isinstance(sub.func, ast.Name)
-                             else "")
-                    if fname.startswith("assert") and falsifiable(sub):
+        if banned_shapes:
+            break
+        if isinstance(node, ast.ClassDef) and is_testcase_class(node):
+            for func in node.body:
+                if not (isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and func.name.startswith("test_")
+                        and not func.decorator_list
+                        and (marker in func.name or marker in node.name)):
+                    continue
+                for sub in ast.walk(func):
+                    if not direct_candidate(sub, func):
+                        continue
+                    if isinstance(sub, ast.Assert) and falsifiable(sub):
                         candidates.add(sub.lineno)
                         name_candidate_lines.add(sub.lineno)
+                    if isinstance(sub, ast.Call):
+                        fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
+                                 else sub.func.id if isinstance(sub.func, ast.Name)
+                                 else "")
+                        if fname.startswith("assert") and falsifiable(sub):
+                            candidates.add(sub.lineno)
+                            name_candidate_lines.add(sub.lineno)
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
                 continue
@@ -447,8 +498,9 @@ def _mutation_breaks(marker, test_path, text):
         tests_dir.mkdir()
         for sibling in test_path.parent.glob("*.py"):
             if sibling.name != test_path.name:
-                (tests_dir / sibling.name).write_bytes(
-                    sibling.read_bytes()[:1024 * 1024])
+                with sibling.open("rb") as src, \
+                        (tests_dir / sibling.name).open("wb") as dst:
+                    dst.write(src.read(1024 * 1024))
         copy = tests_dir / test_path.name
         copy.write_text(mutated)
         runner = (
