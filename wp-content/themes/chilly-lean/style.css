@@ -369,3 +369,19 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-delete-request-check input{width:24px;height:24px;flex:0 0 auto;margin-top:2px}
 .chilly-delete-request button{min-height:48px;border:0;border-radius:999px;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer;font:inherit}
 .chilly-delete-request-link{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;border:1px solid var(--chilly-line);background:var(--chilly-card);color:var(--chilly-text);font-weight:700;text-decoration:none}
+
+/* Story 74 chatbot handoff: theme tokens light/dark, no overflow */
+.chilly-chat-panel{grid-template-rows:auto 1fr auto auto}
+.chilly-chat-log{min-height:64px}
+.chilly-chat-handoff{border-top:1px solid var(--chilly-line);background:var(--chilly-card);color:var(--chilly-text);padding:12px 14px;box-sizing:border-box;max-width:100%}
+.chilly-chat-handoff-btn{width:100%;min-height:48px;border:1px solid var(--chilly-line);border-radius:999px;background:var(--chilly-mist);color:var(--chilly-text);font-weight:800;cursor:pointer;font:inherit;box-sizing:border-box}
+.chilly-chat-handoff-form{display:grid;gap:10px;margin-top:12px;max-height:min(46vh,420px);overflow:auto;box-sizing:border-box}
+.chilly-chat-handoff-form[hidden]{display:none}
+.chilly-chat-handoff-form p{margin:0;color:var(--chilly-muted);font-size:.92rem}
+.chilly-chat-handoff-form label{display:grid;gap:6px;font-weight:700;color:var(--chilly-text)}
+.chilly-chat-handoff-form input,.chilly-chat-handoff-form select,.chilly-chat-handoff-form textarea{width:100%;min-height:48px;border:1px solid var(--chilly-line);border-radius:14px;padding:10px 14px;background:var(--chilly-card);color:var(--chilly-text);font:inherit;box-sizing:border-box}
+.chilly-chat-handoff-form .chilly-consent{display:flex;gap:10px;align-items:flex-start;font-weight:600}
+.chilly-chat-handoff-form .chilly-consent input,.chilly-support .chilly-consent input{width:24px;height:24px;min-height:24px;flex:none;accent-color:#101418}
+.chilly-support .chilly-consent{display:flex;gap:10px;align-items:flex-start;font-weight:600}
+.chilly-chat-handoff-form button[type="submit"]{min-height:48px;border:0;border-radius:999px;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer;font:inherit}
+@media (max-width:640px){.chilly-chat-panel{width:min(360px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 96px))}.chilly-chat-handoff-form{max-height:42vh}}
