@@ -15,3 +15,8 @@ story-13-independent-verdicts,unknown,unknown,unknown,unknown,unknown,unknown,0,
 story-14-metering,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
 story-15-checkout-dry-run,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
 story-16-esimaccess-catalogue,unknown,unknown,unknown,unknown,unknown,no,1,2,0
+story-17-uiux-functional-gate,unknown,unknown,unknown,unknown,unknown,no,1,1,0
+story-18-destination-page,unknown,unknown,unknown,unknown,unknown,no,1,1,0
+story-19-parity-footer-support,unknown,unknown,unknown,unknown,unknown,no,3,3,1
+story-20-login-social-dashboard,unknown,unknown,unknown,unknown,unknown,no,4,4,0
+story-21-parity-qa-policy,unknown,unknown,unknown,unknown,unknown,no,1,1,0
