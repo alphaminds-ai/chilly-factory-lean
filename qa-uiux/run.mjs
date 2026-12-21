@@ -470,6 +470,37 @@ for (const view of views) {
     rec("product-dryrun-not-purchasable", view.name, prod.addBtn === false, `enabledAddBtn=${prod.addBtn}`);
     rec("product-fineprint", view.name, /validity|days|GB|data/i.test(prod.text), prod.text.replace(/\s+/g, " ").slice(0, 160));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-product.png` });
+    // Story 67: structured data parses and never lies, in all 4 views.
+    const ld = () => page.evaluate(() => {
+      const nodes = []; let bad = 0;
+      const walk = (x) => { if (Array.isArray(x)) return x.forEach(walk);
+        if (x && typeof x === "object") { if (x["@type"]) nodes.push(x); Object.values(x).forEach(walk); } };
+      for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try { walk(JSON.parse(s.textContent)); } catch { bad++; } }
+      const offers = nodes.filter(n => n["@type"] === "Product")
+        .flatMap(p => [].concat(p.offers || []));
+      return { bad, types: nodes.map(n => n["@type"]), raw: JSON.stringify(nodes),
+        products: nodes.filter(n => n["@type"] === "Product").length, offers,
+        org: nodes.filter(n => n["@type"] === "Organization"),
+        site: nodes.filter(n => n["@type"] === "WebSite"),
+        robots: document.querySelector('meta[name="robots"]')?.content || "" };
+    });
+    const ldProd = await ld();
+    await go(catPath); const ldDest = await ld();
+    await go("/"); const ldHome = await ld();
+    const honest = (d) => d.bad === 0 && d.products >= 1 && d.offers.length >= 1
+      && d.offers.every(o => o.priceCurrency === "USD" && /^\d+\.\d{2}$/.test(o.price)
+        && o.availability === "https://schema.org/OutOfStock")
+      && !/InStock|aggregateRating|"review"/.test(d.raw);
+    rec("structured-data", view.name,
+      honest(ldProd) && honest(ldDest)
+      && ldDest.types.includes("BreadcrumbList") && ldDest.types.includes("ItemList")
+      && ldHome.bad === 0 && ldHome.org.length === 1
+      && Object.keys(ldHome.org[0]).sort().join() === "@type,name,url"
+      && ldHome.site.some(w => String(w.potentialAction?.target || "")
+        .includes("s={search_term_string}") && String(w.potentialAction.target).includes("post_type=product"))
+      && /noindex/.test(ldHome.robots) && !/aggregateRating|"review"/.test(ldHome.raw),
+      `prod=${ldProd.types.join(",")} dest=${ldDest.types.join(",")} home=${ldHome.types.join(",")} offers=${ldDest.offers.length} robots=${ldHome.robots}`);
 
     // CART / CHECKOUT / ACCOUNT render (no order, no account creation)
     for (const [label, path, re] of [
