@@ -13,11 +13,37 @@ import sys
 
 DIMENSIONS = ("visual", "data", "security", "unknown", "stale", "behavioural")
 MIN_LEN = 20
+# Each dimension clause must name its own concern; pronounceable
+# gibberish with no dimension keyword fails (class escape eececf8).
+KEYWORDS = {
+    "visual": ("visual", "mobile", "desktop", "screenshot", "light",
+               "dark", "render", "surface", "overflow"),
+    "data": ("data", "source", "record", "derived", "derive",
+             "hardcoded", "value", "published", "live"),
+    "security": ("security", "capability", "nonce", "secret", "escaped",
+                 "auth", "fail-closed", "fail closed", "permission"),
+    "unknown": ("unknown", "missing", "never", "invented"),
+    "stale": ("stale", "snapshot", "timestamp", "older", "superseded",
+              "labelled", "labeled"),
+    "behavioural": ("test", "behavioural", "behavioral", "property",
+                    "red test", "regression"),
+}
+
+
+def _gibberish(body):
+    words = re.findall(r"[A-Za-z][A-Za-z'-]*", body.lower())
+    if len(words) < 5 or len(set(words)) < 4:
+        return True
+    vowel_words = sum(1 for w in words if re.search(r"[aeiou]", w))
+    return vowel_words / len(words) < 0.7
 
 
 def _dimension_errors(text):
     errors = []
     for dim in DIMENSIONS:
+        hits = re.findall(rf"^-\s*{dim}:\s*(.+)$", text, re.M | re.I)
+        if len(hits) > 1:
+            errors.append(f"{dim}: duplicate dimension clause")
         m = re.search(rf"^-\s*{dim}:\s*(.+)$", text, re.M | re.I)
         if not m:
             errors.append(f"{dim}: dimension missing from contract")
@@ -33,15 +59,25 @@ def _dimension_errors(text):
             errors.append(f"{dim}: clause too short (< {MIN_LEN} chars)")
         if len(set(body.replace(" ", ""))) < 8:
             errors.append(f"{dim}: filler clause (too few distinct characters)")
+        if _gibberish(body):
+            errors.append(f"{dim}: gibberish clause (not plain words)")
+        if not na and not any(k in body.lower() for k in KEYWORDS[dim]):
+            errors.append(f"{dim}: clause names no {dim} concern "
+                          f"(one of {', '.join(KEYWORDS[dim][:4])}...)")
     return errors
 
 
 def check(text):
     """Return list of completeness errors; empty means complete."""
     errors = _dimension_errors(text)
-    if not re.search(r"^Approved:\s*Sohail\b", text, re.M):
-        errors.append("approval: missing 'Approved: ... Sohail ...' line "
-                      "(per-story or named batch, never self-approved)")
+    appr = re.search(r"^Approved:\s*Sohail\s+(\d{4}-\d{2}-\d{2})\b(.*)$",
+                     text, re.M)
+    if not appr or not (re.search(r'"[^"]{3,}"', appr.group(2))
+                        or re.search(r"#\d+", appr.group(2))):
+        errors.append("approval: need 'Approved: Sohail YYYY-MM-DD "
+                      "\"<quoted instruction>\" and/or #issue' "
+                      "(traceable reference, never self-approved; "
+                      "reviewer verifies the reference)")
     if not re.search(r"^Risk:\s*(standard|high|low)\b", text, re.M | re.I):
         errors.append("risk: missing 'Risk: standard|high|low' line")
     if not re.search(r"^-\s*Forbidden:\s*.{20,}$", text, re.M | re.I):
@@ -50,6 +86,9 @@ def check(text):
         errors.append("behavioural: contract must state red test first")
     if not re.search(r"^##\s*Evidence\b", text, re.M):
         errors.append("evidence: missing '## Evidence' section")
+    for label in ("Approved:", "Risk:"):
+        if len(re.findall(rf"^{label}", text, re.M)) > 1:
+            errors.append(f"duplicate {label} line")
     if "first-pass" not in text.lower():
         errors.append("evidence: first-pass recording not stated "
                       "(metrics.csv, unknown stays unknown)")
@@ -60,11 +99,38 @@ def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
     if argv[:1] == ["--stories-dir"]:
         d = pathlib.Path(argv[1] if len(argv) > 1 else "stories")
-        argv = [str(f) for f in sorted(d.glob("*"))
-                if (m := re.match(r"(?i)story-(\d+)-.*\.md$", f.name))
-                and int(m.group(1)) >= 23]
+        argv, bad_names, seen_nums = [], [], {}
+        for f in sorted(d.glob("*.md")):
+            m = re.match(r"STORY-(\d+)-[a-z0-9-]+\.md$", f.name)
+            if not m:
+                bad_names.append(f.name)  # STORY-24.md / story25-x.md evasion
+                continue
+            num = int(m.group(1))
+            if num in seen_nums:
+                bad_names.append(f"{f.name} (duplicate story {num})")
+            seen_nums[num] = f.name
+            if num >= 23:
+                argv.append(str(f))
+        for name in bad_names:
+            print(f"CONTRACT INCOMPLETE {name}: non-canonical story "
+                  "filename, want STORY-<n>-<slug>.md")
+        if bad_names:
+            print("contract completeness FAIL (filename evasion)")
+            return 1
         if not argv:
             print("contract completeness FAIL: no story 23+ contract found")
+            return 1
+        # UI story (visual not N/A) makes the screenshot manifest
+        # mandatory; omitting it is a fail, not a skip.
+        ui = [a for a in argv
+              if not re.search(r"^-\s*visual:\s*N/A\b",
+                               pathlib.Path(a).read_text(), re.M | re.I)]
+        manifest = d.parent / "design" / "screenshot-manifest.json"
+        if ui and not manifest.is_file():
+            print(f"CONTRACT INCOMPLETE {ui[0]}: UI story needs "
+                  f"{manifest} (4-view screenshot manifest, "
+                  "policy-approved to change)")
+            print("contract completeness FAIL (manifest missing)")
             return 1
     if not argv:
         print("usage: contract_completeness.py STORY.md [...]")
