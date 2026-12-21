@@ -85,6 +85,15 @@ class Story66(unittest.TestCase):
         self.assertIn("null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value )", BLOCK)
         self.assertIn("{ return 6; }", BLOCK)
         self.assertNotIn("(int) $wpdb->get_var", BLOCK)
+        # Write failures fail closed (same pattern as SEC73-1): each write
+        # result and last_error checked before SELECT can clear last_error
+        # and read back a stale under-limit count.
+        self.assertIn("$inserted = $wpdb->query(", BLOCK)
+        self.assertIn("false === $inserted || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertIn("$updated = $wpdb->query(", BLOCK)
+        self.assertIn("false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertLess(BLOCK.index("false === $inserted"), BLOCK.index("UPDATE {$wpdb->options}"))
+        self.assertLess(BLOCK.index("false === $updated"), BLOCK.index("SELECT option_value"))
     def test_contract_and_defect(self):
         for marker in ["DEF-026", "issue #95", "WP-Cron", "100", "fail closed",
                        "chilly_rate_", "QA clause: none added"]:
