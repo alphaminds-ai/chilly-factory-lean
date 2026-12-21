@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 ID_RE = re.compile(r"^DEF-\d+$")
 
 
-def check(reg, root, base=None):
+def check(reg, root, base=None, policy_approved=False):
     """Return errors; empty means register complete and consistent."""
     errors = []
     if not isinstance(reg.get("version"), int) or isinstance(reg.get("version"), bool) or reg["version"] < 1:
@@ -39,41 +39,48 @@ def check(reg, root, base=None):
         if 0 < len(str(d.get("clause", "")).strip()) < 20:
             errors.append(f"{did} clause too short to be a contract clause")
         test = str(d.get("test", ""))
-        if test and not test.startswith("tests/"):
-            errors.append(f"{did} test must live under tests/: {test}")
-        elif test and not (pathlib.Path(root) / test).is_file():
+        test_path = (pathlib.Path(root) / test).resolve() if test else None
+        tests_dir = (pathlib.Path(root) / "tests").resolve()
+        if test and tests_dir not in test_path.parents:
+            errors.append(f"{did} test escapes tests/ after resolving: {test}")
+        elif test and not test_path.is_file():
             errors.append(f"{did} test missing {test}")
         marker = str(d.get("marker", ""))
-        if marker and not _marker_present(marker, root):
-            errors.append(f"{did} marker not found in repo: {marker}")
+        if marker and test_path is not None and test_path.is_file():
+            if marker not in test_path.read_text(errors="ignore"):
+                errors.append(f"{did} marker not in named test {test}: {marker}")
     if base is not None:
-        base_ids = {str(d.get("id")) for d in base.get("defects") or []}
-        missing = base_ids - seen
-        if missing:
-            errors.append(f"defect register shrank vs base, missing {sorted(missing)}")
+        # Content monotonicity: keeping IDs while gutting clause/rule/
+        # test/marker is shrink by another name (class escape eececf8).
+        if str(base.get("rule", "")) not in str(reg.get("rule", "")):
+            errors.append("register rule gutted vs base (must contain base rule)")
+        if isinstance(reg.get("version"), int) and isinstance(base.get("version"), int):
+            if reg["version"] < base["version"]:
+                errors.append("register version went backwards vs base")
+        now = {str(d.get("id")): d for d in defects}
+        for bd in base.get("defects") or []:
+            bid = str(bd.get("id"))
+            nd = now.get(bid)
+            if nd is None:
+                errors.append(f"defect register shrank vs base, missing {bid}")
+                continue
+            if str(bd.get("clause", "")) not in str(nd.get("clause", "")):
+                errors.append(f"{bid} clause gutted vs base")
+            for k in ("name", "test", "marker"):
+                if str(nd.get(k, "")) != str(bd.get(k, "")) and not policy_approved:
+                    errors.append(f"{bid} {k} changed vs base without "
+                                  f"policy-approved ({bd.get(k)!r} -> {nd.get(k)!r})")
     return errors
 
-
-def _marker_present(marker, root):
-    root = pathlib.Path(root)
-    for f in root.rglob("*"):
-        if (f.is_file() and f.suffix in (".py", ".md", ".sh", ".yml", ".mjs")
-                and "defects.json" not in str(f)
-                and "factory-status" not in str(f)):
-            try:
-                if marker in f.read_text(errors="ignore"):
-                    return True
-            except OSError:
-                continue
-    return False
 
 
 def main():
     reg = json.loads((ROOT / "policy/defects.json").read_text())
-    base = None
-    if len(sys.argv) > 2 and sys.argv[1] == "--base":
-        base = json.loads(pathlib.Path(sys.argv[2]).read_text())
-    errors = check(reg, ROOT, base=base)
+    base, args = None, sys.argv[1:]
+    policy_approved = "--policy-approved" in args
+    if "--base" in args:
+        base = json.loads(pathlib.Path(args[args.index("--base") + 1]).read_text())
+    errors = check(reg, ROOT, base=base, policy_approved=policy_approved)
     for e in errors:
         print(f"policy gate FAIL: {e}")
     if errors:
