@@ -51,7 +51,7 @@
     var hit = all.filter(function (d) { return d.name.toLowerCase().indexOf(q) !== -1; });
     hit.sort(function (a, b) {
       var ae = a.name.toLowerCase() === q ? 0 : 1, be = b.name.toLowerCase() === q ? 0 : 1;
-      return ae - be || a.name.localeCompare(b.name);
+      return ae - be || a.name.localeCompare(b.name) || ((a.slug||a.url).length - (b.slug||b.url).length); // Story 29: plain country first
     });
     return hit.slice(0, 8);
   }

@@ -412,20 +412,108 @@ function chilly_esimaccess_rows(): array {
 	return array( 'rows' => $rows, 'source' => 'esimaccess-mcp-packages' );
 }
 
+/** Story 29: readable name slug; code + old slug in term meta so
+ * re-sync finds the same term (never duplicates) and old URLs
+ * redirect. No hardcoded country list. */
+function chilly_destination_term( \ChillyLean\EsimPackage $pkg ): int {
+	$meta = array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'meta_key' => '_chilly_location_code', 'meta_value' => $pkg->locationCode, 'fields' => 'ids' );
+	$by_meta = get_terms( $meta );
+	if ( is_array( $by_meta ) && array() !== $by_meta ) { return (int) $by_meta[0]; }
+	$old = get_term_by( 'slug', strtolower( $pkg->locationCode ), 'product_cat' );
+	if ( $old instanceof WP_Term ) {
+		update_term_meta( $old->term_id, '_chilly_location_code', $pkg->locationCode );
+		update_term_meta( $old->term_id, '_chilly_old_slug', strtolower( $pkg->locationCode ) );
+		return (int) $old->term_id;
+	}
+	$base = sanitize_title( $pkg->locationName );
+	$slug = '' !== $base ? $base : strtolower( $pkg->locationCode );
+	if ( get_term_by( 'slug', $slug, 'product_cat' ) instanceof WP_Term ) {
+		$slug .= '-' . strtolower( $pkg->locationCode ); // Same-name regional bundle.
+	}
+	$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => $slug ) );
+	if ( ! is_array( $term ) || empty( $term['term_id'] ) ) { return 0; }
+	update_term_meta( (int) $term['term_id'], '_chilly_location_code', $pkg->locationCode );
+	update_term_meta( (int) $term['term_id'], '_chilly_old_slug', strtolower( $pkg->locationCode ) );
+	return (int) $term['term_id'];
+}
+
+/** Story 29 migration: code slugs -> readable name slugs, plain code
+ * wins clean slug, two-phase temp slugs so swaps cannot collide.
+ * Idempotent; flag only when every rename succeeds. */
+function chilly_destination_slug_migrate( bool $force = false ): void {
+	if ( ! chilly_catalogue_host_ok() || ! taxonomy_exists( 'product_cat' ) ) { return; }
+	if ( ! $force && '1' === get_option( 'chilly_destination_slugs_v1', '' ) ) { return; }
+	require_once __DIR__ . '/src/DestinationSlug.php';
+	$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false ) );
+	if ( ! is_array( $terms ) ) { return; }
+	$rows = array(); $by_id = array();
+	foreach ( $terms as $term ) {
+		$code = (string) get_term_meta( $term->term_id, '_chilly_location_code', true );
+		if ( '' === $code && 1 === preg_match( '/^[a-z]{2,}(-[a-z0-9]+)?$/', $term->slug )
+			&& sanitize_title( $term->name ) !== $term->slug ) {
+			$code = strtoupper( $term->slug ); // Pre-Story-29 code slug.
+		}
+		if ( '' === $code ) { continue; } // Not a supplier destination.
+		$rows[] = array( 'id' => (int) $term->term_id, 'code' => $code, 'base' => sanitize_title( $term->name ) );
+		$by_id[ (int) $term->term_id ] = array( $term, $code );
+	}
+	$targets = \ChillyLean\DestinationSlug::allocate( $rows );
+	$ok = true;
+	foreach ( $targets as $id => $slug ) {
+		list( $term, $code ) = $by_id[ $id ];
+		update_term_meta( $id, '_chilly_location_code', $code );
+		if ( '' === (string) get_term_meta( $id, '_chilly_old_slug', true ) ) {
+			update_term_meta( $id, '_chilly_old_slug', strtolower( $code ) );
+		}
+		if ( $term->slug !== $slug && is_wp_error( wp_update_term( $id, 'product_cat', array( 'slug' => 'chilly-tmp-' . $id ) ) ) ) { $ok = false; }
+	}
+	foreach ( $targets as $id => $slug ) {
+		$term = get_term( $id, 'product_cat' );
+		if ( $term instanceof WP_Term && $term->slug !== $slug
+			&& is_wp_error( wp_update_term( $id, 'product_cat', array( 'slug' => $slug ) ) ) ) { $ok = false; }
+	}
+	delete_transient( 'chilly_destination_index_v1' );
+	if ( $ok ) { update_option( 'chilly_destination_slugs_v1', '1' ); }
+}
+add_action( 'init', 'chilly_destination_slug_migrate', 55 );
+
+/** Story 29: old code slug 301s to the pretty destination URL. */
+function chilly_destination_old_slug_redirect(): void {
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+	if ( ! is_404() || ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) { return; } // Never hijack live/cart/checkout.
+	$segment = '';
+	if ( isset( $_GET['product_cat'] ) && is_string( $_GET['product_cat'] ) ) {
+		$segment = sanitize_title( wp_unslash( $_GET['product_cat'] ) );
+	} else {
+		$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+			? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+		$parts = explode( '/', $path );
+		$perma = get_option( 'woocommerce_permalinks', array() );
+		$base  = is_array( $perma ) && ! empty( $perma['category_base'] ) && is_string( $perma['category_base'] )
+			? trim( $perma['category_base'], '/' ) : 'product-category';
+		if ( count( $parts ) >= 2 && $base === $parts[ count( $parts ) - 2 ] ) {
+			$segment = sanitize_title( (string) end( $parts ) );
+		}
+	}
+	if ( '' === $segment ) { return; }
+	$found = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'meta_key' => '_chilly_old_slug', 'meta_value' => $segment ) );
+	if ( ! is_array( $found ) || array() === $found || $found[0]->slug === $segment ) {
+		return; // Unknown slug stays an honest 404.
+	}
+	$link = get_term_link( $found[0] );
+	if ( ! is_wp_error( $link ) ) { wp_safe_redirect( $link, 301 ); exit; }
+}
+add_action( 'template_redirect', 'chilly_destination_old_slug_redirect', 5 );
+
 /** Upsert one package as a WooCommerce product: draft first, then publish. */
 function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 	// Category identity is the supplier locationCode (slug); names can
 	// repeat across codes (regional packages) and must not collapse.
-	$slug     = strtolower( $pkg->locationCode );
-	$existing_term = get_term_by( 'slug', $slug, 'product_cat' );
-	if ( $existing_term instanceof WP_Term ) {
-		$term_id = (int) $existing_term->term_id;
-	} else {
-		$term = wp_insert_term( $pkg->locationName, 'product_cat', array( 'slug' => $slug ) );
-		if ( ! is_array( $term ) || empty( $term['term_id'] ) ) {
-			return false; // Category-derived ensures: never publish uncategorised.
-		}
-		$term_id = (int) $term['term_id'];
+	// Story 29: identity now in term meta, slug readable (see above).
+	$term_id = chilly_destination_term( $pkg );
+	if ( $term_id <= 0 ) {
+		return false; // Category-derived ensures: never publish uncategorised.
 	}
 	$existing = get_posts(
 		array(
@@ -462,9 +550,7 @@ function chilly_catalogue_upsert( \ChillyLean\EsimPackage $pkg ): bool {
 		$product->set_sku( $pkg->packageCode );
 		$product->set_regular_price( $pkg->priceDecimal() );
 		$product->set_price( $pkg->priceDecimal() );
-		if ( $term_id > 0 ) {
-			$product->set_category_ids( array( $term_id ) );
-		}
+		$product->set_category_ids( array( $term_id ) ); // Validated above.
 		$id = (int) $product->save();
 		if ( $id <= 0 ) {
 			return false;
@@ -576,6 +662,7 @@ function chilly_esimaccess_sync(): void {
 			}
 		}
 		$complete = array() === $failed && $done === $total;
+		if ( $complete ) { chilly_destination_slug_migrate( true ); }
 		if ( $complete ) {
 			// Unpublish deselected/discontinued supplier products.
 			$keep = array();
