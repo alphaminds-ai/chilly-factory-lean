@@ -45,3 +45,15 @@ human minutes, first-pass, rework rounds, gate catches, escapes.
 Unknown recorded unknown, never invented.
 
 Services CLI-first: DirectAdmin, Cloudflare, GitHub, WordPress.
+
+## Clean-code gates (Story 23, DEF-008)
+Contract completeness before build: visual, data, security, unknown,
+stale, behavioural dimensions explicit or N/A because <reason>
+(scripts/factory/contract_completeness.py, story 23+). Behavioural +
+property tests, red first; string-presence alone is not proof.
+Screenshot evidence = 4-view sha256 manifest (screenshot_gate.py).
+Defect registry policy/defects.json: every defect clause->test->marker
+same cycle, unique DEF id, policy_gate.py in CI. First-pass measured
+every CI run (first_pass.py); unknown never counted. Ratchet floor
+--min-rate 0.35 (measured 37.5% 2026-12-21, 6 yes/10 no/5 unknown);
+floor only ever raised, never lowered to pass. No merge on reviewer FAIL.
