@@ -7,6 +7,8 @@ table to test:<path> (must exist), ci:<check>, or probe:<name>.
 Weakening a clause vs --base needs --policy-approved. Fail closed.
 """
 import argparse, pathlib, re, sys
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import gates
 CLAUSE = re.compile(r"^- ((?:requires|ensures|invariants|forbidden|failure)-\d+): ([^\n]+)$", re.M)
 CI_CHECKS={"php-wpcs-and-unit","fast-security","playwright-e2e","gates"}
 PROBES={"secret-scan","reviewer","reviewer-contract-correctness","reviewer-exact-head","playwright"}
@@ -20,9 +22,9 @@ def clauses(text): return dict(CLAUSE.findall(text))
 def dupes(items):
     seen=set(); return [x for x in items if x in seen or seen.add(x)]
 
-def check(path, root=None, base_text=None, policy_approved=False):
+def check(path, root=None, base_text=None, policy_approved=False, acdsp=False):
     text = pathlib.Path(path).read_text(); root = pathlib.Path(root or ".")
-    errors = []
+    errors = gates.contract_errors(text) if acdsp else []
     risks = re.findall(r"^Risk:\s*(high|low)\s*$", text, re.M)
     if not risks: return ["missing 'Risk: high|low'"]
     m = re.search(r"^Risk:\s*(high|low)\s*$", text, re.M)
@@ -75,9 +77,10 @@ def main():
     p = argparse.ArgumentParser(); p.add_argument("spec")
     p.add_argument("--base"); p.add_argument("--policy-approved", action="store_true")
     p.add_argument("--root", default=".")
+    p.add_argument("--acdsp", action="store_true", help="enforce Ask Check Decide Save Pick (changed contracts)")
     a = p.parse_args()
     errors = check(a.spec, root=a.root, policy_approved=a.policy_approved,
-                   base_text=pathlib.Path(a.base).read_text() if a.base else None)
+                   base_text=pathlib.Path(a.base).read_text() if a.base else None, acdsp=a.acdsp)
     for e in errors: print(f"CONTRACT FAIL: {e}")
     print("CONTRACT: PASS" if not errors else f"CONTRACT: FAIL ({len(errors)})")
     return 1 if errors else 0
