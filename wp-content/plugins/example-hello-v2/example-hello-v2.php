@@ -632,11 +632,11 @@ function chilly_catalogue_live_counts(): array {
  * anything else is importing (active lock only), failed,
  * incomplete with a reason, or unknown. Never fake complete.
  *
- * @return array{stored: array<string,mixed>, state: string, reason: string, finished: bool, published: int, total: int, destinations: int, categories: int, lock_at: int, lock_active: bool}
+ * @return array{stored: array<string,mixed>, state: string, reason: string, finished: bool, published: int, total: int, destinations: int, categories: int, lock_at: int, lock_active: bool, lock_age: int}
  */
-function chilly_catalogue_derived(): array {
+function chilly_catalogue_derived( bool $fresh = false ): array {
 	static $cache = null;
-	if ( null !== $cache ) {
+	if ( null !== $cache && ! $fresh ) {
 		return $cache;
 	}
 	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
@@ -644,7 +644,9 @@ function chilly_catalogue_derived(): array {
 	$stored = is_array( $stored ) ? $stored : array();
 	$counts = chilly_catalogue_live_counts();
 	$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
-	$lock_active = $lock_at > 0 && time() - $lock_at < 180;
+	// Story 71: heartbeat age 0-179s is a live writer; absent, stale
+	// or future-dated proves no live writer (see lockActive).
+	$lock_active = \ChillyLean\EsimAccessCatalogue::lockActive( $lock_at, time() );
 	$derived = \ChillyLean\EsimAccessCatalogue::deriveState(
 		isset( $stored['state'] ) ? (string) $stored['state'] : 'unknown',
 		1 === (int) ( $stored['finished'] ?? 0 ),
@@ -665,39 +667,74 @@ function chilly_catalogue_derived(): array {
 		'categories'   => $counts['categories'],
 		'lock_at'      => $lock_at,
 		'lock_active'  => $lock_active,
+		'lock_age'     => $lock_at > 0 ? time() - $lock_at : -1,
 	);
 	return $cache;
 }
 
 /**
- * Story 70 reconcile on init (deploy-ensure requests run init too),
- * test2 only, idempotent: a stale importing record, or a stored
- * complete record whose live counts no longer agree, is demoted
- * once to honest incomplete with its reason and only a stale lock
- * (no heartbeat for 180 seconds) is cleared, so the scheduler can
- * run the verifying re-sync. An active import is never touched.
+ * Story 70/71 reconcile on init (deploy-ensure requests run init
+ * too), test2 only, idempotent. Story 71: counts complete beside a
+ * stale or absent heartbeat means the writer finished the upserts
+ * but died before the final finished write (smoke 50870083685:
+ * importing, finished 0, published equals total, destinations and
+ * categories complete), so reconcile promotes the record to
+ * complete with finished 1, once, only when provenance (snapshot
+ * hash and Woo state) still matches. A recent heartbeat is a
+ * genuinely running import and is never touched or faked complete.
+ * Other stale importing or inconsistent complete records demote to
+ * honest incomplete with their reason and only a stale lock is
+ * cleared, so the scheduler runs the verifying re-sync.
  */
 function chilly_catalogue_reconcile(): void {
 	if ( ! chilly_catalogue_host_ok() ) {
 		return;
 	}
 	$d = chilly_catalogue_derived();
+	if ( $d['lock_active'] ) {
+		return; // Active import: honest importing, never demoted/promoted.
+	}
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
 	$stored_state = isset( $d['stored']['state'] ) ? (string) $d['stored']['state'] : 'unknown';
-	if ( 'incomplete' !== $d['state'] || ! in_array( $stored_state, array( 'importing', 'complete' ), true ) ) {
+	$snap = __DIR__ . '/data/esimaccess-catalogue.json';
+	$snap_hash = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
+	$provenance = '' !== $snap_hash
+		&& isset( $d['stored']['hash'] ) && hash_equals( $snap_hash, (string) $d['stored']['hash'] )
+		&& (int) ( $d['stored']['woo'] ?? -1 ) === ( class_exists( 'WooCommerce' ) ? 1 : 0 );
+	$action = \ChillyLean\EsimAccessCatalogue::reconcileAction(
+		$stored_state,
+		1 === (int) ( $d['stored']['finished'] ?? 0 ),
+		$d['published'],
+		$d['total'],
+		$d['destinations'],
+		$d['categories'],
+		$d['lock_active'],
+		$provenance
+	);
+	if ( 'none' === $action ) {
 		return;
 	}
 	if ( $d['lock_at'] > 0 && ! $d['lock_active'] ) {
 		delete_option( 'chilly_catalogue_sync_lock' );
 	}
 	$stored = $d['stored'];
-	$stored['state'] = 'incomplete';
-	$stored['reason'] = $d['reason'];
-	$stored['finished'] = 0;
+	if ( 'promote-complete' === $action ) {
+		$stored['state'] = 'complete';
+		$stored['reason'] = 'ok';
+		$stored['finished'] = 1;
+		$stored['synced_at'] = time(); // Live counts verified now.
+	} else {
+		$stored['state'] = 'incomplete';
+		$stored['reason'] = $d['reason'];
+		$stored['finished'] = 0;
+	}
 	$stored['published'] = $d['published'];
 	$stored['destinations'] = $d['destinations'];
 	$stored['categories'] = $d['categories'];
 	$stored['reconciled_at'] = time();
+	$stored['updated_at'] = time();
 	update_option( 'chilly_catalogue_sync_v1', $stored );
+	chilly_catalogue_derived( true ); // Marker/scheduler see truth now.
 }
 add_action( 'init', 'chilly_catalogue_reconcile', 49 );
 
@@ -929,6 +966,8 @@ function chilly_catalogue_marker(): void {
 		. '" data-total="' . esc_attr( (string) $d['total'] )
 		. '" data-destinations="' . esc_attr( (string) $d['destinations'] )
 		. '" data-categories="' . esc_attr( (string) $d['categories'] )
+		. '" data-lock-active="' . esc_attr( $d['lock_active'] ? '1' : '0' )
+		. '" data-lock-age="' . esc_attr( (string) $d['lock_age'] )
 		. '" data-woo="' . esc_attr( class_exists( 'WooCommerce' ) ? '1' : '0' )
 		. '" data-dry-run="1" hidden>catalogue</p>';
 }
