@@ -107,7 +107,22 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	$h .= '</ol></div><div data-factory-panel="async" hidden><h3>Asynchronous pipeline</h3>'
 		. '<p>Blockers move here; never blocks ordinary story. Metrics rows '
 		. esc_html( (string) ( $async['metrics_rows'] ?? 'unknown' ) ) . ', tokens unknown on '
-		. esc_html( (string) ( $async['metrics_unknown'] ?? 'unknown' ) ) . ' rows (never invented).</p>'
+		. esc_html( (string) ( $async['metrics_unknown'] ?? 'unknown' ) ) . ' rows (never invented).</p>';
+	$ms = is_array( $async['metrics_summary'] ?? null ) ? $async['metrics_summary'] : array();
+	$fp = is_array( $ms['first_pass'] ?? null ) ? $ms['first_pass'] : array();
+	$met = static function ( $k ) use ( $ms ) {
+		$v = is_array( $ms[ $k ] ?? null ) ? $ms[ $k ] : array();
+		return esc_html( (string) ( $v['total'] ?? 'unknown' ) ) . ' (measured '
+			. esc_html( (string) ( $v['measured'] ?? 'unknown' ) ) . ', unknown '
+			. esc_html( (string) ( $v['unknown'] ?? 'unknown' ) ) . ')';
+	};
+	$h .= '<p>Metrics truth (report-only, blocking parked): first-pass yes '
+		. esc_html( (string) ( $fp['yes'] ?? 'unknown' ) ) . ', no '
+		. esc_html( (string) ( $fp['no'] ?? 'unknown' ) ) . ', unknown '
+		. esc_html( (string) ( $fp['unknown'] ?? 'unknown' ) ) . ', rate '
+		. esc_html( (string) ( $fp['rate_known'] ?? 'unknown' ) )
+		. '; lead_min ' . $met( 'lead_min' ) . '; tokens ' . $met( 'tokens' )
+		. '; human_min ' . $met( 'human_min' ) . '.</p>'
 		. '<h4>Activities</h4><ul>' . $list( $async['activities'] ?? null, 'None recorded (source ok)' ) . '</ul>'
 		. '<h4>Blocker queue</h4><ul>' . $list( $async['blocker_queue'] ?? null, 'None recorded (source ok)' ) . '</ul>'
 		. '<h4>Policy defects</h4><ul>';
