@@ -81,6 +81,11 @@ class Record(unittest.TestCase):
         bad = ["story-3-c,1,1,1,1,1,yes,0,0,0",
                "story-3-c\nstory-4-forged,1,1,1,1,1,yes,0,0,0",
                "story-3-c\r\nstory-4-forged",
+               # Round2 FAILs 7916052938/7916060286: $ matched before
+               # a trailing newline, splitting the CSV row and
+               # bypassing the duplicate refusal.
+               "story-3-c\n", "story-3-c\r", "story-3-c\r\n",
+               "story-3-c\n\n", "\nstory-3-c",
                "story-3-c ", " story-3-c", "Story-3-c", "story-3-C",
                "story--c", "story-3", "story-3-", "story-x-c",
                "story-3-c_d", "story-3-c/x", "", None, 3, True]
@@ -93,6 +98,35 @@ class Record(unittest.TestCase):
             self.assertFalse(p.exists())
             mr.record_row(p, "story-26-metrics-recording")
             self.assertEqual(len(p.read_text().splitlines()), 2)
+
+    def test_trailing_newline_slug_cannot_bypass_duplicate(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "metrics.csv"
+            mr.record_row(p, "story-3-c", first_pass="no")
+            before = p.read_text()
+            for slug in ("story-3-c\n", "story-3-c\r", "story-3-c\r\n"):
+                with self.subTest(slug=slug):
+                    with self.assertRaises(ValueError):
+                        mr.record_row(p, slug, first_pass="yes",
+                                      tokens=999)
+            self.assertEqual(p.read_text(), before)
+
+    def test_lead_timestamps_must_be_finite(self):
+        # Security FAIL 7916060286: nan/inf start/end were written
+        # verbatim as lead_min=nan/inf.
+        bad = [float("nan"), float("inf"), float("-inf"),
+               "600", "junk", True, False]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "metrics.csv"
+            for v in bad:
+                for kw in (dict(start=v, end=600), dict(start=0, end=v),
+                           dict(start=v), dict(end=v)):
+                    with self.subTest(value=v, kw=kw):
+                        with self.assertRaises(ValueError):
+                            mr.record_row(p, "story-3-c", **kw)
+            self.assertFalse(p.exists())
+            row = mr.record_row(p, "story-3-c", start=0, end=600)
+            self.assertIn("story-3-c,10.0,", row)
 
     def test_counts_must_be_non_negative_ints(self):
         # Reviewer FAIL 7915929316: negative/non-numeric rework,
