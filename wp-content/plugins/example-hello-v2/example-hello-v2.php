@@ -861,10 +861,10 @@ function chilly_support_rate_name( string $ip ): string {
 function chilly_support_rate_count( string $ip ): int {
 	global $wpdb;
 	$name = chilly_support_rate_name( $ip );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) ); // phpcs:ignore
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
 	// A corrupt stored value goes over the limit, never resets to a free pass.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) ); // phpcs:ignore
-	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 6; }
 	return (int) $value;
 }
@@ -877,7 +877,7 @@ function chilly_support_rate_count( string $ip ): int {
 function chilly_support_rate_cleanup(): void {
 	global $wpdb;
 	$cutoff = 'chilly_support_rate_' . gmdate( 'YmdH', time() - HOUR_IN_SECONDS );
-	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND ( option_name < %s OR option_name NOT REGEXP %s ) ORDER BY option_name LIMIT 100", $wpdb->esc_like( 'chilly_support_rate_' ) . '%', $cutoff, '^chilly_support_rate_20[0-9]{8}_[0-9a-f]{32}$' ) ); // phpcs:ignore
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND ( option_name < %s OR option_name NOT REGEXP %s ) ORDER BY option_name LIMIT 100", $wpdb->esc_like( 'chilly_support_rate_' ) . '%', $cutoff, '^chilly_support_rate_20[0-9]{8}_[0-9a-f]{32}$' ) );
 }
 add_action( 'chilly_support_rate_cleanup_cron', 'chilly_support_rate_cleanup' );
 
