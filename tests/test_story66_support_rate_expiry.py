@@ -54,7 +54,7 @@ class Story66(unittest.TestCase):
         self.assertIn("add_action( 'chilly_support_rate_cleanup_cron', 'chilly_support_rate_cleanup' )", BLOCK)
         self.assertIn("add_action( 'init', 'chilly_schedule_support_rate_cleanup', 5 )", BLOCK)
         # No cleanup query on the public submit path.
-        handler = P.split("function chilly_support_ticket")[1].split("add_shortcode")[0]
+        handler = P.split("function chilly_support_ticket")[1].split("function chilly_chatbot")[0]  # Story 73: bound to the handler; login cleanup DELETE lives later in the file
         self.assertNotIn("chilly_support_rate_cleanup", handler)
         self.assertNotIn("DELETE FROM", handler)
     def test_old_and_corrupt_rows(self):
