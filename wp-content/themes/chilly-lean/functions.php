@@ -255,8 +255,9 @@ function chilly_lean_product_fine_print(): void {
 	global $product;
 	$id = $product instanceof WC_Product ? $product->get_id() : get_the_ID();
 	if ( is_int( $id ) && $id > 0 ) {
+		// Renderer escapes every meta value; heading escaped here.
 		echo '<div class="chilly-product-fineprint"><h2>' . esc_html__( 'Plan fine print', 'chilly-lean' ) . '</h2>'
-			. chilly_lean_fine_print( $id ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in renderer.
+			. chilly_lean_fine_print( $id ) . '</div>';
 	}
 }
 add_action( 'woocommerce_single_product_summary', 'chilly_lean_product_fine_print', 25 );
