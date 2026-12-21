@@ -778,6 +778,21 @@ for (const view of views) {
       && !/Support ticket:|Contact:/.test(supportOps.text)
       && supportOps.overflow <= 1,
       JSON.stringify({ ...supportOps, text: supportOps.text.slice(0, 120) }).slice(0, 380));
+    // STORY 76: backup readiness is admin-only. Logged out, the admin
+    // URL must land on login with no readiness marker or manifest.
+    // QA never logs in, never downloads, never restores anything.
+    r = await go("/wp-admin/admin.php?page=chilly-backup-readiness");
+    const backupReady = await page.evaluate(() => ({
+      text: document.body.innerText.slice(0, 4000),
+      marker: !!document.querySelector("[data-backup-readiness]"),
+      manifest: !!document.querySelector("[data-backup-manifest]"),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("backup-readiness-locked", view.name, r.status() < 400 && /log in|login/i.test(backupReady.text)
+      && !backupReady.marker && !backupReady.manifest
+      && !/Last backup:|Export manifest/.test(backupReady.text)
+      && backupReady.overflow <= 1,
+      JSON.stringify({ ...backupReady, text: backupReady.text.slice(0, 120) }).slice(0, 380));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

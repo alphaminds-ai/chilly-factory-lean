@@ -244,6 +244,13 @@
    "clause": "admin-only (manage_options, test2 host, re-checked on render and resolve) support inbox lists private tickets bounded to 50 with pending/resolved/all filter, legacy no-status tickets count as pending and new tickets record status pending and category general; resolve is POST with per-ticket nonce, marks resolved, appends an audit note (admin id, UTC time, claim outcome) as ticket meta, sends no email, deletes no account, and clears a delete-request claim only by compare-and-delete when its value is exactly that ticket id, keeping mismatch or unknown claims with a resolved-claim-kept state; list shows no contact details and no personal data reaches any public surface or URL",
    "test": "tests/test_story75_support_ops.py",
    "marker": "qa support-ops-locked logged-out admin inbox URL lands on login, no inbox marker, resolve input, ticket or contact line, overflow, all 4 views, never logs in or resolves"
+  },
+  {
+   "id": "DEF-037",
+   "name": "no backup, restore or export code or docs existed and no last-backup time was recorded anywhere, so backup readiness was unknowable, there was no counts manifest to compare a restored clone against, and no written restore drill (verified on main 7f68e4e)",
+   "clause": "admin-only (manage_options, test2 host, re-checked on render) backup readiness page shows last backup honestly unknown with the reason, an allowlisted counts-only export manifest (catalogue published/destinations/categories, users total, dry-run orders total; unreadable counts unknown or null, never zero; extra keys dropped so no personal data or secret values ride along), a checklist of unknown/manual items that checks nothing off by itself, and restore drill steps for a separate staging clone; the page makes no backup, offers no download at all and restores nothing, and no personal data reaches any public surface or URL",
+   "test": "tests/test_story76_backup_readiness.py",
+   "marker": "qa backup-readiness-locked logged-out admin readiness URL lands on login, no readiness marker, manifest or last-backup line, overflow, all 4 views, never logs in, downloads or restores"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
