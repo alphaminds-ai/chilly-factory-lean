@@ -74,6 +74,43 @@ class Record(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mr.record_row(p, "story-3-c", start=10, end=5)
 
+    def test_slug_injection_rejected_no_forged_rows(self):
+        # Reviewer FAIL 7915929316: commas/newlines in the slug forged
+        # extra CSV rows/columns. Every malformed slug must raise and
+        # write nothing (not even the header).
+        bad = ["story-3-c,1,1,1,1,1,yes,0,0,0",
+               "story-3-c\nstory-4-forged,1,1,1,1,1,yes,0,0,0",
+               "story-3-c\r\nstory-4-forged",
+               "story-3-c ", " story-3-c", "Story-3-c", "story-3-C",
+               "story--c", "story-3", "story-3-", "story-x-c",
+               "story-3-c_d", "story-3-c/x", "", None, 3, True]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "metrics.csv"
+            for slug in bad:
+                with self.subTest(slug=slug):
+                    with self.assertRaises(ValueError):
+                        mr.record_row(p, slug)
+            self.assertFalse(p.exists())
+            mr.record_row(p, "story-26-metrics-recording")
+            self.assertEqual(len(p.read_text().splitlines()), 2)
+
+    def test_counts_must_be_non_negative_ints(self):
+        # Reviewer FAIL 7915929316: negative/non-numeric rework,
+        # gate_catches and escapes were written verbatim.
+        bad = [-1, -100, "1", "0", "junk", "", 1.0, 2.5, True, False,
+               None, float("nan")]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "metrics.csv"
+            for field in ("rework", "gate_catches", "escapes"):
+                for v in bad:
+                    with self.subTest(field=field, value=v):
+                        with self.assertRaises(ValueError):
+                            mr.record_row(p, "story-3-c", **{field: v})
+            self.assertFalse(p.exists())
+            row = mr.record_row(p, "story-3-c", rework=2,
+                                gate_catches=3, escapes=1)
+            self.assertTrue(row.endswith(",unknown,2,3,1"), row)
+
     def test_cli_report_only_missing_csv_exit0(self):
         r = subprocess.run([sys.executable,
                             str(ROOT / "scripts/factory/metrics_report.py"),
