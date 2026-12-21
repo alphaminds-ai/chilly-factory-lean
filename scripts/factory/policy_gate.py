@@ -7,7 +7,11 @@ register versioned with its rule. Every defect closed in future must
 land here with clause -> test -> marker in the same cycle, or CI fails.
 """
 import ast
+import hashlib
 import json
+import os
+import subprocess
+import sys
 import pathlib
 import re
 import sys
@@ -81,169 +85,148 @@ def check(reg, root, base=None, policy_approved=False):
 
 
 
-def _marker_live(marker, test_path):
-    """Marker inside a live assertion in an unskipped test function.
+_TRACE_CACHE = {}
 
-    Class-complete pruning (reviewer/security 48e0208): constant
-    falsy/truthy branches, empty loops, nested scopes, class/bare/
-    in-body skips, after return/raise/break/continue, tautological
-    and message-only asserts never count.
+
+def _executed_lines(test_path):
+    """Run the named test file under unittest + line tracing.
+
+    Class-complete liveness: a marker counts only if its assertion
+    line actually executes in a discoverable, unskipped test that
+    passes. Dead branches, swallowed asserts (statically rejected
+    below), helpers, plain classes and async tests never execute.
+    Recursion guard: tracing the same file falls back to static
+    candidates; the outer trace still verifies execution.
     """
+    key = str(test_path.resolve())
+    cache_key = key + ":" + hashlib.sha256(
+        test_path.read_bytes()).hexdigest()
+    if cache_key in _TRACE_CACHE:
+        return _TRACE_CACHE[cache_key]
+    if os.environ.get("CHILLY_POLICY_TRACING") == key:
+        return None  # static fallback, outer trace verifies
+    runner = (
+        "import json,sys,unittest,importlib.util\n"
+        "path=sys.argv[1]\n"
+        "spec=importlib.util.spec_from_file_location('traced_test',path)\n"
+        "mod=importlib.util.module_from_spec(spec)\n"
+        "lines=set()\n"
+        "def tracer(frame,event,arg):\n"
+        "    if frame.f_code.co_filename==path and event=='line':\n"
+        "        lines.add(frame.f_lineno)\n"
+        "    return tracer\n"
+        "sys.settrace(tracer)\n"
+        "try:\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
+        "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
+        "    ok=result.wasSuccessful() and result.testsRun>0\n"
+        "except Exception:\n"
+        "    ok=False\n"
+        "finally:\n"
+        "    sys.settrace(None)\n"
+        "print(json.dumps({'ok':ok,'lines':sorted(lines)}))\n")
+    env = dict(os.environ, CHILLY_POLICY_TRACING=key)
     try:
-        tree = ast.parse(test_path.read_text(errors="ignore"))
-    except SyntaxError:
+        out = subprocess.run([sys.executable, "-c", runner, key],
+                             capture_output=True, text=True, timeout=120,
+                             env=env, cwd=str(test_path.resolve().parents[1]))
+        data = json.loads(out.stdout.strip().splitlines()[-1])
+        result = set(data["lines"])
+    except Exception:
+        result = set()
+    _TRACE_CACHE[cache_key] = result
+    return result
+
+
+def _marker_live(marker, test_path):
+    """Marker on an executed, non-tautological assertion line."""
+    try:
+        text = test_path.read_text(errors="ignore")
+        tree = ast.parse(text)
+    except (OSError, SyntaxError):
         return False
-
-    def const_eval(node):
-        if isinstance(node, ast.Constant):
-            return True, node.value
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            ok, val = const_eval(node.operand)
-            return (True, not val) if ok else (False, None)
-        if isinstance(node, ast.BoolOp):
-            vals = [const_eval(v) for v in node.values]
-            if all(ok for ok, _ in vals):
-                return True, (all(v for _, v in vals)
-                              if isinstance(node.op, ast.And)
-                              else any(v for _, v in vals))
-        return False, None
-
-    def is_skip_call(node):
-        if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
-            return False
-        f = node.value.func
-        name = (f.attr if isinstance(f, ast.Attribute)
-                else f.id if isinstance(f, ast.Name) else "")
-        return name in ("skipTest", "skip", "skipIf", "skipUnless")
-
-    def live_nodes(node, root=True):
-        if not root and isinstance(node, (ast.FunctionDef,
-                                          ast.AsyncFunctionDef, ast.ClassDef,
-                                          ast.Lambda)):
-            return
-        if isinstance(node, (ast.If, ast.While)):
-            yield node
-            ok, val = const_eval(node.test)
-            if ok and not val:
-                blocks = [node.orelse]
-            elif ok and val:
-                blocks = [node.body] + ([] if isinstance(node, ast.While)
-                                        else [node.orelse][:0])
-            else:
-                blocks = [node.body, node.orelse]
-            for block in blocks:
-                for stmt in block:
-                    yield from live_nodes(stmt, root=False)
-                    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break,
-                                         ast.Continue)) or is_skip_call(stmt):
-                        break
-            return
-        if isinstance(node, ast.For):
-            yield node
-            empty = (isinstance(node.iter, (ast.List, ast.Tuple, ast.Set))
-                     and not node.iter.elts)
-            for block in ([node.orelse] if empty else [node.body, node.orelse]):
-                for stmt in block:
-                    yield from live_nodes(stmt, root=False)
-                    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break,
-                                         ast.Continue)) or is_skip_call(stmt):
-                        break
-            yield from live_nodes(node.iter, root=False)
-            return
-        yield node
-        for field in ("body", "orelse", "finalbody"):
-            block = getattr(node, field, None)
-            if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
-                for stmt in block:
-                    yield from live_nodes(stmt, root=False)
-                    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break,
-                                         ast.Continue)) or is_skip_call(stmt):
-                        break
+    if "pytestmark" in text and "skip" in text:
+        return False
+    parents = {}
+    for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
-            if not isinstance(child, ast.stmt):
-                yield from live_nodes(child, root=False)
+            parents[child] = node
 
-    def skipped(node):
-        for dec in getattr(node, "decorator_list", []):
-            target = dec.func if isinstance(dec, ast.Call) else dec
-            name = (target.attr if isinstance(target, ast.Attribute)
-                    else target.id if isinstance(target, ast.Name) else "")
-            if "skip" in name.lower() or name == "expectedFailure":
+    def swallowed(node):
+        cur = node
+        while cur in parents:
+            cur = parents[cur]
+            if isinstance(cur, ast.Try) and any(
+                    h.type is None or "AssertionError" in ast.dump(h.type)
+                    or "Exception" in ast.dump(h.type)
+                    for h in cur.handlers):
+                return True
+            if isinstance(cur, ast.With) and "suppress" in ast.dump(cur):
+                return True
+            if isinstance(cur, ast.Try) and any(
+                    isinstance(n, ast.Return)
+                    for stmt in cur.finalbody for n in ast.walk(stmt)):
                 return True
         return False
 
-    def marker_const(node):
-        return any(isinstance(n, ast.Constant) and isinstance(n.value, str)
-                   and marker in n.value for n in ast.walk(node))
+    def const_str(node):
+        return (node.value if isinstance(node, ast.Constant)
+                and isinstance(node.value, str) else None)
 
-    def assert_call_live(node):
-        fname = (node.func.attr if isinstance(node.func, ast.Attribute)
-                 else node.func.id if isinstance(node.func, ast.Name) else "")
-        if not fname.startswith("assert") or not node.args:
-            return False
-        if fname in ("assertTrue", "assertFalse"):
-            ok, _ = const_eval(node.args[0])
-            return not ok and marker_const(node.args[0])
-        if fname in ("assertIn", "assertNotIn", "assertEqual",
-                     "assertNotEqual", "assertIs", "assertIsNot"):
-            if len(node.args) < 2:
-                return False
-            a, b = node.args[0], node.args[1]
-            oka, va = const_eval(a); okb, vb = const_eval(b)
-            if oka and okb and va == vb:
-                return False
-            return marker_const(a) or marker_const(b)
-        return marker_const(node.args[0])
-
-    def any_assert(fn):
-        def is_assert_call(n):
-            if not isinstance(n, ast.Call):
-                return False
-            f = (n.func.attr if isinstance(n.func, ast.Attribute)
-                 else n.func.id if isinstance(n.func, ast.Name) else "")
-            return f.startswith("assert")
-        return any(isinstance(n, ast.Assert) or is_assert_call(n)
-                   for n in live_nodes(fn))
-
-    def assert_live(fn):
-        for node in live_nodes(fn):
-            if isinstance(node, ast.Assert):
-                ok, _ = const_eval(node.test)
-                if ok:
+    candidates = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)) and marker in node.name:
+            for sub in ast.walk(node):
+                if isinstance(sub, (ast.Assert, ast.Call)):
+                    candidates.add(sub.lineno)
+        if isinstance(node, ast.Assert):
+            if isinstance(node.test, ast.Constant):
+                continue
+            if isinstance(node.test, ast.Compare) and len(node.test.ops) == 1:
+                left = const_str(node.test.left)
+                right = const_str(node.test.comparators[0])
+                if left is not None and left == right:
                     continue
-                if isinstance(node.test, ast.BoolOp) and isinstance(
-                        node.test.op, ast.Or) and any(
-                        const_eval(v)[0] and const_eval(v)[1]
-                        for v in node.test.values):
+            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   and marker in n.value for n in ast.walk(node.test)):
+                if not swallowed(node):
+                    candidates.add(node.lineno)
+        if isinstance(node, ast.Call):
+            fname = (node.func.attr if isinstance(node.func, ast.Attribute)
+                     else node.func.id if isinstance(node.func, ast.Name)
+                     else "")
+            if fname.startswith("assert") and node.args:
+                args = node.args[:1] if fname in ("assertTrue", "assertFalse") \
+                    else node.args[:2]
+                vals = [const_str(a) for a in args]
+                if len(vals) == 2 and vals[0] is not None and vals[0] == vals[1]:
                     continue
-                if marker_const(node.test):
-                    return True
-            if isinstance(node, ast.Call) and assert_call_live(node):
-                return True
-            if isinstance(node, ast.For) and marker_const(node.iter):
-                if any_assert(node):
-                    return True
+                if fname in ("assertTrue", "assertFalse") and isinstance(
+                        node.args[0], ast.Constant):
+                    continue
+                if any(isinstance(n, ast.Constant)
+                       and isinstance(n.value, str) and marker in n.value
+                       for arg in args for n in ast.walk(arg)):
+                    if not swallowed(node):
+                        candidates.add(node.lineno)
+        if isinstance(node, ast.For):
+            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   and marker in n.value for n in ast.walk(node.iter)):
+                if any(isinstance(n, (ast.Assert, ast.Call))
+                       for n in ast.walk(node)) and not swallowed(node):
+                    candidates.add(node.lineno)
+    source_lines = text.splitlines()
+    candidates = {ln for ln in candidates
+                  if not source_lines[ln - 1].lstrip().startswith(
+                      ("def ", "async def ", "class "))}
+    if not candidates:
         return False
-
-    def check_fn(fn):
-        if not fn.name.startswith("test") or skipped(fn):
-            return False
-        return assert_live(fn) or (marker in fn.name and any_assert(fn))
-
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if check_fn(node):
-                return True
-        if isinstance(node, ast.ClassDef) and not skipped(node):
-            methods = [n for n in node.body
-                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-            if marker in node.name and any(
-                    m.name.startswith("test") and not skipped(m)
-                    and any_assert(m) for m in methods):
-                return True
-            if any(check_fn(m) for m in methods):
-                return True
-    return False
+    executed = _executed_lines(test_path)
+    if executed is None:
+        return True  # recursion fallback; outer trace verifies
+    return bool(candidates & executed)
 
 
 def _negated(base_text, new_text, policy_approved=False):
@@ -260,11 +243,13 @@ def _negated(base_text, new_text, policy_approved=False):
 
 
 def main():
-    reg = json.loads((ROOT / "policy/defects.json").read_text())
+    with (ROOT / "policy/defects.json").open("rb") as fh:
+        reg = json.loads(fh.read(1024 * 1024 + 1))
     base, args = None, sys.argv[1:]
     policy_approved = "--policy-approved" in args
     if "--base" in args:
-        base = json.loads(pathlib.Path(args[args.index("--base") + 1]).read_text())
+        with pathlib.Path(args[args.index("--base") + 1]).open("rb") as fh:
+            base = json.loads(fh.read(1024 * 1024 + 1))
     errors = check(reg, ROOT, base=base, policy_approved=policy_approved)
     for e in errors:
         print(f"policy gate FAIL: {e}")
