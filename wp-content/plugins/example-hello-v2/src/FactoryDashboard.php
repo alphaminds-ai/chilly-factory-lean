@@ -25,7 +25,22 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 		$stale_reasons[] = 'snapshot time unknown';
 	} elseif ( $generated_ts < $now - 3600 ) {
 		$stale_reasons[] = 'snapshot older than 60 minutes';
+	} elseif ( $generated_ts > $now + 300 ) {
+		$stale_reasons[] = 'snapshot time in future unknown';
 	}
+	$stage_count = count( $snap['stages'] );
+	if ( 5 !== $stage_count ) {
+		$stale_reasons[] = 'stage count unknown: snapshot has ' . $stage_count . ' of five stages';
+	}
+	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
+	$missing = array();
+	foreach ( $status as $name => $value ) {
+		if ( 'ok' !== (string) $value ) { $missing[] = (string) $name; }
+	}
+	if ( ! $status || $missing ) {
+		$stale_reasons[] = 'missing source unknown: ' . ( $missing ? implode( ', ', $missing ) : 'source_status' );
+	}
+	$source_status = $missing || ! $status ? 'unknown' : 'ok';
 	if ( null === $deployed_head || '' === $deployed_head ) {
 		$stale_reasons[] = 'deployed head unknown';
 	} elseif ( 'unknown' === $source_head || ! str_starts_with( $deployed_head, $source_head ) ) {
@@ -46,15 +61,16 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 			. esc_html( is_array( $items ) && $items ? implode( '; ', array_map( 'strval', $items ) ) : 'unknown' )
 			. '</p>';
 	};
-	$h = '<section class="chilly-factory" data-factory-dashboard="1" data-stages="5" data-stale="'
-		. ( $stale ? '1' : '0' ) . '">';
+	$h = '<section class="chilly-factory" data-factory-dashboard="1" data-stages="'
+		. esc_attr( (string) $stage_count ) . '" data-stale="'
+		. ( $stale ? '1' : '0' ) . '" data-source-status="' . esc_attr( $source_status )
+		. '" data-generated-at="' . esc_attr( '' !== $generated ? $generated : 'unknown' ) . '">';
 	$h .= '<h2>Factory staging dashboard</h2><p>Snapshot '
 		. esc_html( '' !== $generated ? $generated : 'unknown' )
 		. ' · Source head ' . esc_html( $source_head )
 		. ' · Deployed head ' . esc_html( $deployed_head ?? 'unknown' )
 		. ( $stale ? ' (STALE: ' . esc_html( implode( '; ', $stale_reasons ) ) . ')' : '' )
 		. ' · Source: ' . esc_html( (string) ( $snap['source'] ?? 'unknown' ) ) . '</p>';
-	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
 	if ( $status ) {
 		$parts = array();
 		foreach ( $status as $name => $value ) {
@@ -144,26 +160,76 @@ function chilly_factory_dashboard(): string {
 }
 add_shortcode( 'chilly_factory_dashboard', 'chilly_factory_dashboard' );
 
-/** Ensure private admin page exists on test2 (idempotent, slug-checked). */
-function chilly_factory_dashboard_page(): void {
+/** Story 24: test2 host gate shared by page ensure, link and marker. */
+function chilly_factory_dashboard_host_ok(): bool {
 	$host = isset( $_SERVER['HTTP_HOST'] ) ? (string) $_SERVER['HTTP_HOST'] : '';
-	if ( 'test2.blackbyte.net' !== $host || ! current_user_can( 'manage_options' ) ) {
-		return;
-	}
+	return 'test2.blackbyte.net' === $host;
+}
+
+/**
+ * Ensure private admin page exists on test2 (idempotent, slug-checked).
+ * Repairs a public/draft/shortcode-missing page, preserving content.
+ * Admin-triggered only (manage_options, as Story 22): no anonymous
+ * write. The page stays private, shortcode admin-only; the marker and
+ * smoke prove state truthfully and fail if the page is missing.
+ */
+function chilly_factory_dashboard_page(): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) { return; }
 	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' ) ) {
 		return;
 	}
-	if ( get_page_by_path( 'factory-dashboard' ) ) {
+	$page = get_page_by_path( 'factory-dashboard' );
+	if ( ! $page ) {
+		wp_insert_post(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'private',
+				'post_name'    => 'factory-dashboard',
+				'post_title'   => 'Factory Dashboard',
+				'post_content' => '[chilly_factory_dashboard]',
+			)
+		);
 		return;
 	}
-	wp_insert_post(
+	$content = (string) $page->post_content;
+	$has_shortcode = str_contains( $content, '[chilly_factory_dashboard]' );
+	if ( 'private' === $page->post_status && $has_shortcode ) { return; }
+	wp_update_post(
 		array(
-			'post_type'    => 'page',
+			'ID'           => $page->ID,
 			'post_status'  => 'private',
-			'post_name'    => 'factory-dashboard',
-			'post_title'   => 'Factory Dashboard',
-			'post_content' => '[chilly_factory_dashboard]',
+			'post_content' => $has_shortcode ? $content
+				: trim( $content . "\n[chilly_factory_dashboard]" ),
 		)
 	);
 }
 add_action( 'init', 'chilly_factory_dashboard_page', 65 );
+
+/** Story 24: one admin link to the dashboard, admins on test2 only. */
+function chilly_factory_dashboard_admin_bar( WP_Admin_Bar $bar ): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$bar->add_node(
+		array(
+			'id'    => 'chilly-factory-dashboard',
+			'title' => 'Factory Dashboard',
+			'href'  => home_url( '/factory-dashboard/' ),
+		)
+	);
+}
+add_action( 'admin_bar_menu', 'chilly_factory_dashboard_admin_bar', 90 );
+
+/** Story 24 proof marker: page state only, no pipeline data/secrets. */
+function chilly_factory_dashboard_marker(): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! function_exists( 'get_page_by_path' ) ) {
+		return;
+	}
+	$page = get_page_by_path( 'factory-dashboard' );
+	$shortcode = $page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
+	$state = ! $page ? 'missing'
+		: ( 'private' === $page->post_status && $shortcode ? 'ready' : 'invalid' );
+	echo '<p data-factory-dashboard-page="' . esc_attr( $state )
+		. '" data-factory-dashboard-shortcode="' . ( $shortcode ? '1' : '0' ) . '" hidden>factory dashboard</p>';
+}
+add_action( 'wp_footer', 'chilly_factory_dashboard_marker', 33 );
