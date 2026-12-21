@@ -1011,7 +1011,7 @@ function chilly_affiliate_attribution(): void {
 	$affiliate = '' !== $ref ? get_user_by( 'login', $ref ) : false;
 	if ( ! $affiliate instanceof WP_User || ! in_array( 'chilly_affiliate', $affiliate->roles, true ) ) { return; }
 	if ( is_user_logged_in() && get_current_user_id() === $affiliate->ID ) { return; }
-	$value = $ref . '.' . hash_hmac( 'sha256', $ref, wp_salt() );
+	$value = $affiliate->ID . '.' . hash_hmac( 'sha256', (string) $affiliate->ID, wp_salt() ); // Canonical ID, dotted/case logins safe.
 	setcookie( 'chilly_ref', $value, array( 'expires' => time() + 30 * DAY_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
 }
 add_action( 'init', 'chilly_affiliate_attribution', 62 );
