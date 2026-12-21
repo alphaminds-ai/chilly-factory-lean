@@ -250,25 +250,29 @@ def _marker_live(marker, test_path):
                        "getattr", "setattr", "skipTest", "SkipTest")
             for a in n.names))
         or (isinstance(n, ast.Import) and any(
-            a.name.split(".")[0] in ("inspect", "linecache", "gc", "mock",
+            a.name.split(".")[0] in ("inspect", "linecache", "gc", "mock", "builtins",
                                      "tokenize", "pkgutil")
             or a.name == "unittest.mock"
             for a in n.names))
         or (isinstance(n, ast.ImportFrom) and (
-            n.module.split(".")[0] in ("inspect", "linecache", "gc",
-                                       "tokenize", "pkgutil")
-            or any(a.name in ("argv", "environ", "getenv", "mock", "patch")
+            (n.module or "").split(".")[0] in
+            ("inspect", "linecache", "gc", "tokenize", "pkgutil", "mock")
+            or n.module == "unittest.mock"
+            or any(a.name in ("argv", "environ", "getenv", "mock", "patch",
+                           "MagicMock", "Mock", "delattr")
                    for a in n.names)))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("__setattr__", "__getattribute__", "__getattr__",
              "getlines", "getsource"))
         or (isinstance(n, ast.ClassDef) and any(
-            isinstance(stmt, ast.Assign) and any(
+            isinstance(stmt, (ast.Assign, ast.AnnAssign)) and any(
                 isinstance(t, ast.Name) and (t.id.startswith("assert") or t.id in ("fail", "__getattribute__", "__setattr__"))
-                for t in stmt.targets) for stmt in n.body))
+                for t in (stmt.targets if isinstance(stmt, ast.Assign)
+                          else [stmt.target])) for stmt in n.body))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("getsource", "currentframe", "getframeinfo", "argv",
-             "environ", "getenv", "__delattr__"))
+             "environ", "getenv", "__delattr__", "setattr",
+             "getattr", "delattr", "eval", "exec", "compile"))
         or (isinstance(n, ast.Call) and any(
             isinstance(x, ast.Name) and x.id == "__file__"
             for x in ast.walk(n))
@@ -281,15 +285,27 @@ def _marker_live(marker, test_path):
                                "compile"))
         for n in ast.walk(tree))
 
-    _aliases = {t.id for n in ast.walk(tree)
-                if isinstance(n, ast.Assign)
-                and isinstance(n.value, ast.Name)
-                and n.value.id in ("__file__", "argv")
-                for t in n.targets if isinstance(t, ast.Name)}
-    if _aliases and any(
-            isinstance(n, ast.Call) and any(
-                isinstance(x, ast.Name) and x.id in _aliases
-                for x in ast.walk(n))
+    _tainted = {"__file__", "argv"}
+    for _ in range(len(tree.body) + 2):
+        grew = False
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+                if any(isinstance(x, ast.Attribute)
+                       and x.attr in ("parents", "parent")
+                       for x in ast.walk(n.value)):
+                    continue
+                if any(isinstance(x, ast.Name) and x.id in _tainted
+                       for x in ast.walk(n.value)):
+                    for t in (n.targets if isinstance(n, ast.Assign)
+                              else [n.target]):
+                        if isinstance(t, ast.Name) and t.id not in _tainted:
+                            _tainted.add(t.id); grew = True
+        if not grew:
+            break
+    if any(isinstance(n, ast.Call) and any(
+            isinstance(x, ast.Name) and x.id in _tainted
+            and x.id not in ("__file__",)
+            for x in ast.walk(n))
             and ((isinstance(n.func, ast.Attribute) and n.func.attr in
                   ("read_text", "read_bytes", "open", "getlines"))
                  or (isinstance(n.func, ast.Name)
