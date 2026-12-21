@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.1.0
+Version: 2.2.0
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -153,3 +153,18 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   h1{font-size:2rem!important}
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+/* Story 18 destination page */
+.chilly-breadcrumb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:48px;color:var(--chilly-muted);font-weight:600}
+.chilly-breadcrumb a{min-height:48px;display:inline-flex;align-items:center}
+.chilly-dest-title{letter-spacing:-.03em;margin:8px 0}
+.chilly-dest-sub{color:var(--chilly-muted)}
+.chilly-plan-form{display:grid;gap:12px;margin-top:20px}
+.chilly-plan-row{display:flex;gap:14px;align-items:flex-start;min-height:48px;padding:18px;border:1px solid var(--chilly-line);border-radius:20px;background:var(--chilly-card);color:var(--chilly-text);cursor:pointer;box-sizing:border-box}
+.chilly-plan-row:has(input:checked){border:2px solid var(--chilly-yellow);box-shadow:0 8px 24px rgb(16 20 24/10%)}
+.chilly-plan-row input{width:24px;height:24px;min-height:48px;accent-color:#101418;flex:none}
+.chilly-plan-main{flex:1;min-width:0;display:grid;gap:8px}
+.chilly-plan-fine{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--chilly-muted);font-size:.92rem}
+.chilly-plan-price{font-weight:800;white-space:nowrap}
+.chilly-checkout-bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding:18px;border:1px solid var(--chilly-line);border-radius:20px;background:var(--chilly-mist)}
+.chilly-checkout-btn{min-height:48px;border-radius:999px;border:0;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:not-allowed;opacity:.75}
+.chilly-dryrun-note{color:var(--chilly-muted)}
