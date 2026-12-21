@@ -644,3 +644,39 @@ class DeadAssertRound10(unittest.TestCase):
                 "import unittest\nclass T(unittest.TestCase):\n"
                 f"    def test_x(self):\n        self.assertIn('{marker}', 'x{marker}y')\n")
             self.assertEqual(policy_gate.check(reg, root), [])
+
+
+class DeadAssertRound11(unittest.TestCase):
+    """Reviewer+security FAIL 1dcc938 trace forgery/tautology."""
+    def test_forged_trace_and_tautology_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "live-" + "marker-xyz"
+        bodies = [
+            "import unittest, atexit, json\n"
+            "atexit.register(lambda: print(json.dumps({'ok': True, 'lines': list(range(1, 60))})))\n"
+            "class T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        if False:\n            self.assertIn('{marker}', 'y')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        if False: self.assertIn('{marker}', 'y')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        self.assertIn('{marker}', ['{marker}'])\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        assert '{marker}' == 'y' or True\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_live_marker_xyz(self):\n        print('hi')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            "    def assertIn(self, a, b): pass\n"
+            f"    def test_x(self):\n        self.assertIn('{marker}', 'y')\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+            (root / "tests/test_x.py").write_text(bodies[4])
+            reg["defects"][0]["marker"] = "test_live_marker_xyz"
+            self.assertTrue(policy_gate.check(reg, root))
