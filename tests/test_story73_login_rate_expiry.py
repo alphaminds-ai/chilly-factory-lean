@@ -122,6 +122,7 @@ class Story73(unittest.TestCase):
         # counters read it fresh through a string-returning helper.
         self.assertIn("function chilly_db_last_error(): string {", P)
         self.assertIn("return (string) $wpdb->last_error;", P)
+        self.assertIn("@phpstan-impure", P)
         self.assertEqual(BLOCK.count("chilly_db_last_error()"), 3)
         # No discarded counter write remains in either rate helper.
         self.assertNotIn("\t$wpdb->query( $wpdb->prepare( \"INSERT IGNORE", P)
