@@ -56,3 +56,11 @@ Story ask: does Story 73 make the five login rate counters expire in bounded hou
 - SAVE: pull request verdicts, run ids, DEF-033 and dashboard snapshot with ids or links, no secret values.
 - PICK: merge and deploy, repair lane, next story, park or discard, named owner or lane, no idle blocked work.
 QA clause: none added, honestly. This story changes no visible surface: the login form, its messages and redirects are unchanged, and the existing login-card QA clause still covers them in all 4 views. Unit tests only, plus CI, exact-head verdicts and test2 smoke after merge. Unknown never PASS.
+Repair (DEF-034, CI 50887909593): Story 71 and Story 72 tests pinned
+DEF-032 as the exact last defect, so appending DEF-033 failed CI on
+PR 110 head b93df4c. All defect-register tail tests now assert
+presence, uniqueness, sorted append order and anchored neighbours
+only, never exact last or exact total, and a guard test in
+tests/test_story73_login_rate_expiry.py scans every test file so the
+brittle pattern cannot return. Policy lesson recorded as DEF-034 in
+policy/defects.json with that test.
