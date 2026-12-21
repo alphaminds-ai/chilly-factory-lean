@@ -20,7 +20,12 @@ No numeric risk scorer. No dashboard. No bootstrap mirror.
    rollback = redeploy previous code, downgrade-on-load reverses state.
 
 Done = merged plus deployed plus smoke. skipped deploy is not Done.
-Unknown never PASS. Auto-approve OFF. Dry-run ON: no provisioning/payment.
+Unknown never PASS. Green auto-approve ON (Sohail 2026-12-21):
+green CI + reviewer PASS + security PASS on exact head = policy
+label/merge/deploy without asking; red/failed = repair/dead-letter.
+Exception: money, live, secrets or big decisions are never
+auto-approved; they come to Sohail.
+Dry-run ON: no provisioning/payment.
 Version 1 paused/untouched. Live parked.
 
 ## Asynchronous (never blocks ordinary story)
@@ -42,6 +47,8 @@ borrow = read-only views, no null where a type can say it.
 ## Metrics from story 1
 metrics.csv per story: lead ready->smoke, active vs wait, tokens,
 human minutes, first-pass, rework rounds, gate catches, escapes.
-Unknown recorded unknown, never invented.
+Unknown recorded unknown, never invented. Story 26: recording/
+reporting only (scripts/factory/metrics_report.py, dashboard async
+panel); blocking enforcement parked, report never blocks merge.
 
 Services CLI-first: DirectAdmin, Cloudflare, GitHub, WordPress.

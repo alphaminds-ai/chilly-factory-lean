@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path.home() / "workspace/custom-connectors/custom.github-org-actions/bin/github_org_actions.py"
 sys.path.insert(0, str(Path(__file__).parent))
-import remediation
+import metrics_report, remediation
 
 STAGES = [
     ("contract", "1 Contract", "Story is contract: clauses, forbidden, evidence per clause. Sohail approves story or named batch."),
@@ -212,6 +212,11 @@ def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
             "blocker_queue": [f"Issue #{i['number']}: {i['title']}" for i in issues]
                 if issues is not None else None,
             "metrics_rows": len(metrics) if metrics is not None else UNKNOWN,
+            "metrics_summary": metrics_report.summarize(metrics, {
+                (s.get("slug") if isinstance(s, dict)
+                 else Path(str(s)).stem).lower()
+                for s in stories} if stories else set())
+                if metrics is not None else UNKNOWN,
             "metrics_unknown": sum(1 for m in metrics if m.get("tokens") == UNKNOWN)
                 if metrics is not None else UNKNOWN,
             "defects": defects,
