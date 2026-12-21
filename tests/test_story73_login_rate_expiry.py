@@ -4,7 +4,7 @@ PHP is not executed here. The boundary model below mirrors the exact
 name, cutoff and pattern the PHP uses, and the shape assertions tie the
 PHP to that model, following the Story 66 test pattern in this repo.
 """
-import datetime, pathlib, re, unittest
+import datetime, json, pathlib, re, unittest
 R = pathlib.Path(__file__).resolve().parents[1]
 P = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 STORY = (R / "stories/STORY-73-login-rate-expiry.md").read_text()
@@ -121,11 +121,43 @@ class Story73(unittest.TestCase):
         self.assertNotIn("\t$wpdb->query( $wpdb->prepare( \"INSERT IGNORE", P)
         self.assertNotIn("\t$wpdb->query( $wpdb->prepare( \"UPDATE {$wpdb->options} SET option_value = CASE", P)
     def test_contract_and_defect(self):
-        for marker in ["DEF-033", "issue #109", "WP-Cron", "100", "fail closed",
+        for marker in ["DEF-033", "DEF-034", "issue #109", "WP-Cron", "100",
+                       "fail closed", "50887909593",
                        "chilly_support_rate_", "QA clause: none added",
                        "Ask Check Decide Save Pick", "Story 73"]:
             self.assertIn(marker, STORY, marker)
-        self.assertIn('"id": "DEF-033"', DEFECTS)
-        self.assertIn("tests/test_story73_login_rate_expiry.py", DEFECTS)
+        # Presence and order only, never exact last or exact total
+        # (DEF-034): later defects may be appended after these.
+        defects = json.loads(DEFECTS)["defects"]
+        ids = [d["id"] for d in defects]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(ids, sorted(ids))  # append order preserved
+        for def_id in ("DEF-031", "DEF-032", "DEF-033", "DEF-034"):
+            self.assertIn(def_id, ids)
+        self.assertLess(ids.index("DEF-032"), ids.index("DEF-033"))
+        self.assertLess(ids.index("DEF-033"), ids.index("DEF-034"))
+        i33 = ids.index("DEF-033")
+        self.assertEqual(ids[i33 - 2:i33 + 1],
+                         ["DEF-031", "DEF-032", "DEF-033"])
+        for def_id in ("DEF-033", "DEF-034"):
+            rows = [d for d in defects if d["id"] == def_id]
+            self.assertEqual([d["test"] for d in rows],
+                             ["tests/test_story73_login_rate_expiry.py"])
+    def test_no_brittle_def_tail_assertions(self):
+        # DEF-034 guard: no test may pin the defect register tail or
+        # total, so appending a defect never breaks an older story.
+        # Patterns are built in pieces so this guard does not match
+        # its own source.
+        tail = re.compile(
+            r"(?:ids|defects)" + r"\s*\[\s*-1\s*\]"
+            r"|\[\s*-1\s*\]\s*\[\s*[\"']id[\"']\s*\]"
+            r"|len\(ids\)\s*,\s*\d+")
+        offenders = []
+        for path in sorted((R / "tests").glob("test_*.py")):
+            for lineno, line in enumerate(
+                    path.read_text().splitlines(), 1):
+                if tail.search(line):
+                    offenders.append(f"{path.name}:{lineno}")
+        self.assertEqual(offenders, [])
 if __name__ == "__main__":
     unittest.main()
