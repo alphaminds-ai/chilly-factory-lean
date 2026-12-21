@@ -212,6 +212,54 @@ final class EsimAccessCatalogue {
 	 *
 	 * @return array{state: string, reason: string, finished: bool}
 	 */
+	/**
+	 * Story 71: the sync lock option is the writer heartbeat. It is
+	 * active only with a heartbeat age of 0 to 179 seconds (the writer
+	 * beats every 30 seconds). Absent, older, or future-dated (clock
+	 * skew or corrupt) means no live writer can be proved.
+	 */
+	public static function lockActive( int $lock_at, int $now ): bool {
+		$age = $now - $lock_at;
+		return $lock_at > 0 && $age >= 0 && $age < 180;
+	}
+
+	/** Story 71: live counts alone prove a complete catalogue. */
+	public static function countsComplete( int $published, int $total, int $destinations, int $categories ): bool {
+		return $total > 0 && $published === $total && $destinations > 0 && $categories >= $destinations;
+	}
+
+	/**
+	 * Story 71 reconcile decision, pure and idempotent. A writer that
+	 * finished every upsert but was killed before the final state
+	 * write left importing with finished 0 beside complete counts
+	 * (smoke 50870083685). When counts are complete, provenance still
+	 * matches the deployed snapshot and Woo state, and no heartbeat
+	 * proves a live writer, the truthful record is complete with
+	 * finished 1: promote-complete. A recent heartbeat is a genuinely
+	 * running import: none, never fake complete while it runs.
+	 * Anything else stale keeps the Story 70 demotion so the
+	 * verifying re-sync repairs it. Failed, unknown and pending
+	 * records have no proven provenance and never promote.
+	 */
+	public static function reconcileAction( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active, bool $provenance_matches ): string {
+		if ( $lock_active ) {
+			return 'none';
+		}
+		if ( CatalogueState::Complete->value === $stored_state && $finished
+			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
+			return 'none'; // Already truthful; reconcile is idempotent.
+		}
+		if ( $provenance_matches
+			&& in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Incomplete->value, CatalogueState::Complete->value ), true )
+			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
+			return 'promote-complete';
+		}
+		if ( in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Complete->value ), true ) ) {
+			return 'demote-incomplete';
+		}
+		return 'none';
+	}
+
 	public static function deriveState( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active ): array {
 		$incomplete = static fn( string $reason ): array => array( 'state' => CatalogueState::Incomplete->value, 'reason' => $reason, 'finished' => false );
 		if ( $total <= 0 ) {
