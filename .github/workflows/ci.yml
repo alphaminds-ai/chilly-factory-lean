@@ -57,6 +57,14 @@ jobs:
           assert not vg.check(ok[:1], head="h", builder_lane="b1", high=True)[0]
           print("verdict gate fail-closed OK")
           PYEOF
+      - name: Ask Check Decide Save Pick gates + changed contracts
+        run: |
+          python3 scripts/factory/gates.py
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            for f in $(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" -- 'stories/STORY-*.md' 'specs/*.md'); do
+              [ -f "$f" ] && python3 scripts/factory/gates.py contract "$f"
+            done
+          fi
       - name: Unit tests
         run: python3 tests/run.py
       - name: PHPStan
