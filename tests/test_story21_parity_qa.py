@@ -15,7 +15,7 @@ class Story21(unittest.TestCase):
             self.assertTrue((ROOT/d["test"]).exists(),d)
     def test_qa_smoke_markers(self):
         qa=read("qa-uiux/run.mjs")
-        for k in ["privacy-page","shop-catalogue","footer-links","chatbot","login-card","social-disabled","dashboard-wallet","chatbot-close","affiliate-surface","reseller-surface","seo-meta","coming-soon-absent"]:
+        for k in ["privacy-page","shop-catalogue","footer-links","chatbot","login-card","social-disabled","dashboard-wallet","chatbot-close","affiliate-surface","reseller-surface","seo-meta","coming-soon-absent","destination-page","destination-plan-rows"]:
             self.assertIn(k,qa)
         smoke=read("scripts/staging_smoke.mjs")
         self.assertIn('parity.privacy !== "publish"',smoke)
