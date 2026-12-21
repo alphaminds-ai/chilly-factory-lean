@@ -11,9 +11,18 @@ class Story53(unittest.TestCase):
         self.assertIn("post_status = 'publish'", php)
         self.assertIn("chilly_destination_search", php)
         self.assertIn("minPriceUsd", js); self.assertIn("listbox", php)
+        # Search-render fix: wp:shortcode block did not render on test2
+        # (.chilly-search-input absent, QA 50783541518); patterns must echo
+        # the form via wp:html like destinations.php. Shortcode registration
+        # stays for 404/template use.
+        self.assertIn("add_shortcode", php)
+        self.assertIn("[chilly_destination_search]", (T/"templates/404.html").read_text())
         for f in ["patterns/hero-search.php","patterns/why-cta.php"]:
-            self.assertIn("[chilly_destination_search]", (T/f).read_text())
-            self.assertNotIn("wp:search", (T/f).read_text())
+            body = (T/f).read_text()
+            self.assertIn("<!-- wp:html --><?php echo function_exists('chilly_lean_search_form') ? chilly_lean_search_form() : ''; ?><!-- /wp:html -->", body)
+            self.assertNotIn("wp:shortcode", body)
+            self.assertNotIn("[chilly_destination_search]", body)
+            self.assertNotIn("wp:search", body)
     def test_language_currency_header(self):
         h = (T/"parts/header.html").read_text(); js = (T/"assets/search-header.js").read_text()
         self.assertIn("chilly-language-select", h); self.assertIn("chilly-currency-select", h)
