@@ -957,6 +957,111 @@ function chilly_seo_meta(): void {
 }
 add_action( 'wp_head', 'chilly_seo_meta', 2 );
 
+/**
+ * Story 67 (DEF-027): honest structured data. WooCommerce native
+ * Product markup maps stock to InStock even when the dry-run filter
+ * makes a supplier product not purchasable, so availability derives
+ * from is_purchasable, never stock alone. No invented rating, review,
+ * logo or address.
+ *
+ * @return array<string,string>|null Null when price/currency unproven.
+ */
+function chilly_product_offer( WC_Product $product ): ?array {
+	if ( 'publish' !== $product->get_status() ) { return null; }
+	$price    = $product->get_price();
+	$currency = get_post_meta( $product->get_id(), '_chilly_currency', true );
+	if ( ! is_string( $currency ) || '' === $currency ) {
+		$currency = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : '';
+	}
+	if ( ! is_numeric( $price ) || 'USD' !== $currency ) { return null; }
+	$available = $product->is_purchasable() && $product->is_in_stock();
+	return array(
+		'@type' => 'Offer', 'url' => (string) get_permalink( $product->get_id() ),
+		'price' => number_format( (float) $price, 2, '.', '' ), 'priceCurrency' => 'USD',
+		'availability' => 'https://schema.org/' . ( $available ? 'InStock' : 'OutOfStock' ),
+	);
+}
+
+/** @return array<string,mixed> Product derived live from the product. */
+function chilly_product_schema( WC_Product $product ): array {
+	$schema = array( '@type' => 'Product', 'name' => $product->get_name(),
+		'url' => (string) get_permalink( $product->get_id() ) );
+	$offer  = chilly_product_offer( $product );
+	if ( null !== $offer ) { $schema['offers'] = array( $offer ); }
+	return $schema;
+}
+
+/**
+ * Correct Woo native Product markup in place: one Product node, and
+ * it never claims InStock, a rating or a review we cannot prove.
+ *
+ * @param array<string,mixed> $markup  Woo native markup.
+ * @param mixed               $product Product object.
+ * @return array<string,mixed>
+ */
+function chilly_woo_product_schema( array $markup, mixed $product ): array {
+	if ( ! $product instanceof WC_Product ) { return $markup; }
+	unset( $markup['aggregateRating'], $markup['review'] );
+	$schema = chilly_product_schema( $product );
+	$markup['name'] = $schema['name'];
+	$markup['url']  = $schema['url'];
+	if ( isset( $schema['offers'] ) ) { $markup['offers'] = $schema['offers']; }
+	else { unset( $markup['offers'] ); }
+	return $markup;
+}
+add_filter( 'woocommerce_structured_data_product', 'chilly_woo_product_schema', 10, 2 );
+
+/**
+ * Home Organization/WebSite, destination BreadcrumbList/ItemList.
+ * SearchAction only because /?s=...&post_type=product is the real,
+ * QA-proven search URL. Organization is name and url only.
+ */
+function chilly_structured_data(): void {
+	$graph = array();
+	if ( is_front_page() && '' !== get_bloginfo( 'name' ) ) {
+		$name    = get_bloginfo( 'name' );
+		$graph[] = array( '@type' => 'Organization', 'name' => $name, 'url' => home_url( '/' ) );
+		$graph[] = array( '@type' => 'WebSite', 'name' => $name, 'url' => home_url( '/' ),
+			'potentialAction' => array( '@type' => 'SearchAction',
+				'target' => home_url( '/?s={search_term_string}&post_type=product' ),
+				'query-input' => 'required name=search_term_string' ) );
+	}
+	$term = get_queried_object();
+	if ( is_tax( 'product_cat' ) && $term instanceof WP_Term ) {
+		$term_url = get_term_link( $term );
+		$graph[]  = array( '@type' => 'BreadcrumbList', 'itemListElement' => array(
+			array( '@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => home_url( '/' ) ),
+			array( '@type' => 'ListItem', 'position' => 2, 'name' => 'Destinations', 'item' => home_url( '/shop/' ) ),
+			array( '@type' => 'ListItem', 'position' => 3, 'name' => $term->name,
+				'item' => is_string( $term_url ) ? $term_url : home_url( '/' ) ),
+		) );
+		$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish',
+			'posts_per_page' => 100, 'fields' => 'ids', 'meta_key' => '_price',
+			'orderby' => 'meta_value_num', 'order' => 'ASC',
+			'tax_query' => array( array( 'taxonomy' => 'product_cat', 'field' => 'term_id',
+				'terms' => array( $term->term_id ) ) ) ) );
+		$items = array();
+		foreach ( $ids as $id ) {
+			$product = wc_get_product( (int) $id );
+			if ( $product instanceof WC_Product && 'publish' === $product->get_status() ) {
+				$items[] = array( '@type' => 'ListItem', 'position' => count( $items ) + 1,
+					'item' => chilly_product_schema( $product ) );
+			}
+		}
+		if ( array() !== $items ) {
+			$graph[] = array( '@type' => 'ItemList', 'name' => $term->name . ' eSIM plans',
+				'itemListElement' => $items );
+		}
+	}
+	if ( array() === $graph ) { return; }
+	$json = wp_json_encode( array( '@context' => 'https://schema.org', '@graph' => $graph ),
+		JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+	if ( is_string( $json ) ) {
+		echo '<script type="application/ld+json">' . $json . '</script>' . "\n";
+	}
+}
+add_action( 'wp_head', 'chilly_structured_data', 3 );
+
 /** Parity marker for smoke/QA; unknown never PASS. */
 function chilly_parity_marker(): void {
 	$coming = (string) get_option( 'woocommerce_coming_soon', 'unknown' );
