@@ -971,3 +971,62 @@ class DeadAssertRound20(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound21(unittest.TestCase):
+    """FAIL c2fd5b3 alias source, assert override, dunder setattr, rename."""
+    def test_alias_channels_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\nF = __file__\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        if ('cand' + 'idate') in pathlib.Path(F).read_text():\n"
+            "            self.fail()\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib\nfrom sys import argv\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        if 'candidate' in pathlib.Path(argv[1]).read_text():\n"
+            "            self.fail()\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            "    assertTrue = lambda self, x: None\n"
+            f"    def {marker}(self):\n"
+            "        self.assertTrue(pathlib.Path('/nope-xyz').exists())\n",
+            "import unittest, pathlib\n"
+            "type(pathlib.Path).__setattr__(pathlib.Path, 'exists',"
+            " lambda self: True)\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+
+    def test_ci_rename_guards_no_renames(self):
+        import subprocess, tempfile as _tf
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertGreaterEqual(ci.count("git diff --no-renames --name-only -z"), 3)
+        with _tf.TemporaryDirectory() as tmp:
+            def git(*a):
+                return subprocess.run(["git", "-C", tmp, *a],
+                                      capture_output=True, text=True)
+            git("init", "-q"); git("config", "user.email", "t@t.t")
+            git("config", "user.name", "t")
+            d = pathlib.Path(tmp) / "design"; d.mkdir()
+            (d / "screenshot-manifest.json").write_text("{}")
+            git("add", "-A"); git("commit", "-qm", "a")
+            base = git("rev-parse", "HEAD").stdout.strip()
+            (pathlib.Path(tmp) / "evil").mkdir()
+            git("mv", "design/screenshot-manifest.json", "evil/manifest.json")
+            git("commit", "-qm", "b")
+            out = git("diff", "--no-renames", "--name-only", base, "HEAD").stdout
+            self.assertIn("design/screenshot-manifest.json", out)
