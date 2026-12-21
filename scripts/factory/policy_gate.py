@@ -15,13 +15,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 ID_RE = re.compile(r"^DEF-\d+$")
 
 
-def check(reg, root):
+def check(reg, root, base=None):
     """Return errors; empty means register complete and consistent."""
     errors = []
-    if not isinstance(reg.get("version"), int) or reg["version"] < 1:
+    if not isinstance(reg.get("version"), int) or isinstance(reg.get("version"), bool) or reg["version"] < 1:
         errors.append("register version missing or < 1")
-    if not str(reg.get("rule", "")).strip():
-        errors.append("register rule missing")
+    if len(str(reg.get("rule", "")).strip()) < 20:
+        errors.append("register rule missing or too short")
     defects = reg.get("defects") or []
     if not defects:
         errors.append("empty defect register")
@@ -39,14 +39,41 @@ def check(reg, root):
         if 0 < len(str(d.get("clause", "")).strip()) < 20:
             errors.append(f"{did} clause too short to be a contract clause")
         test = str(d.get("test", ""))
-        if test and not (pathlib.Path(root) / test).is_file():
+        if test and not test.startswith("tests/"):
+            errors.append(f"{did} test must live under tests/: {test}")
+        elif test and not (pathlib.Path(root) / test).is_file():
             errors.append(f"{did} test missing {test}")
+        marker = str(d.get("marker", ""))
+        if marker and not _marker_present(marker, root):
+            errors.append(f"{did} marker not found in repo: {marker}")
+    if base is not None:
+        base_ids = {str(d.get("id")) for d in base.get("defects") or []}
+        missing = base_ids - seen
+        if missing:
+            errors.append(f"defect register shrank vs base, missing {sorted(missing)}")
     return errors
+
+
+def _marker_present(marker, root):
+    root = pathlib.Path(root)
+    for f in root.rglob("*"):
+        if (f.is_file() and f.suffix in (".py", ".md", ".sh", ".yml", ".mjs")
+                and "defects.json" not in str(f)
+                and "factory-status" not in str(f)):
+            try:
+                if marker in f.read_text(errors="ignore"):
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 def main():
     reg = json.loads((ROOT / "policy/defects.json").read_text())
-    errors = check(reg, ROOT)
+    base = None
+    if len(sys.argv) > 2 and sys.argv[1] == "--base":
+        base = json.loads(pathlib.Path(sys.argv[2]).read_text())
+    errors = check(reg, ROOT, base=base)
     for e in errors:
         print(f"policy gate FAIL: {e}")
     if errors:

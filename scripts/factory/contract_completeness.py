@@ -26,20 +26,23 @@ def _dimension_errors(text):
         na = re.match(r"N/A\b(.*)$", body, re.I)
         if na:
             reason = na.group(1).strip(" .:-—")
-            if not reason.lower().startswith("because") or len(reason) < MIN_LEN:
+            if (not reason.lower().startswith("because") or len(reason) < MIN_LEN
+                    or len(set(reason.replace(" ", ""))) < 8):
                 errors.append(f"{dim}: N/A needs 'because <reason>' (>= {MIN_LEN} chars)")
         elif len(body) < MIN_LEN:
             errors.append(f"{dim}: clause too short (< {MIN_LEN} chars)")
+        if len(set(body.replace(" ", ""))) < 8:
+            errors.append(f"{dim}: filler clause (too few distinct characters)")
     return errors
 
 
 def check(text):
     """Return list of completeness errors; empty means complete."""
     errors = _dimension_errors(text)
-    if not re.search(r"^Approved:.*Sohail", text, re.M):
+    if not re.search(r"^Approved:\s*Sohail\b", text, re.M):
         errors.append("approval: missing 'Approved: ... Sohail ...' line "
                       "(per-story or named batch, never self-approved)")
-    if not re.search(r"^Risk[:\s].*(standard|high|low)", text, re.M | re.I):
+    if not re.search(r"^Risk:\s*(standard|high|low)\b", text, re.M | re.I):
         errors.append("risk: missing 'Risk: standard|high|low' line")
     if not re.search(r"^-\s*Forbidden:\s*.{20,}$", text, re.M | re.I):
         errors.append("forbidden: missing or too-short Forbidden clause")
@@ -55,6 +58,14 @@ def check(text):
 
 def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
+    if argv[:1] == ["--stories-dir"]:
+        d = pathlib.Path(argv[1] if len(argv) > 1 else "stories")
+        argv = [str(f) for f in sorted(d.glob("*"))
+                if (m := re.match(r"(?i)story-(\d+)-.*\.md$", f.name))
+                and int(m.group(1)) >= 23]
+        if not argv:
+            print("contract completeness FAIL: no story 23+ contract found")
+            return 1
     if not argv:
         print("usage: contract_completeness.py STORY.md [...]")
         return 2

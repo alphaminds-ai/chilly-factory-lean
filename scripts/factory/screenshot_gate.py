@@ -19,6 +19,9 @@ def check(manifest, root):
     """Return errors; empty means manifest complete and untampered."""
     errors = []
     views = manifest.get("views") or {}
+    hashes = [v.get("sha256") for v in views.values() if isinstance(v, dict)]
+    if len(hashes) != len(set(hashes)):
+        errors.append("duplicate screenshot hash across views (same image reused)")
     for view in VIEWS:
         entry = views.get(view)
         if not isinstance(entry, dict):
@@ -28,11 +31,18 @@ def check(manifest, root):
         if not name or not want:
             errors.append(f"{view}: file/sha256 missing")
             continue
-        path = pathlib.Path(root) / name
+        path = (pathlib.Path(root) / name).resolve()
+        if pathlib.Path(root).resolve() not in path.parents:
+            errors.append(f"{view}: screenshot path escapes manifest directory")
+            continue
         if not path.is_file():
             errors.append(f"{view}: screenshot file missing {name}")
             continue
-        got = hashlib.sha256(path.read_bytes()).hexdigest()
+        data = path.read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            errors.append(f"{view}: not a PNG file")
+            continue
+        got = hashlib.sha256(data).hexdigest()
         if got != want:
             errors.append(f"{view}: sha256 mismatch (baseline changed?)")
     for view in views:

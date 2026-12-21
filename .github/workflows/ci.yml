@@ -58,12 +58,22 @@ jobs:
           print("verdict gate fail-closed OK")
           PYEOF
       - name: Clean-code gates (contract completeness + first-pass)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          for s in stories/STORY-2[3-9]*.md stories/STORY-[3-9][0-9]*.md; do
-            if [ -e "$s" ]; then python3 scripts/factory/contract_completeness.py "$s"; fi
-          done
-          python3 scripts/factory/policy_gate.py
-          python3 scripts/factory/first_pass.py metrics.csv
+          python3 scripts/factory/contract_completeness.py --stories-dir stories
+          if [ -n "$BASE_SHA" ]; then
+            git show "$BASE_SHA:policy/defects.json" > /tmp/base-defects.json 2>/dev/null || echo '{"defects":[]}' > /tmp/base-defects.json
+            git show "$BASE_SHA:metrics.csv" > /tmp/base-metrics.csv 2>/dev/null || cp metrics.csv /tmp/base-metrics.csv
+            python3 scripts/factory/policy_gate.py --base /tmp/base-defects.json
+            python3 scripts/factory/first_pass.py metrics.csv --base /tmp/base-metrics.csv --min-rate 0.5
+          else
+            python3 scripts/factory/policy_gate.py
+            python3 scripts/factory/first_pass.py metrics.csv --min-rate 0.5
+          fi
+          if [ -e design/screenshot-manifest.json ]; then
+            python3 scripts/factory/screenshot_gate.py design/screenshot-manifest.json
+          fi
       - name: Unit tests
         run: python3 tests/run.py
       - name: PHPStan

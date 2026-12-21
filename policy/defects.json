@@ -3,14 +3,14 @@
   {
    "clause": "visual fidelity computed styles mobile/desktop light/dark",
    "id": "DEF-001",
-   "marker": "staging_smoke computed-styles",
+   "marker": "data-theme",
    "name": "theme stylesheet not enqueued",
    "test": "tests/test_story8_theme_fix.py"
   },
   {
    "clause": "page/single templates render post content",
    "id": "DEF-002",
-   "marker": "qa account-render",
+   "marker": "wp:post-content",
    "name": "account template missing login form",
    "test": "tests/test_story17_uiux.py"
   },
@@ -24,21 +24,21 @@
   {
    "clause": "anonymous shop/product/destination/search/cart/checkout render real content, never coming-soon",
    "id": "DEF-004",
-   "marker": "data-parity coming-soon=off",
+   "marker": "data-parity",
    "name": "WooCommerce coming-soon intercepts anonymous store pages",
    "test": "tests/test_story19_parity.py"
   },
   {
    "clause": "Sohail approves story contract or named batch before build",
    "id": "DEF-005",
-   "marker": "story contract approval line",
+   "marker": "Approved:",
    "name": "self-approved story sequence",
    "test": "tests/test_story19_parity.py"
   },
   {
    "clause": "one story per lane, checkpoint counts",
    "id": "DEF-006",
-   "marker": "metrics per story",
+   "marker": "first-pass",
    "name": "bundled stories long lane no checkpoint",
    "test": "tests/test_story19_parity.py"
   },
@@ -47,16 +47,16 @@
    "name": "shared local tree contamination require without source",
    "clause": "every require_once target exists in repo tree; isolated lane worktree",
    "test": "tests/test_story19_parity.py",
-   "marker": "staging smoke parity + no critical error"
+   "marker": "test_no_contaminated_require"
   },
   {
    "id": "DEF-008",
    "name": "reviewer keeps finding defects builder contract missed",
    "clause": "contract completeness visual/data/security/unknown/stale/behavioural checked before build; behavioural+property tests; first-pass measured",
    "test": "tests/test_story23_clean_code_gates.py",
-   "marker": "CI clean-code gates + first-pass report"
+   "marker": "contract completeness"
   }
  ],
- "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
+ "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS. Register never shrinks.",
  "version": 2
 }

@@ -85,11 +85,11 @@ class ContractCompleteness(unittest.TestCase):
 
 class DefectRegistry(unittest.TestCase):
     def _reg(self, defects):
-        return {"version": 1, "rule": "clause test marker", "defects": defects}
+        return {"version": 1, "rule": "clause test marker rule here", "defects": defects}
 
     def _one(self, **kw):
         d = {"id": "DEF-001", "name": "x bug", "clause": "a clause long enough here",
-             "test": "tests/test_story23_clean_code_gates.py", "marker": "smoke marker"}
+             "test": "tests/test_story23_clean_code_gates.py", "marker": "first-pass"}
         d.update(kw)
         return d
 
@@ -119,7 +119,7 @@ class ScreenshotGate(unittest.TestCase):
     def _manifest(self, tmp, views):
         files = {}
         for v in views:
-            data = f"png-{v}".encode()
+            data = b"\x89PNG\r\n\x1a\n" + v.encode() * 8
             (pathlib.Path(tmp) / f"{v}.png").write_bytes(data)
             files[v] = {"file": f"{v}.png",
                         "sha256": hashlib.sha256(data).hexdigest()}
@@ -174,3 +174,65 @@ class FirstPass(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefectHunterEscapes(unittest.TestCase):
+    """Escapes proven by independent defect-hunter FAIL head 5ac28f6."""
+    def test_meaningless_contract_fails(self):
+        import contract_completeness as cc
+        junk = GOOD.replace("Approved: Sohail 2026-12-21 named batch.",
+                            "Approved: NOT Sohail, self approved today ok.")
+        self.assertTrue(cc.check(junk))
+        junk = GOOD.replace("Risk: standard", "Risk: highlight lowest")
+        self.assertTrue(cc.check(junk))
+        junk = GOOD
+        for dim in DIMS:
+            import re as _re
+            junk = _re.sub(rf"^- {dim}:.*$", f"- {dim}: N/A because aaaaaaaaaaaaaaaaaaaa",
+                           junk, flags=_re.M)
+        self.assertTrue(cc.check(junk))
+
+    def test_screenshot_same_file_all_views_and_non_png_fail(self):
+        import screenshot_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            data = b"not a png at all"
+            (root / "x.png").write_bytes(data)
+            h = hashlib.sha256(data).hexdigest()
+            m = {"views": {v: {"file": "x.png", "sha256": h}
+                           for v in screenshot_gate.VIEWS}}
+            self.assertTrue(screenshot_gate.check(m, root))
+
+    def test_screenshot_path_escape_fails(self):
+        import screenshot_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "in"; root.mkdir()
+            png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+            (pathlib.Path(tmp) / "out.png").write_bytes(png)
+            h = hashlib.sha256(png).hexdigest()
+            m = {"views": {v: {"file": "../out.png", "sha256": h}
+                           for v in screenshot_gate.VIEWS}}
+            self.assertTrue(screenshot_gate.check(m, root))
+
+    def test_registry_shrink_and_junk_fail(self):
+        import policy_gate
+        base = {"version": 1, "rule": "clause test marker rule here",
+                "defects": [{"id": "DEF-001", "name": "a", "clause": "c" * 25,
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "first-pass"},
+                            {"id": "DEF-002", "name": "b", "clause": "c" * 25,
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "first-pass"}]}
+        shrunk = {"version": True, "rule": "x", "defects": [
+            {"id": "DEF-001", "name": "a", "clause": "c" * 25,
+             "test": "AGENTS.md", "marker": "marker-nowhere-in-repo-xyz"}]}
+        self.assertTrue(policy_gate.check(shrunk, ROOT, base=base))
+
+    def test_first_pass_relabel_and_bad_enum_fail(self):
+        import first_pass
+        base = [{"story": "s1", "first_pass": "no"}]
+        now = [{"story": "s1", "first_pass": "unknown"}]
+        self.assertTrue(first_pass.validate(now, base=base))
+        self.assertTrue(first_pass.validate([{"story": "s1", "first_pass": "maybe"}]))
+        self.assertTrue(first_pass.validate(
+            [{"story": "s1", "first_pass": "yes"}, {"story": "s1", "first_pass": "yes"}]))
