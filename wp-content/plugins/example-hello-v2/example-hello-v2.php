@@ -726,7 +726,7 @@ add_action( 'init', 'chilly_parity_pages', 60 );
 
 /** Support form: nonce, honeypot, private ticket, no email-sent claim. */
 function chilly_support_shortcode(): string {
-	$sent = isset( $_GET['support'] ) && 'received' === sanitize_text_field( wp_unslash( $_GET['support'] ) ); // phpcs:ignore
+	$sent = isset( $_GET['support'] ) && 'received' === sanitize_text_field( wp_unslash( $_GET['support'] ) );
 	$html = '<section class="chilly-card chilly-support"><h2>Support</h2>';
 	if ( $sent ) { $html .= '<p role="status">Ticket received. Keep your ticket reference from the confirmation page.</p>'; }
 	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
@@ -745,11 +745,11 @@ add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
 /** Store support ticket privately; rate limited; never public. */
 function chilly_support_ticket(): void {
 	check_admin_referer( 'chilly_support' );
-	$honeypot = isset( $_POST['honeypot'] ) ? sanitize_text_field( wp_unslash( $_POST['honeypot'] ) ) : ''; // phpcs:ignore
-	$email = isset( $_POST['support_email'] ) ? sanitize_email( wp_unslash( $_POST['support_email'] ) ) : ''; // phpcs:ignore
-	$topic = isset( $_POST['support_topic'] ) ? sanitize_text_field( wp_unslash( $_POST['support_topic'] ) ) : 'Plan help'; // phpcs:ignore
-	$message = isset( $_POST['support_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['support_message'] ) ) : ''; // phpcs:ignore
-	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown'; // phpcs:ignore
+	$honeypot = isset( $_POST['honeypot'] ) ? sanitize_text_field( wp_unslash( $_POST['honeypot'] ) ) : '';
+	$email = isset( $_POST['support_email'] ) ? sanitize_email( wp_unslash( $_POST['support_email'] ) ) : '';
+	$topic = isset( $_POST['support_topic'] ) ? sanitize_text_field( wp_unslash( $_POST['support_topic'] ) ) : 'Plan help';
+	$message = isset( $_POST['support_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['support_message'] ) ) : '';
+	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate_key = 'chilly_support_rate_' . md5( $ip . '|' . $email );
 	$count = (int) get_transient( $rate_key );
 	if ( '' === $honeypot && is_email( $email ) && '' !== $message && $count < 5 ) {
