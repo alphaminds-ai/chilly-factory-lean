@@ -135,8 +135,8 @@
   },
   {
    "id": "DEF-021",
-   "name": "attachment/post/trash object with dashboard slug could be treated as private dashboard page",
-   "clause": "exact page type, slug, private status and shortcode required; wrong-type/trash slug never ready and never updated",
+   "name": "attachment/trash slug occupancy could be treated as dashboard page or trigger suffixed-page insert loop on every admin init",
+   "clause": "exact page type, slug, private status and shortcode required; slug occupancy checked across page+attachment including trash before inserting, occupied or unverifiable slug means insert nothing, inserted slug verified exact, no insert loop or suffixed-page write amplification; plain post slug separate namespace does not block; wrong-type/trash slug never ready and never updated",
    "test": "tests/test_story24_dashboard_admin.py",
    "marker": "data-factory-dashboard-page"
   }
