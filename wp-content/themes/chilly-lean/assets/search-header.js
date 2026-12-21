@@ -66,7 +66,7 @@
       var rows = matches(input.value);
       box.innerHTML = "";
       if (!destinations().length) {
-        box.innerHTML = '<li class="chilly-search-empty" role="option" aria-disabled="true">Plans updating — check back shortly.</li>';
+        box.innerHTML = '<li class="chilly-search-empty" role="option" aria-disabled="true">Plans updating — try again shortly.</li>';
       } else if (!rows.length) {
         box.innerHTML = '<li class="chilly-search-empty" role="option" aria-disabled="true">No destination matches. Press Search for product results.</li>';
       } else {
