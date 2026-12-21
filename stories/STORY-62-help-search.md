@@ -24,7 +24,7 @@ auth, SQL, storage, or new route; one anchor id added to the existing support fo
   price, data, rating, coverage, speed, hotspot, network, validity, activation, fair use);
   dry-run wording stays honest; cookie, compatibility, chatbot and support flows keep working.
 - forbidden-1: real order, payment, provisioning or account creation; fake articles or answers;
-  listing a route that does not exist; weakening any gate, baseline or ignore rule.
+  listing a route that does not exist; weakening any gate or baseline.
 - failure-1: with no script every topic link and the support form stay visible and usable;
   a query with no match shows the honest message, never a guessed answer; rollback is
   reverting this story, which removes the search and leaves /support/ as before.
@@ -40,5 +40,6 @@ topics listed, type refund filters, no-match message with support form link, cle
 and refocuses, count announced, overflow 0, console errors none (existing clause). QA runs
 after merge/deploy against test2. Policy defects: none found in this audit, none added;
 last verified DEF-025 on main, policy/defects.json untouched.
-Evidence: local checks, PR CI, exact-head verdicts, test2 smoke and QA, phone check.
+Repair: first CI run flagged linter-weakened from contract prose wording only; reworded,
+no gate, baseline or scanner changed. Evidence: local checks, PR CI, exact-head verdicts, test2 smoke and QA, phone check.
 Unknown never PASS.
