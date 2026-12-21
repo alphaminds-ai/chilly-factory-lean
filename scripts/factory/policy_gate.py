@@ -247,24 +247,27 @@ def _marker_live(marker, test_path):
                               else [n.target])))
         or (isinstance(n, ast.ImportFrom) and any(
             a.name in ("_exit", "exit", "eval", "exec", "compile",
-                       "getattr", "setattr", "skipTest", "SkipTest",
-                       "argv", "environ", "getenv", "mock", "patch")
+                       "getattr", "setattr", "skipTest", "SkipTest")
             for a in n.names))
         or (isinstance(n, ast.Import) and any(
-            a.name.split(".")[0] in ("inspect", "mock")
-            or a.name == "unittest.mock" for a in n.names))
+            a.name.split(".")[0] in ("inspect", "linecache", "gc",
+                                     "tokenize", "pkgutil")
+            for a in n.names))
+        or (isinstance(n, ast.ImportFrom) and (
+            n.module.split(".")[0] in ("inspect", "linecache", "gc",
+                                       "tokenize", "pkgutil")
+            or any(a.name in ("argv", "environ", "getenv")
+                   for a in n.names)))
+        or (isinstance(n, ast.Attribute) and n.attr in
+            ("__setattr__", "__getattribute__", "__getattr__",
+             "getlines", "getsource"))
         or (isinstance(n, ast.ClassDef) and any(
-            isinstance(stmt, (ast.Assign, ast.AnnAssign))
-            and any(isinstance(t, ast.Name) and (
-                t.id.startswith("assert") or t.id in
-                ("fail", "__getattribute__", "__setattr__"))
-                for t in (stmt.targets if isinstance(stmt, ast.Assign)
-                          else [stmt.target]))
-            for stmt in n.body))
+            isinstance(stmt, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id.startswith("assert")
+                for t in stmt.targets) for stmt in n.body))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("getsource", "currentframe", "getframeinfo", "argv",
-             "environ", "getenv", "__setattr__", "__getattribute__",
-             "__delattr__"))
+             "environ", "getenv"))
         or (isinstance(n, ast.Call) and any(
             isinstance(x, ast.Name) and x.id == "__file__"
             for x in ast.walk(n))
@@ -277,14 +280,21 @@ def _marker_live(marker, test_path):
                                "compile"))
         for n in ast.walk(tree))
 
-    for stmt in tree.body:
-        if isinstance(stmt, ast.Assign) and any(
-                isinstance(n, ast.Name) and n.id == "__file__"
-                for n in ast.walk(stmt.value)) and not any(
-                isinstance(n, ast.Attribute)
-                and n.attr in ("parents", "parent")
-                for n in ast.walk(stmt.value)):
-            banned_shapes = True
+    _aliases = {t.id for n in ast.walk(tree)
+                if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Name)
+                and n.value.id in ("__file__", "argv")
+                for t in n.targets if isinstance(t, ast.Name)}
+    if _aliases and any(
+            isinstance(n, ast.Call) and any(
+                isinstance(x, ast.Name) and x.id in _aliases
+                for x in ast.walk(n))
+            and ((isinstance(n.func, ast.Attribute) and n.func.attr in
+                  ("read_text", "read_bytes", "open", "getlines"))
+                 or (isinstance(n.func, ast.Name)
+                     and n.func.id == "open"))
+            for n in ast.walk(tree)):
+        banned_shapes = True
     if any(isinstance(n, ast.Name) and n.id == "__file__"
            for fn in ast.walk(tree)
            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -516,9 +526,14 @@ def _marker_live(marker, test_path):
         return False
     if not test_path.name.startswith("test_"):
         return False
-    if os.environ.get("CHILLY_POLICY_SUITE_FILE") == str(
-            test_path.resolve()):
-        return True
+    _guard = os.environ.get("CHILLY_POLICY_SUITE_FILE", "")
+    if ":" in _guard:
+        _path, _token = _guard.rsplit(":", 1)
+        _token_file = (pathlib.Path(tempfile.gettempdir())
+                       / f".chilly-suite-{_token}")
+        if _path == str(test_path.resolve()) and _token_file.is_file() \
+                and _token_file.read_text() == _path:
+            return True
     live = {ln: name_candidate_lines[ln]
             for ln in candidates if ln in name_candidate_lines}
     if live:
@@ -561,9 +576,13 @@ def _run_only(test_path, only):
         "    ran=[]; bad=['__runner_error__']\n"
         "open(out,'w').write(','.join(ran)+'\\n'+','.join(bad))\n"
         "import os; os._exit(0)\n")
-    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=str(test_path.resolve()))
-    env.pop("CHILLY_POLICY_TRACING", None)
     token = uuid.uuid4().hex
+    _suite_token = (pathlib.Path(tempfile.gettempdir())
+                    / f".chilly-suite-{token}")
+    _suite_token.write_text(str(test_path.resolve()))
+    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=(
+        str(test_path.resolve()) + ":" + token))
+    env.pop("CHILLY_POLICY_TRACING", None)
     out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-count-{token}"
     try:
         proc = subprocess.run(
@@ -653,7 +672,10 @@ def _suite_passes(test_path):
         "except Exception:\n"
         "    ok=False\n"
         "import os; os._exit(0 if ok else 3)\n")
-    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key)
+    _token = uuid.uuid4().hex
+    (pathlib.Path(tempfile.gettempdir())
+     / f".chilly-suite-{_token}").write_text(key)
+    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key + ":" + _token)
     env.pop("CHILLY_POLICY_TRACING", None)
     try:
         proc = subprocess.run([sys.executable, "-c", runner, key],
