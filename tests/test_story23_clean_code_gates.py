@@ -391,3 +391,61 @@ class VerdictFailRound3(unittest.TestCase):
         neg["defects"][0]["clause"] += " -- repealed, no longer required"
         base2 = json.loads(json.dumps(base)); base2["defects"][0]["marker"] = "first-pass"
         self.assertTrue(policy_gate.check(neg, ROOT, base=base2))
+
+
+class VerdictFailRound4(unittest.TestCase):
+    """Reviewer 7902510865 residuals at 5ba42da."""
+    def test_marker_trailing_comment_string_docstring_fail(self):
+        import policy_gate, tempfile as _tf
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            marker = "live-" + "marker-xyz"
+            for body in [f"x = 1  # {marker}\n", f"_ = '{marker}'\n",
+                         f'"""{marker}"""\n', f"unused_name = '{marker}'\n"]:
+                (root / "tests/test_x.py").write_text(body)
+                reg = {"version": 1, "rule": "clause test marker rule here ok",
+                       "defects": [{"id": "DEF-001", "name": "bug",
+                                    "clause": "a clause long enough here ok",
+                                    "test": "tests/test_x.py", "marker": marker}]}
+                self.assertTrue(policy_gate.check(reg, root), body)
+            (root / "tests/test_x.py").write_text(
+                f"import unittest\nclass T(unittest.TestCase):\n"
+                f"    def test_it(self): self.assertIn('{marker}', 'x{marker}y')\n")
+            self.assertEqual(policy_gate.check(reg, root), [])
+
+    def test_negation_synonym_and_prepend_fail(self):
+        import policy_gate
+        base = {"version": 2, "rule": "Every defect gets clause test marker same cycle.",
+                "defects": [{"id": "DEF-001", "name": "real bug",
+                             "clause": "visual fidelity mobile desktop light dark",
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "first-pass"}]}
+        for mutate in [
+                lambda d: d["defects"][0].update(
+                    clause=d["defects"][0]["clause"] + " -- superseded and optional, never enforced"),
+                lambda d: d["defects"][0].update(
+                    clause="Void: " + d["defects"][0]["clause"]),
+                lambda d: d.update(rule="Void: " + d["rule"])]:
+            reg = json.loads(json.dumps(base)); mutate(reg)
+            self.assertTrue(policy_gate.check(reg, ROOT, base=base), reg)
+
+    def test_png_stream_validity(self):
+        import screenshot_gate, struct, zlib, binascii
+        def chunk(kind, payload):
+            return (struct.pack(">I", len(payload)) + kind + payload
+                    + struct.pack(">I", binascii.crc32(kind + payload) & 0xFFFFFFFF))
+        ihdr = struct.pack(">IIBBBBB", 390, 300, 8, 2, 0, 0, 0)
+        raw = (b"\x00" + b"\x01\x02\x03" * 390) * 300
+        comp = zlib.compress(raw)
+        trunc = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                 + chunk(b"IDAT", comp[:-4]) + chunk(b"IEND", b""))
+        self.assertIsNone(screenshot_gate.png_dimensions(trunc))
+        bad_iend = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                    + chunk(b"IDAT", comp) + chunk(b"IEND", b"x"))
+        self.assertIsNone(screenshot_gate.png_dimensions(bad_iend))
+        ihdr16 = struct.pack(">IIBBBBB", 390, 300, 16, 3, 0, 0, 0)
+        raw3 = (b"\x00" + b"\x01" * 390 * 2) * 300
+        bad_combo = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr16)
+                     + chunk(b"PLTE", b"\x00\x00\x00")
+                     + chunk(b"IDAT", zlib.compress(raw3)) + chunk(b"IEND", b""))
+        self.assertIsNone(screenshot_gate.png_dimensions(bad_combo))
