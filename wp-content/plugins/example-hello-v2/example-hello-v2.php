@@ -1257,8 +1257,10 @@ function chilly_support_shortcode(): string {
 		. '<label>Email <input type="email" name="support_email" required maxlength="120" /></label>'
 		. '<label>Topic <select name="support_topic"><option>Plan help</option><option>Order help</option><option>Refund</option><option>Partner</option></select></label>'
 		. '<label>Message <textarea name="support_message" required maxlength="2000" rows="5"></textarea></label>'
+		. '<input type="hidden" name="support_source" value="support" />'
 		. '<label class="chilly-honeypot" aria-hidden="true">Leave empty <input type="text" name="honeypot" tabindex="-1" autocomplete="off" /></label>'
 		. '<p>Do not send QR codes, ICCID, passwords or payment secrets.</p>'
+		. '<label class="chilly-consent"><input type="checkbox" name="support_consent" value="1" required /> I agree to create a support ticket with the email and message above.</label>'
 		. '<button type="submit">Open support ticket</button></form></section>';
 	return $html;
 }
@@ -1335,14 +1337,20 @@ function chilly_support_ticket(): void {
 	$topic = isset( $_POST['support_topic'] ) ? sanitize_text_field( wp_unslash( $_POST['support_topic'] ) ) : '';
 	$message = isset( $_POST['support_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['support_message'] ) ) : '';
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	// Story 74 (DEF-035): explicit consent, enforced server-side, and an
+	// allowlisted source. Source is recorded only; it cannot change the
+	// shared rate limit below or attach anything the user did not type.
+	$consent = isset( $_POST['support_consent'] ) ? sanitize_text_field( wp_unslash( $_POST['support_consent'] ) ) : '';
+	$source = isset( $_POST['support_source'] ) ? sanitize_text_field( wp_unslash( $_POST['support_source'] ) ) : 'support';
+	if ( ! in_array( $source, array( 'support', 'chatbot' ), true ) ) { $source = 'support'; }
 	$topics = array( 'Plan help', 'Order help', 'Refund', 'Partner' );
-	$valid = '' === $honeypot && is_email( $email ) && strlen( $email ) <= 120
+	$valid = '' === $honeypot && '1' === $consent && is_email( $email ) && strlen( $email ) <= 120
 		&& in_array( $topic, $topics, true ) && '' !== $message && strlen( $message ) <= 2000;
 	// Atomic IP-only rate limit: rotating email cannot bypass.
 	$count = chilly_support_rate_count( $ip );
 	$ticket_id = 0;
 	if ( $valid && $count <= 5 ) {
-		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
+		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email . "\nConsent: yes\nSource: " . $source ) );
 	}
 	if ( $ticket_id > 0 ) {
 		$sig = hash_hmac( 'sha256', (string) $ticket_id, wp_salt() );
@@ -1358,6 +1366,26 @@ add_action( 'admin_post_chilly_support_ticket', 'chilly_support_ticket' );
 /** Guided help chatbot widget; deterministic, not AI, no order data. */
 function chilly_chatbot(): void {
 	if ( function_exists( 'is_cart' ) && ( is_cart() || is_checkout() ) ) { return; } // Never cover checkout controls.
+	// Story 74 (DEF-035): handoff reuses the support handler, nonce,
+	// honeypot, private store and shared rate counter. No account,
+	// order or page data is attached; topic and message are prefilled
+	// in the browser from the user's own question and stay editable.
+	$handoff = '';
+	if ( chilly_catalogue_host_ok() ) {
+		$handoff = '<div class="chilly-chat-handoff"><button type="button" class="chilly-chat-handoff-btn" aria-expanded="false" aria-controls="chilly-chat-handoff-form">Create a support ticket</button>'
+			. '<form id="chilly-chat-handoff-form" class="chilly-chat-handoff-form" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" hidden>'
+			. wp_nonce_field( 'chilly_support', '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="chilly_support_ticket" />'
+			. '<input type="hidden" name="support_source" value="chatbot" />'
+			. '<p>This guided helper is not AI. Check the topic and message, then send them as a support ticket. Only what you type here is sent.</p>'
+			. '<label>Email <input type="email" name="support_email" required maxlength="120" autocomplete="email" /></label>'
+			. '<label>Topic <select name="support_topic"><option>Plan help</option><option>Order help</option><option>Refund</option><option>Partner</option></select></label>'
+			. '<label>Message <textarea name="support_message" required maxlength="2000" rows="4"></textarea></label>'
+			. '<label class="chilly-honeypot" aria-hidden="true">Leave empty <input type="text" name="honeypot" tabindex="-1" autocomplete="off" /></label>'
+			. '<p>Do not send QR codes, ICCID, passwords or payment secrets.</p>'
+			. '<label class="chilly-consent"><input type="checkbox" name="support_consent" value="1" required /> I agree to create a support ticket with the email and message above.</label>'
+			. '<button type="submit">Open support ticket</button></form></div>';
+	}
 	echo '<div class="chilly-chat"><button type="button" class="chilly-chat-btn" aria-expanded="false" aria-controls="chilly-chat-panel">Help</button>'
 		. '<section id="chilly-chat-panel" class="chilly-chat-panel" hidden aria-label="Guided help assistant">'
 		. '<header><strong>Help assistant</strong><span>Guided links, not AI</span>'
@@ -1365,7 +1393,8 @@ function chilly_chatbot(): void {
 		. '<div class="chilly-chat-log" aria-live="polite"><p>Ask about plans, refunds, account or support.</p></div>'
 		. '<form class="chilly-chat-form"><label class="screen-reader-text" for="chilly-chat-input">Your question</label>'
 		. '<input id="chilly-chat-input" class="chilly-chat-input" type="text" maxlength="200" placeholder="Ask about plans or support" />'
-		. '<button type="submit">Send</button></form></section></div>';
+		. '<button type="submit">Send</button></form>'
+		. $handoff . '</section></div>';
 }
 add_action( 'wp_footer', 'chilly_chatbot', 30 );
 
