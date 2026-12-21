@@ -62,7 +62,7 @@ for (const view of views) {
       const btns = [...document.querySelectorAll("[data-cookie-consent] [data-cookie-choice]")];
       return { visible: !!b && !b.hidden, labels: btns.map(x => x.textContent.trim()),
         heights: btns.map(x => Math.round(x.getBoundingClientRect().height)),
-        ref: document.cookie.includes("chilly_ref="), choice: window.chillyConsent?.() ?? "missing",
+        ref: document.cookie.includes("chilly_ref="), choice: typeof window.chillyConsent === "function" ? window.chillyConsent() : "missing",
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
     await page.click('[data-cookie-consent] [data-cookie-choice="rejected"]');
     await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
