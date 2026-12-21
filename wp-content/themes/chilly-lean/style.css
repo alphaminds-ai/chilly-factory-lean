@@ -349,3 +349,12 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-help-list span{color:var(--chilly-muted)}
 .chilly-help-empty{color:var(--chilly-muted);margin:12px 0 0}
 .chilly-help-empty[hidden]{display:none}
+
+/* Story 63 install guides: theme tokens light/dark, no overflow */
+.chilly-install{padding:40px 24px 56px;box-sizing:border-box;max-width:820px}
+.chilly-install h1{letter-spacing:-.03em;line-height:1.08;margin:0 0 12px;font-weight:800}
+.chilly-install h2{letter-spacing:-.02em;margin:28px 0 10px}
+.chilly-install-note{background:var(--chilly-mist);color:var(--chilly-text);border:1px dashed var(--chilly-line);border-radius:16px;padding:16px;line-height:1.6;margin:0 0 8px}
+.chilly-install-list{display:grid;gap:10px;margin:0;padding-left:24px;color:var(--chilly-muted);line-height:1.6;overflow-wrap:anywhere}
+.chilly-install-link{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;border:1px solid var(--chilly-line);background:var(--chilly-card);color:var(--chilly-text);font-weight:700;text-decoration:none}
+@media (max-width:640px){.chilly-install{padding:28px 16px 40px}}
