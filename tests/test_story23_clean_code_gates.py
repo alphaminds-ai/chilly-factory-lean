@@ -345,3 +345,49 @@ class ClassEscapesRound2(unittest.TestCase):
             (stories / "STORY-24.md").unlink()
             (stories / "story25-sneaky.md").write_text(GOOD)
             self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
+
+
+class VerdictFailRound3(unittest.TestCase):
+    """Reviewer 7902404769 + security 7902409619 escapes at b4866e8."""
+    def test_png_bomb_filter_and_ihdr_fields_fail(self):
+        import screenshot_gate, struct, zlib, binascii
+        self.assertIsNone(screenshot_gate.png_dimensions(make_png(5000, 5000)))
+        # scanline filter byte 0xFF, correct CRCs/length
+        def chunk(kind, payload):
+            return (struct.pack(">I", len(payload)) + kind + payload
+                    + struct.pack(">I", binascii.crc32(kind + payload) & 0xFFFFFFFF))
+        ihdr = struct.pack(">IIBBBBB", 390, 300, 8, 2, 0, 0, 0)
+        raw = (b"\xff" + b"\x01\x02\x03" * 390) * 300
+        bad = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+               + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+        self.assertIsNone(screenshot_gate.png_dimensions(bad))
+        self.assertIsNotNone(screenshot_gate.png_dimensions(make_png(390, 844)))
+
+    def test_story_zero_and_nested_story_fail(self):
+        import contract_completeness as cc
+        with tempfile.TemporaryDirectory() as tmp:
+            stories = pathlib.Path(tmp) / "stories"; stories.mkdir()
+            (stories / "STORY-23-ok-gate.md").write_text(
+                GOOD.replace("- visual: mobile/desktop light/dark screenshot baseline compared, diff blocks merge.",
+                             "- visual: N/A because backend gate only, no rendered surface changes."))
+            (stories / "STORY-0-sneaky-ui.md").write_text("# sneaky\n")
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
+            (stories / "STORY-0-sneaky-ui.md").unlink()
+            sub = stories / "sub"; sub.mkdir()
+            (sub / "STORY-24-nested.md").write_text(GOOD)
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
+
+    def test_marker_in_comment_and_clause_negation_fail(self):
+        import policy_gate
+        base = {"version": 2, "rule": "Every defect gets clause test marker same cycle.",
+                "defects": [{"id": "DEF-001", "name": "real bug",
+                             "clause": "visual fidelity mobile desktop light dark",
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "only-in-a-" + "comment-xyz"}]}
+        # marker absent from code lines of named test
+        self.assertTrue(policy_gate.check(base, ROOT, base=base))
+        neg = json.loads(json.dumps(base))
+        neg["defects"][0]["marker"] = "first-pass"
+        neg["defects"][0]["clause"] += " -- repealed, no longer required"
+        base2 = json.loads(json.dumps(base)); base2["defects"][0]["marker"] = "first-pass"
+        self.assertTrue(policy_gate.check(neg, ROOT, base=base2))
