@@ -250,24 +250,25 @@ def _marker_live(marker, test_path):
                        "getattr", "setattr", "skipTest", "SkipTest")
             for a in n.names))
         or (isinstance(n, ast.Import) and any(
-            a.name.split(".")[0] in ("inspect", "linecache", "gc",
+            a.name.split(".")[0] in ("inspect", "linecache", "gc", "mock",
                                      "tokenize", "pkgutil")
+            or a.name == "unittest.mock"
             for a in n.names))
         or (isinstance(n, ast.ImportFrom) and (
             n.module.split(".")[0] in ("inspect", "linecache", "gc",
                                        "tokenize", "pkgutil")
-            or any(a.name in ("argv", "environ", "getenv")
+            or any(a.name in ("argv", "environ", "getenv", "mock", "patch")
                    for a in n.names)))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("__setattr__", "__getattribute__", "__getattr__",
              "getlines", "getsource"))
         or (isinstance(n, ast.ClassDef) and any(
             isinstance(stmt, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id.startswith("assert")
+                isinstance(t, ast.Name) and (t.id.startswith("assert") or t.id in ("fail", "__getattribute__", "__setattr__"))
                 for t in stmt.targets) for stmt in n.body))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("getsource", "currentframe", "getframeinfo", "argv",
-             "environ", "getenv"))
+             "environ", "getenv", "__delattr__"))
         or (isinstance(n, ast.Call) and any(
             isinstance(x, ast.Name) and x.id == "__file__"
             for x in ast.walk(n))
