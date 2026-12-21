@@ -244,6 +244,13 @@
    "clause": "admin-only (manage_options, test2 host, re-checked on render and resolve) support inbox lists private tickets bounded to 50 with pending/resolved/all filter, legacy no-status tickets count as pending and new tickets record status pending and category general; resolve is POST with per-ticket nonce, marks resolved, appends an audit note (admin id, UTC time, claim outcome) as ticket meta, sends no email, deletes no account, and clears a delete-request claim only by compare-and-delete when its value is exactly that ticket id, keeping mismatch or unknown claims with a resolved-claim-kept state; list shows no contact details and no personal data reaches any public surface or URL",
    "test": "tests/test_story75_support_ops.py",
    "marker": "qa support-ops-locked logged-out admin inbox URL lands on login, no inbox marker, resolve input, ticket or contact line, overflow, all 4 views, never logs in or resolves"
+  },
+  {
+   "id": "DEF-038",
+   "name": "QA support-ops-locked clause navigated the browser to wp-admin, which redirects anonymous visitors to wp-login where the host human challenge intercepts, so QA 50896140964 on main 7f68e4e failed 280/292 with support-ops-locked, console-errors and failed-requests in all 4 views even though no inbox data leaked",
+   "clause": "admin locked QA clauses fetch the admin URL with redirects off and assert a redirect to wp-login or 403 with no admin markers or data in the body, never browser-navigating to wp-admin or wp-login, so the host challenge page never loads and creates no console or failed-request record; a 200 answer never passes, console-errors and failed-requests stay zero with no whitelist, and future admin locked clauses including backup readiness (PR 116, DEF-037) reuse the same helper",
+   "test": "tests/test_story77_qa_admin_locked.py",
+   "marker": "qa support-ops-locked fetch status redirect wp-login or 403, no data-support-ops, ticket_id, ticket or contact line, all 4 views, console-errors and failed-requests none, never navigates or logs in"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
