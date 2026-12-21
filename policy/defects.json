@@ -174,6 +174,13 @@
    "clause": "counter name carries readable UTC hour bucket with IP hashed; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format and corrupt rows under the prefix in bounded batches of 100; current and previous buckets kept; 5 per hour limit unchanged; unknown or corrupt storage fails closed",
    "test": "tests/test_story66_support_rate_expiry.py",
    "marker": "unit only, no visible surface; existing support QA clause unchanged"
+  },
+  {
+   "id": "DEF-027",
+   "name": "WooCommerce native Product JSON-LD mapped stock status to InStock for dry-run supplier products that are not purchasable, and destination and home pages carried no BreadcrumbList, ItemList, Organization or WebSite structured data",
+   "clause": "availability derives from is_purchasable and is_in_stock, never stock alone; Woo native Product markup corrected in place with rating and review stripped; destination BreadcrumbList and ItemList and home name/url-only Organization and real-search WebSite derived live; JSON_HEX escaping; staging noindex unchanged",
+   "test": "tests/test_story67_structured_data.py",
+   "marker": "qa structured-data"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
