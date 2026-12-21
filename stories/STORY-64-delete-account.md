@@ -44,7 +44,9 @@ Risk: high (auth and account deletion; security verdict required).
 QA clause: delete-account (qa-uiux/run.mjs), four views mobile/desktop light/dark:
 logged-out /wallet/ and /my-account/ show login and no delete form, overflow 0,
 theme matches, console errors none (existing clause). QA creates and deletes no
-real account and never uses Sohail's account. Policy defects: none found in this
-audit, none added; last verified DEF-025, policy/defects.json untouched.
+real account and never uses Sohail's account. Repair (reviewer/security FAIL 139d995): DEF-026 added after DEF-025;
+raw unsanitized confirm, comments and guest billing-email orders block,
+pending email code and all sessions destroyed, fresh record re-check
+immediately before deletion, zero wallet row and consent cookie cleared.
 Evidence: local checks, PR CI, exact-head verdicts, test2 smoke and QA, phone check.
 Unknown never PASS.
