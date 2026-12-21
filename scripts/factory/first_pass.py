@@ -26,7 +26,7 @@ def summarise(rows):
     return {"yes": yes, "no": no, "unknown": unknown, "rate": rate}
 
 
-def validate(rows, base=None, story_slugs=None):
+def validate(rows, base=None, story_slugs=None, policy_approved=False):
     """Enum, unique, bound to story files, monotonic vs base.
 
     Class escapes eececf8: deleting a 'no' row, renaming it, or
@@ -50,17 +50,30 @@ def validate(rows, base=None, story_slugs=None):
                               "(metrics row invented?)")
     if base is not None:
         before = {r.get("story"): r.get("first_pass") for r in base}
+        added = [r for r in rows if r.get("story") not in before]
         for story in before:
             if story not in seen:
-                errors.append(f"{story}: metrics row deleted vs base "
-                              "(deletion/rename inflates first-pass)")
+                # Slug correction to the real story file, same story
+                # number + same outcome, policy-approved only.
+                num = story.split("-")[1] if story.count("-") > 1 else None
+                renamed = [r for r in added
+                           if r.get("story", "").split("-")[1:2] == [num]
+                           and r.get("first_pass") == before[story]]
+                if not (policy_approved and renamed):
+                    errors.append(f"{story}: metrics row deleted vs base "
+                                  "(deletion/rename inflates first-pass)")
         for r in rows:
             old = before.get(r.get("story"))
             if old in ("yes", "no") and r.get("first_pass") != old:
                 errors.append(f"{r.get('story')}: first_pass relabelled {old} -> {r.get('first_pass')}")
             if old is None and r.get("first_pass") in ("yes", "no"):
-                errors.append(f"{r.get('story')}: new row must start "
-                              "unknown, outcome recorded later")
+                num = r.get("story", "").split("-")[1:2]
+                renamed = policy_approved and any(
+                    b.split("-")[1:2] == num and b not in seen
+                    and before[b] == r.get("first_pass") for b in before)
+                if not renamed:
+                    errors.append(f"{r.get('story')}: new row must start "
+                                  "unknown, outcome recorded later")
     return errors
 
 
@@ -72,6 +85,7 @@ def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("metrics", nargs="?", default="metrics.csv")
     p.add_argument("--base", default=None, help="base metrics.csv for relabel guard")
+    p.add_argument("--policy-approved", action="store_true")
     p.add_argument("--stories-dir", default=None,
                    help="bind rows to STORY-*.md slugs in this dir")
     p.add_argument("--min-rate", type=float, default=None,
@@ -82,7 +96,7 @@ def main(argv=None):
     if a.stories_dir:
         slugs = {f.stem.lower() for f in pathlib.Path(a.stories_dir).glob("STORY-*.md")}
     errors = validate(rows, base=load(pathlib.Path(a.base)) if a.base else None,
-                      story_slugs=slugs)
+                      story_slugs=slugs, policy_approved=a.policy_approved)
     for e in errors:
         print(f"first-pass FAIL: {e}")
     if errors:
