@@ -285,3 +285,4 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   .chilly-checkout-bar{align-items:stretch}
   .chilly-cart-item-maths{white-space:normal}
 }
+.chilly-add-to-cart:disabled{opacity:.45;cursor:not-allowed}
