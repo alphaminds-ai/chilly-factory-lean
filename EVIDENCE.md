@@ -31,3 +31,4 @@
 - Story21 PR #54 policy-approved label applied; CI rerun after label.
 
 - Story21 Done blocked until merged staging smoke plus full QA rerun pass; DEF-009 not closed on header emission alone. Reviewer FAIL 7902583414 bounded fixes: chatbot-close, affiliate/reseller QA clauses, repeatable purge, metrics escapes=1.
+- Story23 clean-code gates: contract completeness, behavioural/property tests red-first, screenshot manifest gate, defect registry DEF-011, first-pass reported in CI. Issue #51 PR #52.
