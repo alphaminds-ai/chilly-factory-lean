@@ -70,11 +70,17 @@ echo "derive OK";
     def test_reconcile_stale_importing_idempotent(self):
         rec = PLUGIN.split("function chilly_catalogue_reconcile")[1].split("add_action")[0]
         self.assertIn("chilly_catalogue_host_ok()", rec)  # test2 only
-        self.assertIn("array( 'importing', 'complete' )", rec)
+        # Story 71: decision moved to pure reconcileAction (promote/demote/none).
+        self.assertIn("reconcileAction(", rec)
+        self.assertIn("'promote-complete'", rec)
         self.assertIn("'incomplete'", rec)
         self.assertIn("$d['reason']", rec)
-        # Only a stale lock is cleared; active import untouched.
-        self.assertIn("! $d['lock_active']", rec)
+        # Only a stale lock is cleared (compare-and-delete of the
+        # exact value read); active import untouched, unauthenticated
+        # visitors never write (Story 71 repair).
+        self.assertIn("if ( $d['lock_active'] )", rec)
+        self.assertIn("chilly_catalogue_delete_option_if(", rec)
+        self.assertIn("wp_doing_cron()", rec)
         self.assertIn("add_action( 'init', 'chilly_catalogue_reconcile', 49 )", PLUGIN)
         # Scheduler runs after reconcile and retries bounded.
         self.assertIn("add_action( 'init', 'chilly_schedule_catalogue_sync', 50 )", PLUGIN)
@@ -84,8 +90,8 @@ echo "derive OK";
         for token in ("chilly_catalogue_existing_map", "_chilly_catalogue_hash",
                       "_chilly_provisioning_dry_run", "_catalog_visibility",
                       "hash_equals( $pkg_hash", "time() - $last_beat >= 30",
-                      "update_option( 'chilly_catalogue_sync_lock'",
-                      "time() - $lock_at < 180",
+                      "chilly_catalogue_heartbeat( $last_beat )",
+                      "EsimAccessCatalogue::lockActive( (int) $lock_raw, time() )",
                       "'finished'     => $complete ? 1 : 0",
                       "$live['published'] === $total",
                       "'destinations' => $live['destinations']"):
@@ -115,7 +121,7 @@ echo "derive OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-3:], ["DEF-028", "DEF-029", "DEF-030"])
+        self.assertEqual(ids[-4:], ["DEF-028", "DEF-029", "DEF-030", "DEF-031"])
         d30 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-030"]
         self.assertEqual([d["test"] for d in d30],
                          ["tests/test_story70_catalogue_state.py"])

@@ -23,6 +23,11 @@ const views = [
 // Deadline inside job timeout: remaining views FAIL, never cancelled.
 const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 const QA_DEADLINE_MS = 17 * 60_000;
+// Story 71: catalogue may honestly be importing (recent heartbeat)
+// or inside the 180s stale window when QA starts; wait once bounded
+// on the first view instead of instant-failing catalogue-complete.
+const CATALOGUE_WAIT_MS = 240_000;
+let catalogueWaited = false;
 const qaStarted = Date.now();
 const browser = await chromium.launch();
 let firstProduct = null, firstCategory = null;
@@ -77,7 +82,20 @@ for (const view of views) {
       catLinks: [...document.querySelectorAll('a[href*="/product-category/"]')].map(a => a.getAttribute("href")).slice(0, 5),
       factoryPage: document.querySelector("[data-factory-dashboard-page]")?.dataset || null,
     }));
-    const c = home.catalogue;
+    let c = home.catalogue;
+    if (!catalogueWaited) {
+      catalogueWaited = true;
+      const waitStart = Date.now();
+      let backoff = 5000;
+      while (c?.state !== "complete" && Date.now() - waitStart < CATALOGUE_WAIT_MS) {
+        if (Date.now() - qaStarted > QA_DEADLINE_MS) throw new Error("QA deadline exceeded");
+        console.log(`QA catalogue poll [${view.name}] state=${c?.state} reason=${c?.reason} finished=${c?.finished} lockActive=${c?.lockActive} lockAge=${c?.lockAge} published=${c?.published}/${c?.total} destinations=${c?.destinations} categories=${c?.categories}`);
+        await page.waitForTimeout(backoff);
+        backoff = Math.min(backoff * 2, 30000);
+        await reloadRetry();
+        c = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+      }
+    }
     rec("catalogue-complete", view.name, c && c.state === "complete" && c.finished === "1" && c.reason === "ok" && Number(c.published) === Number(c.total) && Number(c.total) >= 3000 && Number(c.destinations) >= 200 && Number(c.categories) >= Number(c.destinations), JSON.stringify(c));
     rec("home-hero-search", view.name, /Land connected/.test(home.text) && home.search, `search=${home.search}`);
     rec("home-destinations-plans", view.name, home.dest >= 50 && home.plans >= 3, `dest=${home.dest} plans=${home.plans}`);

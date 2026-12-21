@@ -202,6 +202,13 @@
    "clause": "state derives from live published, destinations as supplier categories with published products, categories, stored total and finished flag; complete only when finished and counts consistent, never fake complete; stale importing reconciles on init to incomplete with reason, clears only a stale lock and schedules idempotent test2 re-sync; bulk unchanged verification plus lock heartbeat lets re-sync finish and publish the missing product; smoke and QA require finished and reason ok with published equals total, no exact count hardcoded",
    "test": "tests/test_story70_catalogue_state.py",
    "marker": "smoke catalogue poll state reason published total destinations categories; qa catalogue-complete"
+  },
+  {
+   "id": "DEF-031",
+   "name": "catalogue counts complete but finished flag stuck at 0 in importing (smoke 50870083685, main 3a80fe3: published 3288 of 3288, destinations 226, categories 226); finished was set only in the sync final write, reconcile only demoted stale importing to incomplete, and the 120 second smoke wait was shorter than the 180 second stale-heartbeat window, so a writer killed after the upserts or a genuinely running import both failed smoke",
+   "clause": "reconcile promotes counts-complete with matching snapshot hash and Woo provenance and stale or absent heartbeat to complete finished 1 idempotently on init; recent heartbeat (age 0-179 seconds) is an active import, never promoted or demoted, state stays honest importing; absent, stale or future-dated lock proves no live writer; smoke waits once bounded 300 seconds and QA 240 seconds with finished and lock evidence logged, assertions unchanged and never weakened",
+   "test": "tests/test_story71_catalogue_finished.py",
+   "marker": "smoke catalogue poll state reason finished lockActive lockAge published total destinations categories; qa catalogue poll + catalogue-complete"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

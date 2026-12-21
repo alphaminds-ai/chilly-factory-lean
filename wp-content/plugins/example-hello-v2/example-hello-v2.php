@@ -437,10 +437,18 @@ function chilly_destination_term( \ChillyLean\EsimPackage $pkg ): int {
 	return (int) $term['term_id'];
 }
 
-/** Story 29 migration: code slugs -> readable name slugs, plain code
+/**
+ * Story 29 migration: code slugs -> readable name slugs, plain code
  * wins clean slug, two-phase temp slugs so swaps cannot collide.
- * Idempotent; flag only when every rename succeeds. */
-function chilly_destination_slug_migrate( bool $force = false ): void {
+ * Idempotent; flag only when every rename succeeds. Story 71: when
+ * the sync writer calls this, its heartbeat runs through both rename
+ * phases (previously heartbeat-free, so a slow migration could look
+ * like a dead writer and be reconciled mid-sync); a lost heartbeat
+ * aborts the migration for the new writer to redo.
+ *
+ * @param null|callable(): bool $heartbeat Sync lock heartbeat, if any.
+ */
+function chilly_destination_slug_migrate( bool $force = false, ?callable $heartbeat = null ): void {
 	if ( ! chilly_catalogue_host_ok() || ! taxonomy_exists( 'product_cat' ) ) { return; }
 	if ( ! $force && '1' === get_option( 'chilly_destination_slugs_v1', '' ) ) { return; }
 	require_once __DIR__ . '/src/DestinationSlug.php';
@@ -460,6 +468,7 @@ function chilly_destination_slug_migrate( bool $force = false ): void {
 	$targets = \ChillyLean\DestinationSlug::allocate( $rows );
 	$ok = true;
 	foreach ( $targets as $id => $slug ) {
+		if ( null !== $heartbeat && ! $heartbeat() ) { return; } // Lock lost.
 		list( $term, $code ) = $by_id[ $id ];
 		update_term_meta( $id, '_chilly_location_code', $code );
 		if ( '' === (string) get_term_meta( $id, '_chilly_old_slug', true ) ) {
@@ -468,6 +477,7 @@ function chilly_destination_slug_migrate( bool $force = false ): void {
 		if ( $term->slug !== $slug && is_wp_error( wp_update_term( $id, 'product_cat', array( 'slug' => 'chilly-tmp-' . $id ) ) ) ) { $ok = false; }
 	}
 	foreach ( $targets as $id => $slug ) {
+		if ( null !== $heartbeat && ! $heartbeat() ) { return; } // Lock lost.
 		$term = get_term( $id, 'product_cat' );
 		if ( $term instanceof WP_Term && $term->slug !== $slug
 			&& is_wp_error( wp_update_term( $id, 'product_cat', array( 'slug' => $slug ) ) ) ) { $ok = false; }
@@ -632,11 +642,11 @@ function chilly_catalogue_live_counts(): array {
  * anything else is importing (active lock only), failed,
  * incomplete with a reason, or unknown. Never fake complete.
  *
- * @return array{stored: array<string,mixed>, state: string, reason: string, finished: bool, published: int, total: int, destinations: int, categories: int, lock_at: int, lock_active: bool}
+ * @return array{stored: array<string,mixed>, state: string, reason: string, finished: bool, published: int, total: int, destinations: int, categories: int, lock_at: int, lock_active: bool, lock_age: int}
  */
-function chilly_catalogue_derived(): array {
+function chilly_catalogue_derived( bool $fresh = false ): array {
 	static $cache = null;
-	if ( null !== $cache ) {
+	if ( null !== $cache && ! $fresh ) {
 		return $cache;
 	}
 	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
@@ -644,7 +654,9 @@ function chilly_catalogue_derived(): array {
 	$stored = is_array( $stored ) ? $stored : array();
 	$counts = chilly_catalogue_live_counts();
 	$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
-	$lock_active = $lock_at > 0 && time() - $lock_at < 180;
+	// Story 71: heartbeat age 0-179s is a live writer; absent, stale
+	// or future-dated proves no live writer (see lockActive).
+	$lock_active = \ChillyLean\EsimAccessCatalogue::lockActive( $lock_at, time() );
 	$derived = \ChillyLean\EsimAccessCatalogue::deriveState(
 		isset( $stored['state'] ) ? (string) $stored['state'] : 'unknown',
 		1 === (int) ( $stored['finished'] ?? 0 ),
@@ -665,39 +677,231 @@ function chilly_catalogue_derived(): array {
 		'categories'   => $counts['categories'],
 		'lock_at'      => $lock_at,
 		'lock_active'  => $lock_active,
+		'lock_age'     => $lock_at > 0 ? time() - $lock_at : -1,
 	);
 	return $cache;
 }
 
 /**
- * Story 70 reconcile on init (deploy-ensure requests run init too),
- * test2 only, idempotent: a stale importing record, or a stored
- * complete record whose live counts no longer agree, is demoted
- * once to honest incomplete with its reason and only a stale lock
- * (no heartbeat for 180 seconds) is cleared, so the scheduler can
- * run the verifying re-sync. An active import is never touched.
+ * Story 71 helper audit: raw option value straight from the options
+ * table, bypassing the object cache, for compare-and-swap writes.
+ * Null means the option row does not exist.
+ */
+function chilly_catalogue_option_raw( string $name ): ?string {
+	global $wpdb;
+	$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore
+	return is_string( $raw ) ? $raw : null;
+}
+
+/** Story 71: drop cached option copies after a direct-table write. */
+function chilly_catalogue_option_cache_clear( string $name ): void {
+	wp_cache_delete( $name, 'options' );
+	wp_cache_delete( 'alloptions', 'options' );
+}
+
+/**
+ * Story 71 compare-and-swap option write: the row is updated only
+ * while it still holds the exact raw value the caller read (or, when
+ * that read found no row, inserted only if still absent). A writer
+ * that changed the value in between wins; the caller aborts and
+ * never overwrites a live import record. Returns true when written.
+ *
+ * @param mixed $value New option value (serialized as WordPress does).
+ */
+function chilly_catalogue_cas_option( string $name, ?string $old_raw, mixed $value ): bool {
+	global $wpdb;
+	$new_raw = maybe_serialize( $value );
+	if ( null === $old_raw ) {
+		$written = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $new_raw ) ); // phpcs:ignore
+	} else {
+		$written = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $new_raw, $name, $old_raw ) ); // phpcs:ignore
+	}
+	if ( 1 !== (int) $written ) {
+		return false;
+	}
+	chilly_catalogue_option_cache_clear( $name );
+	return true;
+}
+
+/**
+ * Story 71 compare-and-delete: remove an option row only while it
+ * still holds the exact value read, so a stale lock clear can never
+ * delete a live writer's heartbeat that replaced it in the window.
+ */
+function chilly_catalogue_delete_option_if( string $name, string $expected_raw ): bool {
+	global $wpdb;
+	$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $expected_raw ) ); // phpcs:ignore
+	if ( 1 !== (int) $deleted ) {
+		return false;
+	}
+	chilly_catalogue_option_cache_clear( $name );
+	return true;
+}
+
+/**
+ * Story 71 sync heartbeat: refresh the lock at most every 30
+ * seconds, compare-and-swap from the value this writer last wrote.
+ * False means ownership was lost (a stale takeover replaced the
+ * lock while this writer stalled); the writer must stop writing
+ * catalogue state instead of resurrecting or stealing the lock.
+ */
+function chilly_catalogue_heartbeat( int &$last_beat ): bool {
+	$now = time();
+	if ( $now - $last_beat < 30 ) {
+		return true; // Still inside the 180 second active window.
+	}
+	if ( ! chilly_catalogue_cas_option( 'chilly_catalogue_sync_lock', (string) $last_beat, (string) $now ) ) {
+		return false;
+	}
+	$last_beat = $now;
+	return true;
+}
+
+/**
+ * Story 71 per-package content proof for promotion: every current
+ * supplier package must already exist published with the exact
+ * catalogue hash, supplier, SKU, price, visibility and dry-run
+ * invariants the sync fast path checks. Counts and provenance alone
+ * never prove this (same-total snapshot change, writer died before
+ * the upserts, stale content beside matching counts). The caller
+ * also requires published equals total, so an extra published
+ * supplier product beside every verified package cannot hide.
+ */
+function chilly_catalogue_content_verified( int $total ): bool {
+	if ( $total <= 0 ) {
+		return false;
+	}
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+	$fetched  = chilly_esimaccess_rows();
+	$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
+	$selected = $result['valid'];
+	if ( count( $selected ) !== $total ) {
+		return false; // Supplier rows no longer match the stored total.
+	}
+	$existing = chilly_catalogue_existing_map();
+	foreach ( $selected as $pkg ) {
+		$term_id  = $existing['terms'][ $pkg->locationCode ] ?? 0;
+		$have     = $existing['products'][ $pkg->packageCode ] ?? null;
+		$pkg_hash = hash( 'sha256', wp_json_encode( array( $pkg->name, $pkg->priceDecimal(), $pkg->finePrint(), $term_id ) ) );
+		if ( $term_id <= 0 || null === $have || 'publish' !== ( $have['status'] ?? '' )
+			|| ! hash_equals( $pkg_hash, (string) ( $have['_chilly_catalogue_hash'] ?? '' ) )
+			|| 'esimaccess' !== ( $have['_chilly_supplier'] ?? '' )
+			|| '1' !== ( $have['_chilly_provisioning_dry_run'] ?? '' )
+			|| $pkg->packageCode !== ( $have['_sku'] ?? '' )
+			|| $pkg->priceDecimal() !== (string) ( $have['_regular_price'] ?? '' )
+			|| 'visible' !== ( $have['_catalog_visibility'] ?? '' ) ) {
+			return false; // Stale or missing content: never fake complete.
+		}
+	}
+	return true;
+}
+
+/**
+ * Story 70/71 reconcile on init, test2 only, idempotent. A writer
+ * killed after the upserts but before the final finished write
+ * (smoke 50870083685) left importing, finished 0, beside complete
+ * counts; with a stale or absent heartbeat, matching provenance
+ * AND per-package content proof, the truthful record is complete
+ * with finished 1. A recent heartbeat is a genuinely running
+ * import: never touched, never faked complete. Other stale
+ * importing or inconsistent complete records demote to honest
+ * incomplete so the scheduler runs the verifying re-sync.
+ *
+ * Unauthenticated write guard: visitors never write catalogue
+ * state. Reconcile writes only in cron (the scheduler spawns it
+ * after a visitor request, and the sync itself is cron-only) or
+ * for an administrator. Lock clear and state write are
+ * compare-and-swap against the exact raw values re-read just
+ * before writing, so a writer starting in the window keeps its
+ * live lock and importing record and reconcile aborts.
  */
 function chilly_catalogue_reconcile(): void {
 	if ( ! chilly_catalogue_host_ok() ) {
 		return;
 	}
-	$d = chilly_catalogue_derived();
-	$stored_state = isset( $d['stored']['state'] ) ? (string) $d['stored']['state'] : 'unknown';
-	if ( 'incomplete' !== $d['state'] || ! in_array( $stored_state, array( 'importing', 'complete' ), true ) ) {
+	if ( ! wp_doing_cron() && ! current_user_can( 'manage_options' ) ) {
+		return; // Unauthenticated visitor: read-only, never a write.
+	}
+	$d = chilly_catalogue_derived( true );
+	if ( $d['lock_active'] ) {
+		return; // Active import: honest importing, never demoted/promoted.
+	}
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+	$stored_state    = isset( $d['stored']['state'] ) ? (string) $d['stored']['state'] : 'unknown';
+	$finished        = 1 === (int) ( $d['stored']['finished'] ?? 0 );
+	$counts_complete = \ChillyLean\EsimAccessCatalogue::countsComplete( $d['published'], $d['total'], $d['destinations'], $d['categories'] );
+	// Already truthful, or a state reconcile never touches
+	// (incomplete is honest and the verifying re-sync owns repair;
+	// failed, unknown and pending never promote): return before
+	// hashing the snapshot or verifying content on repeat requests.
+	if ( ( 'complete' === $stored_state && $finished && $counts_complete )
+		|| ! in_array( $stored_state, array( 'importing', 'complete' ), true ) ) {
 		return;
 	}
-	if ( $d['lock_at'] > 0 && ! $d['lock_active'] ) {
-		delete_option( 'chilly_catalogue_sync_lock' );
+	$provenance       = false;
+	$content_verified = false;
+	if ( $counts_complete ) {
+		// Promotion candidate only: provenance first, then the
+		// per-package content proof counts alone cannot give.
+		$snap      = __DIR__ . '/data/esimaccess-catalogue.json';
+		$snap_hash = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
+		$provenance = '' !== $snap_hash
+			&& isset( $d['stored']['hash'] ) && hash_equals( $snap_hash, (string) $d['stored']['hash'] )
+			&& (int) ( $d['stored']['woo'] ?? -1 ) === ( class_exists( 'WooCommerce' ) ? 1 : 0 );
+		if ( $provenance ) {
+			$content_verified = chilly_catalogue_content_verified( $d['total'] );
+		}
+	}
+	$action = \ChillyLean\EsimAccessCatalogue::reconcileAction(
+		$stored_state,
+		$finished,
+		$d['published'],
+		$d['total'],
+		$d['destinations'],
+		$d['categories'],
+		$d['lock_active'],
+		$provenance,
+		$content_verified
+	);
+	if ( 'none' === $action ) {
+		return;
+	}
+	// Race guard: re-read the raw lock and state immediately before
+	// writing and abort on any change since the derived read. A
+	// writer that started meanwhile owns both rows now.
+	$lock_raw  = chilly_catalogue_option_raw( 'chilly_catalogue_sync_lock' );
+	$state_raw = chilly_catalogue_option_raw( 'chilly_catalogue_sync_v1' );
+	if ( (int) ( $lock_raw ?? 0 ) !== $d['lock_at']
+		|| ( null !== $lock_raw && \ChillyLean\EsimAccessCatalogue::lockActive( (int) $lock_raw, time() ) ) ) {
+		return;
+	}
+	$stored_now = null !== $state_raw ? maybe_unserialize( $state_raw ) : array();
+	if ( ! is_array( $stored_now ) || $stored_now !== $d['stored'] ) {
+		return;
+	}
+	if ( null !== $lock_raw && ! chilly_catalogue_delete_option_if( 'chilly_catalogue_sync_lock', $lock_raw ) ) {
+		return; // Lock changed under us: the live writer keeps it.
 	}
 	$stored = $d['stored'];
-	$stored['state'] = 'incomplete';
-	$stored['reason'] = $d['reason'];
-	$stored['finished'] = 0;
-	$stored['published'] = $d['published'];
-	$stored['destinations'] = $d['destinations'];
-	$stored['categories'] = $d['categories'];
+	if ( 'promote-complete' === $action ) {
+		$stored['state'] = 'complete';
+		$stored['reason'] = 'ok';
+		$stored['finished'] = 1;
+		$stored['synced_at'] = time(); // Content verified per package now.
+	} else {
+		$stored['state'] = 'incomplete';
+		$stored['reason'] = $counts_complete && $provenance && ! $content_verified ? 'content-mismatch' : $d['reason'];
+		$stored['finished'] = 0;
+	}
+	$stored['published']     = $d['published'];
+	$stored['destinations']  = $d['destinations'];
+	$stored['categories']    = $d['categories'];
 	$stored['reconciled_at'] = time();
-	update_option( 'chilly_catalogue_sync_v1', $stored );
+	$stored['updated_at']    = time();
+	if ( ! chilly_catalogue_cas_option( 'chilly_catalogue_sync_v1', $state_raw, $stored ) ) {
+		return; // State changed under us: the writer's record stands.
+	}
+	chilly_catalogue_derived( true ); // Marker/scheduler see truth now.
 }
 add_action( 'init', 'chilly_catalogue_reconcile', 49 );
 
@@ -712,22 +916,31 @@ add_action( 'init', 'chilly_catalogue_reconcile', 49 );
 function chilly_catalogue_existing_map(): array {
 	global $wpdb;
 	$products = array();
-	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.post_status AS status, sku.meta_value AS supplier_sku FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = p.ID AND sku.meta_key = %s WHERE p.post_type = %s", '_chilly_supplier_sku', 'product' ), ARRAY_A );
+	$chosen   = array(); // Supplier SKU => the one post id judged.
+	$rows     = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID AS post_id, p.post_status AS status, sku.meta_value AS supplier_sku FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = p.ID AND sku.meta_key = %s WHERE p.post_type = %s", '_chilly_supplier_sku', 'product' ), ARRAY_A );
 	if ( is_array( $rows ) ) {
 		foreach ( $rows as $row ) {
-			$products[ (string) $row['supplier_sku'] ] = array( 'status' => (string) $row['status'] );
+			$sku = (string) $row['supplier_sku'];
+			// Duplicate SKU posts: judge exactly one post, the
+			// published one when present, so meta from a draft
+			// duplicate can never merge onto (or mask) the live
+			// product in content verification or the fast path.
+			if ( ! isset( $products[ $sku ] ) || 'publish' === (string) $row['status'] ) {
+				$products[ $sku ] = array( 'status' => (string) $row['status'] );
+				$chosen[ $sku ]   = (int) $row['post_id'];
+			}
 		}
 	}
-	$meta_rows = $wpdb->get_results( $wpdb->prepare( "SELECT sku.meta_value AS supplier_sku, pm.meta_key AS meta_key, pm.meta_value AS meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = pm.post_id AND sku.meta_key = %s WHERE pm.meta_key IN (%s,%s,%s,%s,%s,%s,%s)", '_chilly_supplier_sku', '_chilly_supplier_sku', '_chilly_catalogue_hash', '_chilly_supplier', '_chilly_provisioning_dry_run', '_sku', '_regular_price', '_catalog_visibility' ), ARRAY_A );
+	$meta_rows = $wpdb->get_results( $wpdb->prepare( "SELECT sku.post_id AS post_id, sku.meta_value AS supplier_sku, pm.meta_key AS meta_key, pm.meta_value AS meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = pm.post_id AND sku.meta_key = %s WHERE pm.meta_key IN (%s,%s,%s,%s,%s,%s,%s)", '_chilly_supplier_sku', '_chilly_supplier_sku', '_chilly_catalogue_hash', '_chilly_supplier', '_chilly_provisioning_dry_run', '_sku', '_regular_price', '_catalog_visibility' ), ARRAY_A );
 	if ( is_array( $meta_rows ) ) {
 		foreach ( $meta_rows as $row ) {
 			$sku = (string) $row['supplier_sku'];
-			if ( isset( $products[ $sku ] ) ) {
+			if ( isset( $products[ $sku ] ) && ( $chosen[ $sku ] ?? 0 ) === (int) $row['post_id'] ) {
 				$products[ $sku ][ (string) $row['meta_key'] ] = (string) $row['meta_value'];
 			}
 		}
 	}
-	$terms = array();
+	$terms     = array();
 	$term_rows = $wpdb->get_results( $wpdb->prepare( "SELECT tm.meta_value AS code, tt.term_id AS term_id FROM {$wpdb->termmeta} tm INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id AND tt.taxonomy = %s WHERE tm.meta_key = %s", 'product_cat', '_chilly_location_code' ), ARRAY_A );
 	if ( is_array( $term_rows ) ) {
 		foreach ( $term_rows as $row ) {
@@ -761,25 +974,39 @@ function chilly_esimaccess_sync(): void {
 		return;
 	}
 	global $wpdb;
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
 	// Atomic lock: unique option_name key, insert wins, others lose.
-	$locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) time() ) ); // phpcs:ignore
+	// Story 71: a stale lock is taken over by compare-and-delete of
+	// the exact value read, never an unconditional delete that could
+	// remove a live writer's heartbeat inserted in the window; the
+	// shared lockActive rule also frees a future-dated lock.
+	$last_beat = time();
+	$locked    = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) $last_beat ) ); // phpcs:ignore
 	if ( 1 !== (int) $locked ) {
-		$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
-		if ( time() - $lock_at < 180 ) { // Heartbeat below; older is a dead writer.
+		$lock_raw = chilly_catalogue_option_raw( 'chilly_catalogue_sync_lock' );
+		if ( null !== $lock_raw && \ChillyLean\EsimAccessCatalogue::lockActive( (int) $lock_raw, time() ) ) {
 			return; // Another writer owns the sync.
 		}
-		delete_option( 'chilly_catalogue_sync_lock' );
-		$locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) time() ) ); // phpcs:ignore
+		if ( null !== $lock_raw && ! chilly_catalogue_delete_option_if( 'chilly_catalogue_sync_lock', $lock_raw ) ) {
+			return; // Lock changed under us: its new owner keeps it.
+		}
+		$last_beat = time();
+		$locked    = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) $last_beat ) ); // phpcs:ignore
 		if ( 1 !== (int) $locked ) {
 			return;
 		}
 	}
+	$heartbeat = static function () use ( &$last_beat ): bool {
+		return chilly_catalogue_heartbeat( $last_beat );
+	};
 	try {
-		require_once __DIR__ . '/src/EsimAccessCatalogue.php';
 		$fetched  = chilly_esimaccess_rows();
 		$result   = \ChillyLean\EsimAccessCatalogue::validate( $fetched['rows'] );
 		$selected = $result['valid']; // ALL supplier packages, no per-destination cap.
 		$total    = count( $selected );
+		if ( ! $heartbeat() ) {
+			return; // Lock lost while fetching: write nothing.
+		}
 		if ( 0 === $total ) {
 			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'reason' => 'import-failed', 'finished' => 0, 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo, 'attempted_at' => time(), 'synced_at' => time() ) );
 			return;
@@ -788,10 +1015,13 @@ function chilly_esimaccess_sync(): void {
 		$started_at = time();
 		$importing = array( 'state' => 'importing', 'reason' => 'importing', 'finished' => 0, 'total' => $total, 'published' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo, 'attempted_at' => $started_at, 'updated_at' => $started_at );
 		update_option( 'chilly_catalogue_sync_v1', $importing );
-		$done   = 0;
-		$failed = array();
-		$existing = chilly_catalogue_existing_map();
-		$last_beat = $started_at;
+		$done      = 0;
+		$failed    = array();
+		$lock_lost = false;
+		$existing  = chilly_catalogue_existing_map();
+		if ( ! $heartbeat() ) {
+			return; // Lock lost building the map: write nothing more.
+		}
 		foreach ( $selected as $pkg ) {
 			// Story 70 bulk fast path: unchanged published product,
 			// verified against the same invariants as the upsert fast
@@ -813,17 +1043,24 @@ function chilly_esimaccess_sync(): void {
 				$failed[] = $pkg->packageCode;
 			}
 			if ( 0 === ( $done + count( $failed ) ) % 200 || time() - $last_beat >= 30 ) {
-				// Heartbeat: a live writer refreshes its lock, so a
-				// lock older than 180 seconds is provably stale.
-				$last_beat = time();
-				update_option( 'chilly_catalogue_sync_lock', (string) $last_beat );
-				$importing['published'] = $done;
+				// Heartbeat: a live writer refreshes its lock by
+				// compare-and-swap, so a lock older than 180 seconds
+				// is provably stale and a lost lock stops this writer.
+				if ( ! $heartbeat() ) {
+					$lock_lost = true;
+					break;
+				}
+				$importing['published']  = $done;
 				$importing['updated_at'] = $last_beat;
 				update_option( 'chilly_catalogue_sync_v1', $importing );
 			}
 		}
-		$complete = array() === $failed && $done === $total;
-		if ( $complete ) { chilly_destination_slug_migrate( true ); }
+		$complete = ! $lock_lost && array() === $failed && $done === $total;
+		// Story 71: heartbeat through slug migration and unpublish,
+		// the previously heartbeat-free phases a slow writer could
+		// be reconciled or taken over in the middle of.
+		if ( $complete && $heartbeat() ) { chilly_destination_slug_migrate( true, $heartbeat ); }
+		if ( $complete && ! $heartbeat() ) { $lock_lost = true; $complete = false; }
 		if ( $complete ) {
 			// Unpublish deselected/discontinued supplier products.
 			$keep = array();
@@ -832,6 +1069,7 @@ function chilly_esimaccess_sync(): void {
 			}
 			$all = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish', 'meta_key' => '_chilly_supplier', 'meta_value' => 'esimaccess', 'fields' => 'ids', 'posts_per_page' => 5000 ) ); // phpcs:ignore
 			foreach ( $all as $pid ) {
+				if ( ! $heartbeat() ) { $lock_lost = true; $complete = false; break; }
 				$sku = (string) get_post_meta( (int) $pid, '_chilly_supplier_sku', true );
 				if ( ! isset( $keep[ $sku ] ) ) {
 					wp_update_post( array( 'ID' => (int) $pid, 'post_status' => 'draft' ) );
@@ -845,6 +1083,9 @@ function chilly_esimaccess_sync(): void {
 		// Story 70: final state must agree with live counts, not only
 		// with the loop tally. Destinations and categories are the
 		// live derived counts; finished is set only for complete.
+		if ( $lock_lost || ! $heartbeat() ) {
+			return; // New writer owns the catalogue: write nothing.
+		}
 		$live = chilly_catalogue_live_counts();
 		$complete = $complete && $live['published'] === $total && $live['destinations'] > 0 && $live['categories'] >= $live['destinations'];
 		update_option(
@@ -868,7 +1109,9 @@ function chilly_esimaccess_sync(): void {
 			)
 		);
 	} finally {
-		delete_option( 'chilly_catalogue_sync_lock' );
+		// Compare-and-delete only this writer's own heartbeat value:
+		// a stalled writer must never delete its successor's lock.
+		chilly_catalogue_delete_option_if( 'chilly_catalogue_sync_lock', (string) $last_beat );
 	}
 }
 add_action( 'chilly_catalogue_sync_cron', 'chilly_esimaccess_sync' );
@@ -929,6 +1172,8 @@ function chilly_catalogue_marker(): void {
 		. '" data-total="' . esc_attr( (string) $d['total'] )
 		. '" data-destinations="' . esc_attr( (string) $d['destinations'] )
 		. '" data-categories="' . esc_attr( (string) $d['categories'] )
+		. '" data-lock-active="' . esc_attr( $d['lock_active'] ? '1' : '0' )
+		. '" data-lock-age="' . esc_attr( (string) $d['lock_age'] )
 		. '" data-woo="' . esc_attr( class_exists( 'WooCommerce' ) ? '1' : '0' )
 		. '" data-dry-run="1" hidden>catalogue</p>';
 }

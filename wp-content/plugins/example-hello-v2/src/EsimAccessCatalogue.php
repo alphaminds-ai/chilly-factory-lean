@@ -203,6 +203,61 @@ final class EsimAccessCatalogue {
 	}
 
 	/**
+	 * Story 71: the sync lock option is the writer heartbeat. It is
+	 * active only with a heartbeat age of 0 to 179 seconds (the writer
+	 * beats every 30 seconds). Absent, older, or future-dated (clock
+	 * skew or corrupt) means no live writer can be proved.
+	 */
+	public static function lockActive( int $lock_at, int $now ): bool {
+		$age = $now - $lock_at;
+		return $lock_at > 0 && $age >= 0 && $age < 180;
+	}
+
+	/** Story 71: counts are necessary, never sufficient, for complete. */
+	public static function countsComplete( int $published, int $total, int $destinations, int $categories ): bool {
+		return $total > 0 && $published === $total && $destinations > 0 && $categories >= $destinations;
+	}
+
+	/**
+	 * Story 71 reconcile decision, pure and idempotent. A writer that
+	 * finished every upsert but was killed before the final state
+	 * write left importing with finished 0 beside complete counts
+	 * (smoke 50870083685). Promotion to complete with finished 1
+	 * requires ALL of: no heartbeat proving a live writer, complete
+	 * counts, snapshot/Woo provenance match, and per-package content
+	 * verification (SKU, catalogue hash, supplier, price, visibility,
+	 * dry-run) against the current supplier rows. Counts plus
+	 * provenance alone can fake complete: the sync writes the new
+	 * snapshot hash and total before the first upsert, so a same-total
+	 * snapshot change whose writer died early leaves stale content
+	 * beside matching counts; content verification is what seals it.
+	 * A recent heartbeat is a genuinely running import: none, never
+	 * fake complete while it runs. Incomplete is already honest and
+	 * the verifying re-sync owns its repair (none, so reconcile never
+	 * re-verifies on repeat requests). Failed, unknown and pending
+	 * never promote. Anything else stale demotes so the verifying
+	 * re-sync repairs it.
+	 */
+	public static function reconcileAction( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active, bool $provenance_matches, bool $content_verified ): string {
+		if ( $lock_active ) {
+			return 'none';
+		}
+		if ( CatalogueState::Complete->value === $stored_state && $finished
+			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
+			return 'none'; // Already truthful; reconcile is idempotent.
+		}
+		if ( $provenance_matches && $content_verified
+			&& in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Complete->value ), true )
+			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
+			return 'promote-complete';
+		}
+		if ( in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Complete->value ), true ) ) {
+			return 'demote-incomplete';
+		}
+		return 'none';
+	}
+
+	/**
 	 * Story 70: derive catalogue state truthfully. Complete only when
 	 * the import finished flag is set AND live counts are consistent
 	 * (published equals total, destinations present, categories cover
