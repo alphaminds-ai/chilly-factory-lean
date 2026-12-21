@@ -182,6 +182,15 @@ for (const view of views) {
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
     rec("destination-page", view.name, r.status() < 400 && cat.products > 0 && cat.priced && cat.overflow <= 1, `${catPath} status=${r.status()} links=${cat.products} priced=${cat.priced}`);
+    // Story 29: readable slug links; old code slug redirects to pretty.
+    const seg = catPath.replace(/\/$/, "").split("/").pop() || "";
+    const jp = await page.evaluate(() =>
+      (window.chillyDestinations || []).find(d => d.name === "Japan")?.url || "");
+    let oldLands = "";
+    if (jp) { await go("/product-category/jp/"); oldLands = page.url(); await go(catPath); }
+    rec("pretty-destination-slugs", view.name,
+      /^[a-z][a-z-]{2,}$/.test(seg) && /\/japan\/?$/.test(jp) && /\/japan\/?$/.test(oldLands),
+      `seg=${seg} japan=${jp} old-jp-lands=${oldLands}`);
     // Story 18 destination clauses
     const dest = await page.evaluate(() => ({
       marker: document.querySelector("[data-destination-page]")?.dataset || null,

@@ -93,12 +93,13 @@ function chilly_lean_destinations(): string {
 	// the Story 53 index; a destination absent from it gets no meta.
 	$index = array();
 	foreach ( chilly_lean_destination_index() as $dest ) {
-		$index[ strtolower( $dest['name'] ) ] = $dest;
+		// Story 29: key by slug; duplicate names keep their own meta.
+		$index[ $dest['slug'] ?? strtolower( $dest['name'] ) ] = $dest;
 	}
 	$items = '';
 	foreach ( $terms as $term ) {
 		$link  = get_term_link( $term );
-		$dest  = $index[ strtolower( $term->name ) ] ?? null;
+		$dest  = $index[ $term->slug ] ?? $index[ strtolower( $term->name ) ] ?? null;
 		$plans = null !== $dest ? (int) $dest['plans'] : 0;
 		$price = null !== $dest ? (string) (float) $dest['minPriceUsd'] : '';
 		$meta  = null === $dest ? '' : '<span class="chilly-dest-meta">'
@@ -365,7 +366,7 @@ add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
  * WooCommerce categories + least published plan price per destination.
  * One grouped query, transient-cached; nothing hardcoded, empty
  * catalogue yields an empty index (honest placeholder in the UI).
- * @return array<int,array{name:string,url:string,plans:int,minPriceUsd:float}>
+ * @return array<int,array{slug?:string,name:string,url:string,plans:int,minPriceUsd:float}>
  */
 function chilly_lean_destination_index(): array {
 	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
@@ -383,7 +384,7 @@ function chilly_lean_destination_index(): array {
 		 JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id
 		 JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'product' AND p.post_status = 'publish'
 		 JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_price' AND pm.meta_value <> ''
-		 GROUP BY t.term_id, t.name, t.slug ORDER BY t.name ASC"
+		 GROUP BY t.term_id, t.name, t.slug ORDER BY t.name ASC, LENGTH(t.slug) ASC"
 	);
 	$index = array();
 	if ( is_array( $rows ) ) {
@@ -393,6 +394,7 @@ function chilly_lean_destination_index(): array {
 				continue;
 			}
 			$index[] = array(
+				'slug'        => (string) $row->slug,
 				'name'        => (string) $row->name,
 				'url'         => $link,
 				'plans'       => (int) $row->plans,
@@ -436,7 +438,9 @@ function chilly_lean_search_redirect(): void {
 	usort( $index, static function ( array $a, array $b ) use ( $query ): int {
 		$ae = 0 === strcasecmp( $a['name'], $query ) ? 0 : 1;
 		$be = 0 === strcasecmp( $b['name'], $query ) ? 0 : 1;
-		return $ae <=> $be;
+		// Story 29: exact name prefers the plain country page
+		// (shortest slug), not a same-name regional bundle.
+		return ( $ae <=> $be ) ?: ( strlen( $a['slug'] ?? $a['url'] ) <=> strlen( $b['slug'] ?? $b['url'] ) );
 	} );
 	foreach ( $index as $dest ) {
 		if ( 0 === strcasecmp( $dest['name'], $query ) || false !== stripos( $dest['name'], $query ) ) {
