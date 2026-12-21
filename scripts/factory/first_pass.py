@@ -14,8 +14,11 @@ import sys
 
 
 def load(path):
-    with open(path, newline="") as fh:
-        return list(csv.DictReader(fh))
+    with open(path, "rb") as fh:
+        data = fh.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError("metrics file over 1 MiB cap")
+    return list(csv.DictReader(data.decode().splitlines()))
 
 
 def summarise(rows):
