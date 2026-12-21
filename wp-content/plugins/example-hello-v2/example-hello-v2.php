@@ -1353,6 +1353,10 @@ function chilly_support_ticket(): void {
 		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email . "\nConsent: yes\nSource: " . $source ) );
 	}
 	if ( $ticket_id > 0 ) {
+		// Story 75 (DEF-036): explicit status/category so the admin
+		// inbox filter is exact; legacy tickets derive pending.
+		add_post_meta( $ticket_id, '_chilly_ticket_status', 'pending', true );
+		add_post_meta( $ticket_id, '_chilly_ticket_category', 'general', true );
 		$sig = hash_hmac( 'sha256', (string) $ticket_id, wp_salt() );
 		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id . '&sig=' . $sig ) );
 	} else {
@@ -1972,3 +1976,161 @@ function chilly_delete_request_submit(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_delete_request', 'chilly_delete_request_submit' );
+
+/**
+ * Story 75 (DEF-036): support operations admin view, helper-only.
+ * Audit (main 3237647): tickets are private posts titled
+ * "Support ticket: {topic}"; only delete-account tickets carried
+ * status/category/user meta, there was no admin inbox to work them,
+ * and the delete-request claim row was never cleared, so one request
+ * blocked that user forever. This adds an admin-only inbox with a
+ * status filter and a resolve action. Resolving sends no email,
+ * deletes no account, and clears a delete-request claim only by
+ * compare-and-delete when the claim value is exactly this ticket id,
+ * so a newer or foreign claim can never be removed by mistake.
+ */
+
+/** Pure: status filter allowlist; anything unknown narrows to pending. */
+function chilly_support_ops_status_filter( mixed $raw ): string {
+	return is_string( $raw ) && in_array( $raw, array( 'pending', 'resolved', 'all' ), true ) ? $raw : 'pending';
+}
+
+/** Pure: only an explicit resolved meta counts; legacy tickets are pending. */
+function chilly_support_ops_ticket_status( mixed $meta ): string {
+	return 'resolved' === $meta ? 'resolved' : 'pending';
+}
+
+/** Pure: a ticket is a private post with the support title prefix. */
+function chilly_support_ops_is_ticket( string $post_type, string $post_status, string $title ): bool {
+	return 'post' === $post_type && 'private' === $post_status && str_starts_with( $title, 'Support ticket:' );
+}
+
+/** Pure: resolve decision; forbidden and not-ticket fail closed. */
+function chilly_support_ops_resolve_decision( bool $can_manage, bool $host_ok, bool $is_ticket, string $status ): string {
+	if ( ! $can_manage || ! $host_ok ) { return 'forbidden'; }
+	if ( ! $is_ticket ) { return 'not-ticket'; }
+	return 'resolved' === $status ? 'already-resolved' : 'resolve';
+}
+
+/** Pure: a claim is clearable only when it points at exactly this ticket. */
+function chilly_support_ops_claim_clearable( mixed $claim_value, int $ticket_id ): bool {
+	return $ticket_id > 0 && is_string( $claim_value ) && (string) $ticket_id === $claim_value;
+}
+
+/** Pure: audit note carries ids and time only, never contact details. */
+function chilly_support_ops_audit_note( int $admin_id, string $when, string $claim_outcome ): string {
+	return 'Resolved by admin #' . $admin_id . ' at ' . $when . ' UTC; claim: ' . $claim_outcome . '; no email sent by this action.';
+}
+
+/** Register the inbox for administrators on the test2 host only. */
+function chilly_support_ops_menu(): void {
+	if ( ! chilly_catalogue_host_ok() ) { return; }
+	add_menu_page( 'Support inbox', 'Support inbox', 'manage_options', 'chilly-support-inbox', 'chilly_support_ops_render', 'dashicons-email-alt', 26 );
+}
+add_action( 'admin_menu', 'chilly_support_ops_menu' );
+
+/** Admin-only inbox: list, status filter, resolve form per ticket. */
+function chilly_support_ops_render(): void {
+	if ( ! chilly_catalogue_host_ok() || ! current_user_can( 'manage_options' ) ) {
+		wp_die( esc_html__( 'Not allowed.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$filter = chilly_support_ops_status_filter( isset( $_GET['ticket_status'] ) && is_string( $_GET['ticket_status'] ) ? sanitize_text_field( wp_unslash( $_GET['ticket_status'] ) ) : null );
+	$state = isset( $_GET['support_ops'] ) && is_string( $_GET['support_ops'] ) ? sanitize_text_field( wp_unslash( $_GET['support_ops'] ) ) : '';
+	$args = array( 'post_type' => 'post', 'post_status' => 'private', 'posts_per_page' => 50, 'orderby' => 'date', 'order' => 'DESC', 'fields' => 'ids' );
+	if ( 'resolved' === $filter ) {
+		$args['meta_query'] = array( array( 'key' => '_chilly_ticket_status', 'value' => 'resolved' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+	} elseif ( 'pending' === $filter ) {
+		$args['meta_query'] = array( 'relation' => 'OR', array( 'key' => '_chilly_ticket_status', 'compare' => 'NOT EXISTS' ), array( 'key' => '_chilly_ticket_status', 'value' => 'resolved', 'compare' => '!=' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+	}
+	$tickets = array();
+	foreach ( get_posts( $args ) as $ticket_id ) {
+		$found = get_post( (int) $ticket_id );
+		if ( $found instanceof WP_Post && chilly_support_ops_is_ticket( $found->post_type, $found->post_status, $found->post_title ) ) { $tickets[] = $found; }
+	}
+	echo '<div class="wrap" data-support-ops="inbox"><h1>' . esc_html__( 'Support inbox', 'chilly-lean' ) . '</h1>';
+	echo '<p>' . esc_html__( 'Private tickets only. Resolving sends no email and deletes no account. Resolving a delete-account request clears its claim only when the claim points at that ticket, so the user can request again if needed.', 'chilly-lean' ) . '</p>';
+	if ( in_array( $state, array( 'resolved', 'already-resolved', 'resolved-claim-kept', 'rejected' ), true ) ) {
+		echo '<p role="status">' . esc_html( 'State: ' . $state ) . '</p>';
+	}
+	echo '<form method="get"><input type="hidden" name="page" value="chilly-support-inbox" /><label>' . esc_html__( 'Status', 'chilly-lean' ) . ' <select name="ticket_status">';
+	foreach ( array( 'pending', 'resolved', 'all' ) as $option ) {
+		echo '<option value="' . esc_attr( $option ) . '"' . selected( $filter, $option, false ) . '>' . esc_html( $option ) . '</option>';
+	}
+	echo '</select></label> <button type="submit" class="button">' . esc_html__( 'Filter', 'chilly-lean' ) . '</button></form>';
+	echo '<table class="widefat striped"><thead><tr><th>Ticket</th><th>Date</th><th>Topic</th><th>Category</th><th>Status</th><th>Audit</th><th>Action</th></tr></thead><tbody>';
+	if ( array() === $tickets ) {
+		echo '<tr><td colspan="7">' . esc_html__( 'No tickets in this view.', 'chilly-lean' ) . '</td></tr>';
+	}
+	foreach ( $tickets as $ticket ) {
+		$status = chilly_support_ops_ticket_status( get_post_meta( $ticket->ID, '_chilly_ticket_status', true ) );
+		$category = get_post_meta( $ticket->ID, '_chilly_ticket_category', true );
+		$audit = get_post_meta( $ticket->ID, '_chilly_ticket_audit', false );
+		$last_audit = is_array( $audit ) && array() !== $audit ? (string) end( $audit ) : '';
+		// List shows topic and ids only; contact details stay in the ticket.
+		echo '<tr><td>#' . esc_html( (string) $ticket->ID ) . '</td><td>' . esc_html( $ticket->post_date ) . '</td><td>' . esc_html( $ticket->post_title ) . '</td><td>' . esc_html( is_string( $category ) && '' !== $category ? $category : 'general' ) . '</td><td>' . esc_html( $status ) . '</td><td>' . esc_html( $last_audit ) . '</td><td>';
+		if ( 'pending' === $status ) {
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+				. wp_nonce_field( 'chilly_support_ops_resolve_' . $ticket->ID, '_wpnonce', true, false )
+				. '<input type="hidden" name="action" value="chilly_support_ops_resolve" />'
+				. '<input type="hidden" name="ticket_id" value="' . esc_attr( (string) $ticket->ID ) . '" />'
+				. '<button type="submit" class="button">' . esc_html__( 'Resolve', 'chilly-lean' ) . '</button></form>';
+		}
+		echo '</td></tr>';
+	}
+	echo '</tbody></table></div>';
+}
+
+/** Resolve one ticket; audit first, then compare-and-delete the claim. */
+function chilly_support_ops_resolve(): void {
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+	$ticket_id = isset( $_POST['ticket_id'] ) ? absint( wp_unslash( $_POST['ticket_id'] ) ) : 0;
+	if ( 'POST' !== $method || $ticket_id <= 0 ) { wp_die( esc_html__( 'Not allowed.', 'chilly-lean' ), '', array( 'response' => 403 ) ); }
+	check_admin_referer( 'chilly_support_ops_resolve_' . $ticket_id );
+	$ticket = get_post( $ticket_id );
+	$is_ticket = $ticket instanceof WP_Post && chilly_support_ops_is_ticket( $ticket->post_type, $ticket->post_status, $ticket->post_title );
+	$status = chilly_support_ops_ticket_status( get_post_meta( $ticket_id, '_chilly_ticket_status', true ) );
+	$decision = chilly_support_ops_resolve_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok(), $is_ticket, $status );
+	if ( 'forbidden' === $decision || 'not-ticket' === $decision ) {
+		wp_die( esc_html__( 'Not allowed.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$category = get_post_meta( $ticket_id, '_chilly_ticket_category', true );
+	$user_id = (int) get_post_meta( $ticket_id, '_chilly_ticket_user_id', true );
+	$claim_outcome = 'none';
+	$state = 'already-resolved';
+	if ( 'resolve' === $decision ) {
+		// Mark resolved before touching the claim: if claim clearing
+		// fails, a repeat resolve retries it; the reverse order could
+		// free the user to duplicate a still-pending request.
+		update_post_meta( $ticket_id, '_chilly_ticket_status', 'resolved' );
+		$state = 'resolved';
+	}
+	if ( 'delete-account' === $category && $user_id > 0 ) {
+		global $wpdb;
+		$claim_name = chilly_delete_request_claim_name( $user_id );
+		$claim_value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $claim_name ) );
+		if ( '' !== chilly_db_last_error() ) {
+			$claim_outcome = 'unknown-kept';
+			$state = 'resolved-claim-kept';
+		} elseif ( null === $claim_value ) {
+			$claim_outcome = 'already-clear';
+		} elseif ( chilly_support_ops_claim_clearable( $claim_value, $ticket_id ) ) {
+			$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $claim_name, (string) $ticket_id ) );
+			if ( 1 === (int) $deleted && '' === chilly_db_last_error() ) {
+				$claim_outcome = 'cleared';
+			} else {
+				$claim_outcome = 'unknown-kept';
+				$state = 'resolved-claim-kept';
+			}
+		} else {
+			// Claim points elsewhere (newer or foreign): never remove it.
+			$claim_outcome = 'mismatch-kept';
+			$state = 'resolved-claim-kept';
+		}
+	}
+	if ( 'resolve' === $decision || 'none' !== $claim_outcome ) {
+		add_post_meta( $ticket_id, '_chilly_ticket_audit', chilly_support_ops_audit_note( get_current_user_id(), gmdate( 'Y-m-d H:i:s' ), $claim_outcome ) );
+	}
+	wp_safe_redirect( admin_url( 'admin.php?page=chilly-support-inbox&support_ops=' . $state ) );
+	exit;
+}
+add_action( 'admin_post_chilly_support_ops_resolve', 'chilly_support_ops_resolve' );
