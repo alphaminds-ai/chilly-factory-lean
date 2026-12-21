@@ -569,3 +569,40 @@ class ReviewerFailRound8(unittest.TestCase):
             (root / "tests/test_x.py").write_text(
                 f"def test_x():\n    assert '{marker}' in 'x{marker}y'\n")
             self.assertEqual(policy_gate.check(reg, root), [])
+
+
+class DeadAssertRound9(unittest.TestCase):
+    """Reviewer+security FAIL 48e0208 same-class variants."""
+    def test_dead_assert_variants_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "live-" + "marker-xyz"
+        bodies = [
+            f"def test_x():\n    if 0:\n        assert '{marker}' in 'y'\n",
+            f"def test_x():\n    if None:\n        assert '{marker}' in 'y'\n",
+            f"def test_x():\n    if not True:\n        assert '{marker}' in 'y'\n",
+            f"def test_x():\n    if True:\n        pass\n    else:\n        assert '{marker}' in 'y'\n",
+            f"def test_x():\n    for _ in []:\n        assert '{marker}' in 'y'\n",
+            f"def test_x():\n    def helper():\n        assert '{marker}' in 'y'\n",
+            "import unittest\n@unittest.skip('x')\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self): self.assertIn('{marker}', 'y')\n",
+            "from unittest import skip\n@skip('x')\n"
+            f"def test_x(): assert '{marker}' in 'y'\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        self.skipTest('x')\n        self.assertIn('{marker}', 'y')\n",
+            f"def test_x():\n    assert '{marker}'\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self): self.assertIn('{marker}', '{marker}')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self): self.assertTrue(True, '{marker}')\n",
+            f"def test_x():\n    for m in ['{marker}']:\n        print(m)\n",
+            f"def test_x():\n    while True:\n        break\n        assert '{marker}' in 'y'\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
