@@ -230,7 +230,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   .chilly-logo{font-size:1.25rem;gap:8px}
   .chilly-logo-mark{width:34px;height:34px}
   .chilly-header .wp-block-navigation{order:5}
-  .chilly-header-controls{order:6;margin-inline-start:auto}
+  .chilly-header-controls{order:6;flex-basis:100%;justify-content:flex-end}
   .chilly-theme-toggle{width:44px;height:44px;flex:none}
   .chilly-header .wp-block-buttons{flex:none}
   .chilly-get-esim{min-height:44px;padding:0 18px;display:inline-flex;align-items:center}
