@@ -829,7 +829,7 @@ function chilly_support_shortcode(): string {
 	$ticket = isset( $_GET['ticket'] ) ? absint( wp_unslash( $_GET['ticket'] ) ) : 0;
 	$sig = isset( $_GET['sig'] ) ? sanitize_text_field( wp_unslash( $_GET['sig'] ) ) : '';
 	if ( $ticket <= 0 || ! hash_equals( hash_hmac( 'sha256', (string) $ticket, wp_salt() ), $sig ) ) { $ticket = 0; }
-	$html = '<section class="chilly-card chilly-support"><h2>Support</h2>';
+	$html = '<section class="chilly-card chilly-support" id="chilly-support-form"><h2>Support</h2>';
 	if ( 'received' === $state && $ticket > 0 ) { $html .= '<p role="status">Ticket received. Reference: ' . esc_html( (string) $ticket ) . '.</p>'; }
 	if ( 'rejected' === $state ) { $html .= '<p role="alert">Ticket not accepted. Check the form and try again later.</p>'; }
 	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
