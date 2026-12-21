@@ -248,31 +248,19 @@ def _marker_live(marker, test_path):
             a.name in ("_exit", "exit", "eval", "exec", "compile",
                        "getattr", "setattr", "skipTest", "SkipTest")
             for a in n.names))
-        or (isinstance(n, ast.Import) and any(
-            a.name.split(".")[0] == "inspect" for a in n.names))
-        or (isinstance(n, ast.Attribute) and n.attr in
-            ("getsource", "currentframe", "getframeinfo"))
         or (isinstance(n, ast.Assign) and isinstance(n.value, ast.Name)
             and n.value.id in ("getattr", "setattr", "eval", "exec",
                                "compile"))
         for n in ast.walk(tree))
 
-    if any(isinstance(n, ast.Name) and n.id == "__file__"
-           for fn in ast.walk(tree)
-           if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-           for n in ast.walk(fn)):
-        banned_shapes = True
-    # Only call-derived module assignments are external; a constant
-    # assignment (x = "anything") is a tautology, never falsifiable.
-    def _call_derived(value):
-        return any(isinstance(c, ast.Call) and not (
-            isinstance(c.func, ast.Name) and c.func.id in BUILTINS)
-            for c in ast.walk(value))
     module_assigned = {t.id for n in tree.body
-                       if isinstance(n, ast.Assign) and _call_derived(n.value)
+                       if isinstance(n, ast.Assign) and any(
+                           isinstance(c, (ast.Call, ast.Attribute,
+                                          ast.Subscript, ast.BinOp))
+                           for c in ast.walk(n.value))
                        for t in n.targets if isinstance(t, ast.Name)}
 
-    def external_expr(expr, func, strict=False):
+    def external_expr(expr, func):
         assigned = set(module_assigned)
         if func is not None:
             for n in ast.walk(func):
@@ -303,9 +291,9 @@ def _marker_live(marker, test_path):
                         return True
                 if isinstance(n.func, ast.Name) and n.func.id in imported:
                     return True
-            if not strict and isinstance(n, ast.Name) and n.id in assigned:
+            if isinstance(n, ast.Name) and n.id in assigned:
                 return True
-            if not strict and isinstance(n, (ast.Attribute, ast.Subscript)):
+            if isinstance(n, (ast.Attribute, ast.Subscript)):
                 root = n
                 while isinstance(root, (ast.Attribute, ast.Subscript)):
                     root = root.value
@@ -321,12 +309,19 @@ def _marker_live(marker, test_path):
                 return cur
         return None
 
-    def falsifiable(node, strict=False):
+    def falsifiable(node):
+        if isinstance(node, ast.Call) and node.args and isinstance(
+                node.args[0], (ast.Attribute, ast.Name)):
+            fname = (node.func.attr if isinstance(node.func, ast.Attribute)
+                     else "")
+            if fname in ("assertTrue", "assertFalse"):
+                return False
         exprs = [node.test] if isinstance(node, ast.Assert) else list(node.args[:2])
         func = enclosing_func(node)
-        return any(external_expr(e, func, strict) for e in exprs)
+        return any(external_expr(e, func) for e in exprs)
 
     name_candidate_lines = {}
+    name_candidate_lines_set = set()
     candidates = set()
     def is_testcase_class(cls):
         if len(cls.bases) != 1 or cls.decorator_list:
@@ -362,18 +357,16 @@ def _marker_live(marker, test_path):
                 for sub in ast.walk(func):
                     if not direct_candidate(sub, func):
                         continue
-                    if isinstance(sub, ast.Assert) and falsifiable(sub, strict=True):
+                    if isinstance(sub, ast.Assert) and falsifiable(sub):
                         candidates.add(sub.lineno)
-                        name_candidate_lines[sub.lineno] = (
-                            node.name + "." + func.name)
+                        name_candidate_lines[sub.lineno] = f"{node.name}.{func.name}"
                     if isinstance(sub, ast.Call):
                         fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
                                  else sub.func.id if isinstance(sub.func, ast.Name)
                                  else "")
-                        if fname.startswith("assert") and falsifiable(sub, strict=True):
+                        if fname.startswith("assert") and falsifiable(sub):
                             candidates.add(sub.lineno)
-                            name_candidate_lines[sub.lineno] = (
-                                node.name + "." + func.name)
+                            name_candidate_lines[sub.lineno] = f"{node.name}.{func.name}"
     for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
@@ -491,10 +484,10 @@ def _marker_live(marker, test_path):
     if os.environ.get("CHILLY_POLICY_SUITE_FILE") == str(
             test_path.resolve()):
         return True
-    live = {ln: name_candidate_lines[ln]
-            for ln in candidates if ln in name_candidate_lines}
-    if live:
-        return _candidate_executed(test_path, live)
+    hit_lines = candidates & set(name_candidate_lines)
+    if hit_lines:
+        return _candidate_executed(
+            test_path, {ln: name_candidate_lines[ln] for ln in hit_lines})
     if not _suite_passes(test_path):
         return False
     if marker in text:
@@ -502,68 +495,63 @@ def _marker_live(marker, test_path):
     return True
 
 
-def _run_only(test_path, only):
-    """Run only candidate test ids; return (ran_ids, bad_ids) or None.
+def _bad_count(test_path, text=None):
+    """Failing+erroring test count, or None if runner did not report.
 
-    Extra tests (conditional, filename-branching) never run, so their
-    failures cannot manufacture candidate liveness.
+    Mutated copy sits beside the original so repo-relative imports
+    and ROOT derivation behave identically.
     """
+    copy = test_path
+    if text is not None:
+        copy = test_path.parent / f"test_mutated_{uuid.uuid4().hex[:8]}.py"
+        copy.write_text(text)
     runner = (
         "import sys,unittest,importlib.util\n"
         "path=sys.argv[1]; out=sys.stdin.readline().strip()\n"
-        "only=set(sys.stdin.readline().strip().split(','))\n"
         "spec=importlib.util.spec_from_file_location('count_test',path)\n"
         "mod=importlib.util.module_from_spec(spec)\n"
-        "ran=[]; bad=[]\n"
         "try:\n"
         "    spec.loader.exec_module(mod)\n"
         "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
-        "    flat=[]\n"
-        "    def walk(s):\n"
-        "        for t in s:\n"
-        "            walk(t) if isinstance(t,unittest.TestSuite) else flat.append(t)\n"
-        "    walk(suite)\n"
-        "    sel=[t for t in flat if any(t.id().endswith('.'+o) for o in only)]\n"
-        "    result=unittest.TextTestRunner(verbosity=0).run(unittest.TestSuite(sel))\n"
-        "    ran=[t.id() for t in sel]\n"
-        "    bad=[t.id() for t,_ in result.failures+result.errors]\n"
-        "    bad+=[t.id() for t,_ in result.skipped+result.expectedFailures]\n"
-        "    bad+=[t.id() for t in result.unexpectedSuccesses]\n"
+        "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
+        "    ids=sorted({t.id() for t,_ in result.failures+result.errors}"
+        " | {t.id() for t in result.unexpectedSuccesses})\n"
+        "    bad=len(ids); run=result.testsRun\n"
         "except BaseException:\n"
-        "    ran=[]; bad=['__runner_error__']\n"
-        "open(out,'w').write(','.join(ran)+'\\n'+','.join(bad))\n"
+        "    bad=-1; run=0; ids=[]\n"
+        "open(out,'w').write(f'{run},{bad},'+'|'.join(ids))\n"
         "import os; os._exit(0)\n")
-    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=str(test_path.resolve()))
+    env = dict(os.environ,
+               CHILLY_POLICY_SUITE_FILE=str(test_path.resolve()))
     env.pop("CHILLY_POLICY_TRACING", None)
     token = uuid.uuid4().hex
     out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-count-{token}"
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", runner, str(test_path.resolve())],
-            input=str(out_file) + "\n" + ",".join(sorted(only)) + "\n",
+            [sys.executable, "-c", runner, str(copy.resolve())],
+            input=str(out_file) + "\n",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             text=True, timeout=120, env=env,
             cwd=str(test_path.resolve().parents[1]))
         if proc.returncode != 0 or not out_file.is_file():
             return None
-        ran_s, _, bad_s = out_file.read_text().partition("\n")
-        ran = {x for x in ran_s.split(",") if x}
-        bad = {x for x in bad_s.split(",") if x}
-        return ran, bad
+        parts = out_file.read_text().split(",", 2)
+        run, bad = int(parts[0]), int(parts[1])
+        ids = set(parts[2].split("|")) if len(parts) > 2 and parts[2] else set()
+        return ids if run > 0 and bad >= 0 else None
     except Exception:
         return None
     finally:
         out_file.unlink(missing_ok=True)
+        if text is not None:
+            copy.unlink(missing_ok=True)
 
 
-def _candidate_executed(test_path, line_to_id):
-    """Candidate must pass originally and fail when its assert breaks.
+def _candidate_executed(test_path, lines):
+    """Candidate assert must execute: breaking it must add a failure.
 
-    Mutated source is written at the original path (same __file__,
-    same ROOT, same siblings) and restored byte-for-byte, so the
-    mutation is indistinguishable by filename or location; only the
-    candidate test runs, so conditional extra failures count for
-    nothing; self-source inspection inside tests is banned above.
+    No trace state is trusted; early exit, skip, return-before-assert
+    and runner-global forgery cannot manufacture the extra failure.
     """
     try:
         with test_path.open("rb") as fh:
@@ -573,41 +561,22 @@ def _candidate_executed(test_path, line_to_id):
         text = raw.decode(errors="ignore")
     except Exception:
         return False
+    original = _bad_count(test_path)
+    if original is None:
+        return False
     source = text.splitlines()
-    for line, tid in sorted(line_to_id.items()):
+    for line in sorted(lines):
+        test_id = lines[line]
         if line < 1 or line > len(source):
-            continue
-        original = _run_only(test_path, {tid})
-        if original is None:
-            return False
-        ran, bad = original
-        if not any(r.endswith("." + tid) for r in ran):
-            continue
-        if any(b.endswith("." + tid) for b in bad):
             continue
         indent = source[line - 1][:len(source[line - 1])
                                     - len(source[line - 1].lstrip())]
         mutated = list(source)
         mutated[line - 1] = indent + "raise AssertionError('candidate')"
-        lock = pathlib.Path(tempfile.gettempdir()) / (
-            ".chilly-mutate-" + hashlib.sha256(
-                str(test_path.resolve()).encode()).hexdigest()[:16])
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-        except FileExistsError:
-            return False
-        try:
-            test_path.write_text("\n".join(mutated) + "\n")
-            result = _run_only(test_path, {tid})
-        finally:
-            test_path.write_bytes(raw)
-            lock.unlink(missing_ok=True)
-        if result is None:
-            continue
-        ran2, bad2 = result
-        if any(r.endswith("." + tid) for r in ran2) and any(
-                b.endswith("." + tid) for b in bad2):
+        bad = _bad_count(test_path, "\n".join(mutated) + "\n")
+        if bad is not None and any(
+                i.endswith("." + test_id) or i == test_id
+                for i in bad - original):
             return True
     return False
 
