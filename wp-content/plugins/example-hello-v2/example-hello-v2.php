@@ -718,7 +718,7 @@ function chilly_parity_pages(): void {
 		$existing = get_page_by_path( $slug );
 		if ( $existing instanceof WP_Post ) { $ids[ $slug ] = $existing->ID; continue; }
 		$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => $slug, 'post_title' => $page[0], 'post_content' => $page[1] ) );
-		if ( is_int( $id ) && $id > 0 ) { $ids[ $slug ] = $id; }
+		if ( $id > 0 ) { $ids[ $slug ] = $id; }
 	}
 	if ( count( $ids ) === count( $pages ) ) { update_option( 'chilly_parity_pages_v1', $ids ); }
 }
@@ -759,7 +759,7 @@ function chilly_support_ticket(): void {
 		set_transient( $rate_key, $count + 1, HOUR_IN_SECONDS );
 		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
 	}
-	if ( is_int( $ticket_id ) && $ticket_id > 0 ) {
+	if ( $ticket_id > 0 ) {
 		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id ) );
 	} else {
 		wp_safe_redirect( home_url( '/support/?support=rejected' ) );
