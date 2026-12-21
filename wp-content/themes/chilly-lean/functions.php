@@ -385,7 +385,6 @@ function chilly_lean_cart_checkout_panel( string $content ): string {
 add_filter( 'the_content', 'chilly_lean_cart_checkout_panel' );
 /** Let the dry-run checkout summary render even though the Woo cart is empty. */
 function chilly_lean_dryrun_checkout_no_redirect( bool $redirect ): bool {
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display flag only.
 	return isset( $_GET['chilly-dry-run'] ) ? false : $redirect;
 }
 add_filter( 'woocommerce_checkout_redirect_empty_cart', 'chilly_lean_dryrun_checkout_no_redirect' );
