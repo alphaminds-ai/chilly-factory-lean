@@ -27,3 +27,5 @@
 - Story20 email-code/social-disabled/reseller/affiliate/wallet Done: PR #53 merge 54b85bd, reviewer PASS 7902265818, security PASS 7902270175 exact head 5a0dac9, main CI 50733275335, staging re-dispatch 50733555822 deploy+smoke success (first smoke login marker null from stale cache).
 - Story21 QA run 50733958483: TOTAL 156 PASS 112 FAIL 44. Root causes DEF-008 draft privacy page 404, DEF-009 stale LiteSpeed coming-soon cache on shop/destination. Fix in this story; unknown never PASS.
 - Remaining parity gaps plainly: social provider credentials/OAuth, AI chatbot key (guided links only now), payment/provisioning dry-run, multisite reseller storefronts, daily catalogue live refresh, analytics IDs, controlled paid order. Tokens/human minutes unknown, never invented.
+
+- Story21 PR #54 policy-approved label applied; CI rerun after label.
