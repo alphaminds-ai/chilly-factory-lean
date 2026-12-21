@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
+import uuid
 import sys
 import pathlib
 import re
@@ -89,52 +91,76 @@ _TRACE_CACHE = {}
 
 
 def _executed_lines(test_path):
-    """Run the named test file under unittest + line tracing.
+    """Lines executed inside passing discoverable tests.
 
-    Class-complete liveness: a marker counts only if its assertion
-    line actually executes in a discoverable, unskipped test that
-    passes. Dead branches, swallowed asserts (statically rejected
-    below), helpers, plain classes and async tests never execute.
-    Recursion guard: tracing the same file falls back to static
-    candidates; the outer trace still verifies execution.
+    Trace returns over a temp file (stdout forgery/atexit ignored),
+    subprocess returncode and per-test success honoured. Recursion
+    guard needs a token file created by the parent, not env alone.
     """
     key = str(test_path.resolve())
-    cache_key = key + ":" + hashlib.sha256(
-        test_path.read_bytes()).hexdigest()
+    with test_path.open("rb") as fh:
+        raw = fh.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        return set()
+    cache_key = key + ":" + hashlib.sha256(raw).hexdigest()
     if cache_key in _TRACE_CACHE:
         return _TRACE_CACHE[cache_key]
-    if os.environ.get("CHILLY_POLICY_TRACING") == key:
-        return None  # static fallback, outer trace verifies
+    guard = os.environ.get("CHILLY_POLICY_TRACING", "")
+    if guard.startswith(key + ":"):
+        token = guard.rsplit(":", 1)[-1]
+        token_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-trace-{token}"
+        if token_file.is_file():
+            return None
+    token = uuid.uuid4().hex
+    token_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-trace-{token}"
+    token_file.write_text(key)
+    out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-trace-out-{token}"
     runner = (
-        "import json,sys,unittest,importlib.util\n"
-        "path=sys.argv[1]\n"
+        "import sys,unittest,importlib.util\n"
+        "path,out=sys.argv[1],sys.argv[2]\n"
         "spec=importlib.util.spec_from_file_location('traced_test',path)\n"
         "mod=importlib.util.module_from_spec(spec)\n"
-        "lines=set()\n"
+        "state={'test':None,'lines':{}}\n"
         "def tracer(frame,event,arg):\n"
-        "    if frame.f_code.co_filename==path and event=='line':\n"
-        "        lines.add(frame.f_lineno)\n"
+        "    if frame.f_code.co_filename==path and event=='line' and state['test']:\n"
+        "        state['lines'].setdefault(state['test'],set()).add(frame.f_lineno)\n"
         "    return tracer\n"
+        "class R(unittest.TextTestResult):\n"
+        "    def startTest(self,t):\n"
+        "        state['test']=t.id(); super().startTest(t)\n"
+        "    def stopTest(self,t):\n"
+        "        state['test']=None; super().stopTest(t)\n"
         "sys.settrace(tracer)\n"
         "try:\n"
         "    spec.loader.exec_module(mod)\n"
         "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
-        "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
-        "    ok=result.wasSuccessful() and result.testsRun>0\n"
+        "    result=unittest.TextTestRunner(verbosity=0,resultclass=R).run(suite)\n"
+        "    bad={t.id() for t,_ in result.failures+result.errors}\n"
+        "    bad|={t.id() for t,_ in result.skipped}\n"
+        "    lines=sorted({ln for tid,ls in state['lines'].items() if tid not in bad for ln in ls})\n"
+        "    ok=result.testsRun>0\n"
         "except Exception:\n"
-        "    ok=False\n"
+        "    lines=[]; ok=False\n"
         "finally:\n"
         "    sys.settrace(None)\n"
-        "print(json.dumps({'ok':ok,'lines':sorted(lines)}))\n")
-    env = dict(os.environ, CHILLY_POLICY_TRACING=key)
+        "open(out,'w').write(('1' if ok else '0')+'\\n'+','.join(map(str,lines)))\n")
+    env = dict(os.environ, CHILLY_POLICY_TRACING=f"{key}:{token}")
     try:
-        out = subprocess.run([sys.executable, "-c", runner, key],
-                             capture_output=True, text=True, timeout=120,
-                             env=env, cwd=str(test_path.resolve().parents[1]))
-        data = json.loads(out.stdout.strip().splitlines()[-1])
-        result = set(data["lines"])
+        proc = subprocess.run([sys.executable, "-c", runner, key,
+                               str(out_file)], capture_output=True,
+                              text=True, timeout=120, env=env,
+                              cwd=str(test_path.resolve().parents[1]))
+        if proc.returncode != 0 or not out_file.is_file():
+            result = set()
+        else:
+            head, _, rest = out_file.read_text().partition("\n")
+            result = ({int(x) for x in rest.split(",") if x}
+                      if head == "1" else set())
     except Exception:
         result = set()
+    finally:
+        token_file.unlink(missing_ok=True)
+        out_file.unlink(missing_ok=True)
     _TRACE_CACHE[cache_key] = result
     return result
 
@@ -142,7 +168,11 @@ def _executed_lines(test_path):
 def _marker_live(marker, test_path):
     """Marker on an executed, non-tautological assertion line."""
     try:
-        text = test_path.read_text(errors="ignore")
+        with test_path.open("rb") as fh:
+            raw = fh.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            return False
+        text = raw.decode(errors="ignore")
         tree = ast.parse(text)
     except (OSError, SyntaxError):
         return False
@@ -157,12 +187,9 @@ def _marker_live(marker, test_path):
         cur = node
         while cur in parents:
             cur = parents[cur]
-            if isinstance(cur, ast.Try) and any(
-                    h.type is None or "AssertionError" in ast.dump(h.type)
-                    or "Exception" in ast.dump(h.type)
-                    for h in cur.handlers):
+            if isinstance(cur, ast.Try) and cur.handlers:
                 return True
-            if isinstance(cur, ast.With) and "suppress" in ast.dump(cur):
+            if isinstance(cur, ast.With):
                 return True
             if isinstance(cur, ast.Try) and any(
                     isinstance(n, ast.Return)
@@ -179,8 +206,15 @@ def _marker_live(marker, test_path):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
                              ast.ClassDef)) and marker in node.name:
             for sub in ast.walk(node):
-                if isinstance(sub, (ast.Assert, ast.Call)):
+                if isinstance(sub, ast.Assert) and not isinstance(
+                        sub.test, ast.Constant):
                     candidates.add(sub.lineno)
+                if isinstance(sub, ast.Call):
+                    fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
+                             else sub.func.id if isinstance(sub.func, ast.Name)
+                             else "")
+                    if fname.startswith("assert"):
+                        candidates.add(sub.lineno)
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
                 continue
@@ -214,13 +248,68 @@ def _marker_live(marker, test_path):
         if isinstance(node, ast.For):
             if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
                    and marker in n.value for n in ast.walk(node.iter)):
-                if any(isinstance(n, (ast.Assert, ast.Call))
-                       for n in ast.walk(node)) and not swallowed(node):
+                def _is_assert(n):
+                    if isinstance(n, ast.Assert):
+                        return not isinstance(n.test, ast.Constant)
+                    if isinstance(n, ast.Call):
+                        f = (n.func.attr if isinstance(n.func, ast.Attribute)
+                             else n.func.id if isinstance(n.func, ast.Name)
+                             else "")
+                        return f.startswith("assert")
+                    return False
+                if any(_is_assert(n) for n in ast.walk(node)) \
+                        and not swallowed(node):
                     candidates.add(node.lineno)
+    def bad_candidate(node):
+        cur = node
+        while cur in parents:
+            cur = parents[cur]
+            if isinstance(cur, (ast.IfExp, ast.Lambda, ast.BoolOp)):
+                return True
+            if isinstance(cur, (ast.If, ast.While)) and isinstance(
+                    cur.test, ast.Constant) and not cur.test.value:
+                return True
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if cur.decorator_list:
+                    return True
+            if isinstance(cur, ast.ClassDef):
+                if any(isinstance(n, ast.FunctionDef)
+                       and n.name.startswith("assert") for n in cur.body):
+                    return True
+        return False
+
+    def tautology(node):
+        if isinstance(node, ast.Assert):
+            t = node.test
+            if isinstance(t, (ast.BoolOp, ast.IfExp)):
+                return True
+            if isinstance(t, ast.Compare):
+                if any(isinstance(c, (ast.List, ast.Tuple, ast.Set))
+                       and any(const_str(e) is not None
+                               and marker in const_str(e) for e in c.elts)
+                       for c in t.comparators):
+                    return True
+            if isinstance(t, ast.Call) and getattr(t.func, "id", "") in ("all", "any"):
+                return True
+        if isinstance(node, ast.Call) and len(node.args) >= 2:
+            if ast.dump(node.args[0]) == ast.dump(node.args[1]):
+                return True
+            container = node.args[1]
+            if isinstance(container, (ast.List, ast.Tuple, ast.Set)) and any(
+                    const_str(e) is not None and marker in const_str(e)
+                    for e in container.elts):
+                return True
+        return False
+
+    bad_lines = {n.lineno for n in ast.walk(tree)
+                 if isinstance(n, (ast.Assert, ast.Call))
+                 and (bad_candidate(n) or tautology(n))}
+    candidates -= bad_lines
     source_lines = text.splitlines()
     candidates = {ln for ln in candidates
                   if not source_lines[ln - 1].lstrip().startswith(
-                      ("def ", "async def ", "class "))}
+                      ("def ", "async def ", "class "))
+                  and ";" not in source_lines[ln - 1]}
     if not candidates:
         return False
     executed = _executed_lines(test_path)
