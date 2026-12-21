@@ -499,9 +499,9 @@ function chilly_lean_compatibility_page(): void {
 		. esc_html__( 'Phone compatibility check', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
 	wp_head();
 	echo '</head><body>';
-	echo do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' ); // phpcs:ignore WordPress.Security.EscapeOutput
-	echo '<main class="chilly-section">' . chilly_lean_compatibility() . '</main>'; // phpcs:ignore WordPress.Security.EscapeOutput
-	echo do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' ); // phpcs:ignore WordPress.Security.EscapeOutput
+	echo do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	echo '<main class="chilly-section">' . chilly_lean_compatibility() . '</main>';
+	echo do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
 	wp_footer();
 	echo '</body></html>';
 	exit;
