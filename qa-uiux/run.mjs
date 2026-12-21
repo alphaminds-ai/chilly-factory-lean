@@ -587,6 +587,49 @@ for (const view of views) {
       && accepted.choice === "accepted" && /accepted/.test(accepted.status) && reopened,
       JSON.stringify({ cookiePage, accepted, reopened }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-cookies.png` });
+    // STORY 62: help search on existing /support/ page.
+    r = await go("/support/");
+    const help0 = await page.evaluate(() => ({
+      marker: document.querySelector("[data-help-search]")?.dataset || null,
+      topics: [...document.querySelectorAll("[data-help-topic]")].filter(li => !li.hidden).length,
+      hrefs: [...document.querySelectorAll("[data-help-topic] a")].map(a => a.getAttribute("href") || ""),
+      count: document.querySelector("[data-help-count]")?.textContent || "",
+      live: document.querySelector("[data-help-count]")?.getAttribute("aria-live") || "",
+      label: !!document.querySelector('label[for="chilly-help-input"]'),
+      inputH: document.querySelector(".chilly-help-input")?.getBoundingClientRect().height || 0,
+      form: !!document.querySelector("#chilly-support-form form"),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    await page.fill(".chilly-help-input", "refund"); await page.waitForTimeout(300);
+    const help1 = await page.evaluate(() => ({
+      shown: [...document.querySelectorAll("[data-help-topic]")].filter(li => !li.hidden)
+        .map(li => li.querySelector("a")?.getAttribute("href") || ""),
+      count: document.querySelector("[data-help-count]")?.textContent || "",
+      clearVisible: !document.querySelector("[data-help-clear]")?.hidden }));
+    await page.fill(".chilly-help-input", "zzzznope"); await page.waitForTimeout(300);
+    const help2 = await page.evaluate(() => ({
+      shown: [...document.querySelectorAll("[data-help-topic]")].filter(li => !li.hidden).length,
+      emptyVisible: !document.querySelector("[data-help-empty]")?.hidden,
+      emptyText: document.querySelector("[data-help-empty]")?.innerText || "",
+      emptyHref: document.querySelector("[data-help-empty] a")?.getAttribute("href") || "" }));
+    await page.click("[data-help-clear]"); await page.waitForTimeout(300);
+    const help3 = await page.evaluate(() => ({
+      shown: [...document.querySelectorAll("[data-help-topic]")].filter(li => !li.hidden).length,
+      value: document.querySelector(".chilly-help-input")?.value ?? "missing",
+      focused: document.activeElement?.id || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("help-search", view.name, r.status() < 400 && help0.marker?.helpSearch === "live"
+      && help0.topics >= 9 && help0.hrefs.every(h => { try { return new URL(h, BASE).origin === new URL(BASE).origin; } catch { return false; } })
+      && /help topics/.test(help0.count) && help0.live === "polite" && help0.label
+      && help0.inputH >= 44 && help0.form && help0.overflow <= 1 && help0.theme === view.scheme
+      && help1.shown.length >= 1 && help1.shown.every(h => h.includes("refund"))
+      && /1 help topic/.test(help1.count) && help1.clearVisible
+      && help2.shown === 0 && help2.emptyVisible && /No help topic matches/.test(help2.emptyText)
+      && help2.emptyHref.includes("/support/#chilly-support-form")
+      && help3.shown === help0.topics && help3.value === "" && help3.focused === "chilly-help-input"
+      && help3.overflow <= 1,
+      JSON.stringify({ help0, help1, help2, help3 }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
