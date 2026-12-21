@@ -660,6 +660,21 @@ for (const view of views) {
       && help3.overflow <= 1,
       JSON.stringify({ help0, help1, help2, help3 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
+    // STORY 64: logged-out account pages show login, never a delete form.
+    // No real account is created or deleted in QA.
+    const delPages = [];
+    for (const path of ["/wallet/", "/my-account/"]) {
+      r = await go(path);
+      delPages.push({ path, status: r.status(), ...(await page.evaluate(() => ({
+        text: document.body.innerText,
+        deleteForm: !!document.querySelector("[data-delete-account-form]"),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") }))) });
+    }
+    rec("delete-account", view.name, delPages.every(d => d.status < 400 && /login/i.test(d.text)
+      && !d.deleteForm && d.overflow <= 1 && d.theme === view.scheme),
+      JSON.stringify(delPages.map(d => ({ ...d, text: d.text.slice(0, 80) }))).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-delete-account.png` });
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
