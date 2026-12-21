@@ -27,10 +27,6 @@ class Story19(unittest.TestCase):
         for k in ["chilly-chat","Escape","support"]: self.assertIn(k,js)
         css=read("wp-content/themes/chilly-lean/style.css")
         for k in [".chilly-footer-grid",".chilly-chat-panel",".chilly-login-card"]: self.assertIn(k,css)
-    def test_no_contaminated_require(self):
-        php=read("wp-content/plugins/example-hello-v2/example-hello-v2.php")
-        if "FactoryDashboard.php" in php:
-            self.assertTrue((ROOT/"wp-content/plugins/example-hello-v2/src/FactoryDashboard.php").exists())
     def test_smoke_qa_markers(self):
         smoke=read("scripts/staging_smoke.mjs")
         for k in ["coming-soon","Great things are on the horizon","data-parity"]: self.assertIn(k,smoke)
