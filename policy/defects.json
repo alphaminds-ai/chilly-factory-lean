@@ -1,76 +1,83 @@
 {
-  "defects": [
-    {
-      "clause": "visual fidelity computed styles mobile/desktop light/dark",
-      "id": "DEF-001",
-      "marker": "staging_smoke computed-styles",
-      "name": "theme stylesheet not enqueued",
-      "test": "tests/test_story8_theme_fix.py"
-    },
-    {
-      "clause": "page/single templates render post content",
-      "id": "DEF-002",
-      "marker": "qa account-render",
-      "name": "account template missing login form",
-      "test": "tests/test_story17_uiux.py"
-    },
-    {
-      "clause": "published equals total, categories by location code",
-      "id": "DEF-003",
-      "marker": "data-catalogue",
-      "name": "catalogue count cap and category collapse",
-      "test": "tests/test_story16_catalogue.py"
-    },
-    {
-      "clause": "anonymous shop/product/destination/search/cart/checkout render real content, never coming-soon",
-      "id": "DEF-004",
-      "marker": "data-parity coming-soon=off",
-      "name": "WooCommerce coming-soon intercepts anonymous store pages",
-      "test": "tests/test_story19_parity.py"
-    },
-    {
-      "clause": "Sohail approves story contract or named batch before build",
-      "id": "DEF-005",
-      "marker": "story contract approval line",
-      "name": "self-approved story sequence",
-      "test": "tests/test_story19_parity.py"
-    },
-    {
-      "clause": "one story per lane, checkpoint counts",
-      "id": "DEF-006",
-      "marker": "metrics per story",
-      "name": "bundled stories long lane no checkpoint",
-      "test": "tests/test_story19_parity.py"
-    },
-    {
-      "id": "DEF-007",
-      "name": "shared local tree contamination require without source",
-      "clause": "every require_once target exists in repo tree; isolated lane worktree",
-      "test": "tests/test_story19_parity.py",
-      "marker": "staging smoke parity + no critical error"
-    },
-    {
-      "id": "DEF-008",
-      "name": "draft privacy page recorded as done, 404 live",
-      "clause": "support/legal pages return 200 published, marker counts published only",
-      "test": "tests/test_story21_parity_qa.py",
-      "marker": "qa privacy-page + data-privacy=publish"
-    },
-    {
-      "id": "DEF-009",
-      "name": "stale LiteSpeed cache served coming-soon after fix",
-      "clause": "staging responses no-cache, one-time purge, anonymous shop renders products",
-      "test": "tests/test_story21_parity_qa.py",
-      "marker": "qa shop-catalogue + destination-page"
-    },
-    {
-      "id": "DEF-010",
-      "name": "wp-admin block broke admin-post handlers",
-      "clause": "frontend roles blocked from wp-admin screens, admin-post handlers reachable with nonce/role",
-      "test": "tests/test_story20_login.py",
-      "marker": "qa login-card + dashboard-wallet"
-    }
-  ],
-  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
-  "version": 1
+ "defects": [
+  {
+   "clause": "visual fidelity computed styles mobile/desktop light/dark",
+   "id": "DEF-001",
+   "marker": "data-theme",
+   "name": "theme stylesheet not enqueued",
+   "test": "tests/test_story8_theme_fix.py"
+  },
+  {
+   "clause": "page/single templates render post content",
+   "id": "DEF-002",
+   "marker": "wp:post-content",
+   "name": "account template missing login form",
+   "test": "tests/test_story17_uiux.py"
+  },
+  {
+   "clause": "published equals total, categories by location code",
+   "id": "DEF-003",
+   "marker": "data-catalogue",
+   "name": "catalogue count cap and category collapse",
+   "test": "tests/test_story16_catalogue.py"
+  },
+  {
+   "clause": "anonymous shop/product/destination/search/cart/checkout render real content, never coming-soon",
+   "id": "DEF-004",
+   "marker": "data-parity",
+   "name": "WooCommerce coming-soon intercepts anonymous store pages",
+   "test": "tests/test_story19_parity.py"
+  },
+  {
+   "clause": "Sohail approves story contract or named batch before build",
+   "id": "DEF-005",
+   "marker": "test_contract_duplicate_gibberish_filename_evasion_fail",
+   "name": "self-approved story sequence",
+   "test": "tests/test_story23_clean_code_gates.py"
+  },
+  {
+   "clause": "one story per lane, checkpoint counts",
+   "id": "DEF-006",
+   "marker": "test_first_pass_deletion_rename_invented_yes_fail",
+   "name": "bundled stories long lane no checkpoint",
+   "test": "tests/test_story23_clean_code_gates.py"
+  },
+  {
+   "clause": "every require_once target exists in repo tree; isolated lane worktree",
+   "id": "DEF-007",
+   "marker": "test_no_contaminated_require",
+   "name": "shared local tree contamination require without source",
+   "test": "tests/test_story19_parity.py"
+  },
+  {
+   "clause": "support/legal pages return 200 published, marker counts published only",
+   "id": "DEF-008",
+   "marker": "privacy-page",
+   "name": "draft privacy page recorded as done, 404 live",
+   "test": "tests/test_story21_parity_qa.py"
+  },
+  {
+   "clause": "staging responses no-cache, one-time purge, anonymous shop renders products",
+   "id": "DEF-009",
+   "marker": "shop-catalogue",
+   "name": "stale LiteSpeed cache served coming-soon after fix",
+   "test": "tests/test_story21_parity_qa.py"
+  },
+  {
+   "clause": "frontend roles blocked from wp-admin screens, admin-post handlers reachable with nonce/role",
+   "id": "DEF-010",
+   "marker": "login-card",
+   "name": "wp-admin block broke admin-post handlers",
+   "test": "tests/test_story20_login.py"
+  },
+  {
+   "clause": "contract completeness visual/data/security/unknown/stale/behavioural checked before build; behavioural+property tests; first-pass measured",
+   "id": "DEF-011",
+   "marker": "ClassEscapesRound2",
+   "name": "reviewer keeps finding defects builder contract missed",
+   "test": "tests/test_story23_clean_code_gates.py"
+  }
+ ],
+ "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS. Register only grows.",
+ "version": 2
 }
