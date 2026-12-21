@@ -18,7 +18,7 @@ class Story19(unittest.TestCase):
         self.assertIn("defects.json",gate)
     def test_footer_support_chatbot_seo(self):
         footer=read("wp-content/themes/chilly-lean/parts/footer.html")
-        for k in ["/support/","/privacy-policy/","/terms/","/refund-policy/","/my-account/","Help centre"]:
+        for k in ["/support/","/privacy-policy/","/terms/","/refund-policy/","/my-account/","Help centre","Partner"]:
             self.assertIn(k,footer)
         php=read("wp-content/plugins/example-hello-v2/example-hello-v2.php")
         for k in ["chilly_support","chilly_chatbot","chilly_seo_meta","wp_insert_post","check_admin_referer","honeypot","noindex"]:

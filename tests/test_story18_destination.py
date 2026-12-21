@@ -30,4 +30,8 @@ class Story18(unittest.TestCase):
                   "destination-fineprint","destination-selection-price",
                   "destination-checkout-dryrun","destination-tap-targets"]:
             self.assertIn(k,run)
+    def test_coming_soon_disabled_test2_only(self):
+        php=(ROOT/"wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
+        self.assertIn("woocommerce_coming_soon",php)
+        self.assertIn("chilly_catalogue_host_ok",php)
 if __name__=="__main__": unittest.main()

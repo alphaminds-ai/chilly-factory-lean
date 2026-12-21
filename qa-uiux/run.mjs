@@ -167,11 +167,12 @@ for (const view of views) {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         userField: !!document.querySelector('input[name="username"], input#username'),
         passField: !!document.querySelector('input[name="password"], input#password, input[type="password"]'),
-        marker: document.querySelector("[data-checkout-dry-run]")?.dataset || null,
+        marker: document.querySelector("[data-checkout-dry-run]")?.dataset || null, chat: !!document.querySelector(".chilly-chat-btn"),
         url: location.pathname,
       }));
       let ok = r.status() < 400 && re.test(d.text) && d.overflow <= 1;
       if (label === "account") ok = ok && d.userField && d.passField;
+      if (label === "checkout" || label === "cart") ok = ok && !d.chat;
       if (label === "checkout") ok = ok && d.marker && d.marker.state === "dry_run_complete" && d.marker.balance === d.marker.ledger && (/cart is empty/i.test(d.text) || /billing/i.test(d.text));
       rec(`${label}-render`, view.name, ok, `status=${r.status()} url=${d.url} user=${d.userField} pass=${d.passField} marker=${JSON.stringify(d.marker)} overflow=${d.overflow}`);
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });

@@ -169,7 +169,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-checkout-btn{min-height:48px;border-radius:999px;border:0;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:not-allowed;opacity:.75}
 .chilly-dryrun-note{color:var(--chilly-muted)}
 /* Story 19 footer/support/chatbot/login */
-.chilly-footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:28px;max-width:1200px;margin:0 auto}
+.chilly-footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:28px;max-width:1200px;margin:0 auto}
 .chilly-footer-grid nav{display:grid;gap:10px;align-content:start}
 .chilly-footer-grid nav a{text-decoration:none;font-weight:600;min-height:48px;display:flex;align-items:center}
 .chilly-footer-grid h3{margin:0}

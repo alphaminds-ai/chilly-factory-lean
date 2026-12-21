@@ -726,9 +726,11 @@ add_action( 'init', 'chilly_parity_pages', 60 );
 
 /** Support form: nonce, honeypot, private ticket, no email-sent claim. */
 function chilly_support_shortcode(): string {
-	$sent = isset( $_GET['support'] ) && 'received' === sanitize_text_field( wp_unslash( $_GET['support'] ) );
+	$state = isset( $_GET['support'] ) ? sanitize_text_field( wp_unslash( $_GET['support'] ) ) : '';
+	$ticket = isset( $_GET['ticket'] ) ? absint( wp_unslash( $_GET['ticket'] ) ) : 0;
 	$html = '<section class="chilly-card chilly-support"><h2>Support</h2>';
-	if ( $sent ) { $html .= '<p role="status">Ticket received. Keep your ticket reference from the confirmation page.</p>'; }
+	if ( 'received' === $state && $ticket > 0 ) { $html .= '<p role="status">Ticket received. Reference: ' . esc_html( (string) $ticket ) . '.</p>'; }
+	if ( 'rejected' === $state ) { $html .= '<p role="alert">Ticket not accepted. Check the form and try again later.</p>'; }
 	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
 		. wp_nonce_field( 'chilly_support', '_wpnonce', true, false )
 		. '<input type="hidden" name="action" value="chilly_support_ticket" />'
@@ -752,11 +754,16 @@ function chilly_support_ticket(): void {
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate_key = 'chilly_support_rate_' . md5( $ip . '|' . $email );
 	$count = (int) get_transient( $rate_key );
+	$ticket_id = 0;
 	if ( '' === $honeypot && is_email( $email ) && '' !== $message && $count < 5 ) {
 		set_transient( $rate_key, $count + 1, HOUR_IN_SECONDS );
-		wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
+		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
 	}
-	wp_safe_redirect( home_url( '/support/?support=received' ) );
+	if ( is_int( $ticket_id ) && $ticket_id > 0 ) {
+		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id ) );
+	} else {
+		wp_safe_redirect( home_url( '/support/?support=rejected' ) );
+	}
 	exit;
 }
 add_action( 'admin_post_nopriv_chilly_support_ticket', 'chilly_support_ticket' );
@@ -764,6 +771,7 @@ add_action( 'admin_post_chilly_support_ticket', 'chilly_support_ticket' );
 
 /** Guided help chatbot widget; deterministic, not AI, no order data. */
 function chilly_chatbot(): void {
+	if ( function_exists( 'is_cart' ) && ( is_cart() || is_checkout() ) ) { return; } // Never cover checkout controls.
 	echo '<div class="chilly-chat"><button type="button" class="chilly-chat-btn" aria-expanded="false" aria-controls="chilly-chat-panel">Help</button>'
 		. '<section id="chilly-chat-panel" class="chilly-chat-panel" hidden aria-label="Guided help assistant">'
 		. '<header><strong>Help assistant</strong><span>Guided links, not AI</span>'
