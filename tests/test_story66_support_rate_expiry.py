@@ -82,18 +82,24 @@ class Story66(unittest.TestCase):
         # Corrupt value goes over the limit in the same atomic update.
         self.assertIn("CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END", BLOCK)
         # Unknown storage is over the limit, never a free pass.
-        self.assertIn("null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value )", BLOCK)
+        self.assertIn("null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value )", BLOCK)
         self.assertIn("{ return 6; }", BLOCK)
         self.assertNotIn("(int) $wpdb->get_var", BLOCK)
         # Write failures fail closed (same pattern as SEC73-1): each write
         # result and last_error checked before SELECT can clear last_error
         # and read back a stale under-limit count.
         self.assertIn("$inserted = $wpdb->query(", BLOCK)
-        self.assertIn("false === $inserted || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertIn("false === $inserted || '' !== chilly_db_last_error()", BLOCK)
         self.assertIn("$updated = $wpdb->query(", BLOCK)
-        self.assertIn("false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertIn("false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error()", BLOCK)
         self.assertLess(BLOCK.index("false === $inserted"), BLOCK.index("UPDATE {$wpdb->options}"))
         self.assertLess(BLOCK.index("false === $updated"), BLOCK.index("SELECT option_value"))
+        # Typed accessor, no PHPStan ignore (CI 50888509320): PHPStan
+        # narrows $wpdb->last_error to '' after the first check, so the
+        # counters read it fresh through a string-returning helper.
+        self.assertIn("function chilly_db_last_error(): string {", P)
+        self.assertIn("return (string) $wpdb->last_error;", P)
+        self.assertEqual(BLOCK.count("chilly_db_last_error()"), 3)
     def test_contract_and_defect(self):
         for marker in ["DEF-026", "issue #95", "WP-Cron", "100", "fail closed",
                        "chilly_rate_", "QA clause: none added"]:
