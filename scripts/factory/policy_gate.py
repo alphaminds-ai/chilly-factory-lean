@@ -247,13 +247,24 @@ def _marker_live(marker, test_path):
                               else [n.target])))
         or (isinstance(n, ast.ImportFrom) and any(
             a.name in ("_exit", "exit", "eval", "exec", "compile",
-                       "getattr", "setattr", "skipTest", "SkipTest")
+                       "getattr", "setattr", "skipTest", "SkipTest",
+                       "argv", "environ", "getenv", "mock", "patch")
             for a in n.names))
         or (isinstance(n, ast.Import) and any(
-            a.name.split(".")[0] == "inspect" for a in n.names))
+            a.name.split(".")[0] in ("inspect", "mock")
+            or a.name == "unittest.mock" for a in n.names))
+        or (isinstance(n, ast.ClassDef) and any(
+            isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            and any(isinstance(t, ast.Name) and (
+                t.id.startswith("assert") or t.id in
+                ("fail", "__getattribute__", "__setattr__"))
+                for t in (stmt.targets if isinstance(stmt, ast.Assign)
+                          else [stmt.target]))
+            for stmt in n.body))
         or (isinstance(n, ast.Attribute) and n.attr in
             ("getsource", "currentframe", "getframeinfo", "argv",
-             "environ", "getenv"))
+             "environ", "getenv", "__setattr__", "__getattribute__",
+             "__delattr__"))
         or (isinstance(n, ast.Call) and any(
             isinstance(x, ast.Name) and x.id == "__file__"
             for x in ast.walk(n))
@@ -266,6 +277,14 @@ def _marker_live(marker, test_path):
                                "compile"))
         for n in ast.walk(tree))
 
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and any(
+                isinstance(n, ast.Name) and n.id == "__file__"
+                for n in ast.walk(stmt.value)) and not any(
+                isinstance(n, ast.Attribute)
+                and n.attr in ("parents", "parent")
+                for n in ast.walk(stmt.value)):
+            banned_shapes = True
     if any(isinstance(n, ast.Name) and n.id == "__file__"
            for fn in ast.walk(tree)
            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
