@@ -70,7 +70,9 @@ echo "derive OK";
     def test_reconcile_stale_importing_idempotent(self):
         rec = PLUGIN.split("function chilly_catalogue_reconcile")[1].split("add_action")[0]
         self.assertIn("chilly_catalogue_host_ok()", rec)  # test2 only
-        self.assertIn("array( 'importing', 'complete' )", rec)
+        # Story 71: decision moved to pure reconcileAction (promote/demote/none).
+        self.assertIn("reconcileAction(", rec)
+        self.assertIn("'promote-complete'", rec)
         self.assertIn("'incomplete'", rec)
         self.assertIn("$d['reason']", rec)
         # Only a stale lock is cleared; active import untouched.
@@ -115,7 +117,7 @@ echo "derive OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-3:], ["DEF-028", "DEF-029", "DEF-030"])
+        self.assertEqual(ids[-4:], ["DEF-028", "DEF-029", "DEF-030", "DEF-031"])
         d30 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-030"]
         self.assertEqual([d["test"] for d in d30],
                          ["tests/test_story70_catalogue_state.py"])
