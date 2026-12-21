@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Playwright UI/UX functional gate test2
+        timeout-minutes: 18
         run: |
           npm install --no-save playwright@1.49.0
           node qa-uiux/run.mjs

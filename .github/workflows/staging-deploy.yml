@@ -6,6 +6,8 @@ name: Staging Deploy (test2 only)
   push:
     branches: [main]
   workflow_dispatch:
+# Serialize: newer deploy queues, never cancels running smoke (Story 69;
+# cancelled runs 50853760811/50855242420/50858566247 were job timeouts).
 concurrency:
   group: staging-deploy-test2
   cancel-in-progress: false
@@ -17,7 +19,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       deployed: ${{ steps.gate.outputs.deployed }}
     steps:
@@ -58,6 +60,7 @@ jobs:
           printf '%s' "$GITHUB_SHA" > wp-content/plugins/example-hello-v2/data/deployed-head.txt
       - name: FTPS upload wp-content plugins and chilly-lean theme to test2
         if: steps.gate.outputs.deployed == 'true'
+        timeout-minutes: 8
         env:
           TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
           TEST2_FTP_USERNAME: ${{ secrets.TEST2_FTP_USERNAME }}
@@ -100,6 +103,7 @@ jobs:
           PY
       - name: Story 58 one-time deploy-ensure factory dashboard page
         if: steps.gate.outputs.deployed == 'true'
+        timeout-minutes: 6
         env:
           TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
           TEST2_FTP_USERNAME: ${{ secrets.TEST2_FTP_USERNAME }}
@@ -108,35 +112,56 @@ jobs:
           TEST2_URL: ${{ secrets.TEST2_URL }}
         run: |
           python3 - <<'PY'
-          import ftplib, http.client, io, os, posixpath, secrets
+          import ftplib, http.client, io, os, posixpath, secrets, time
           from urllib.parse import urlparse
-          # Fresh 256-bit value lives only in this step's memory: never
-          # printed, never in repo/outputs/env files/URL/smoke job.
-          value = secrets.token_hex(32)
+          # Story 69: bounded retry, transient 429/5xx/timeout only
+          # (50841200328/50853297444 failed on one 500). Token is
+          # single-use (consumed before ensure): every attempt mints
+          # and uploads a fresh 256-bit value; old is consumed, expired
+          # or overwritten and deleted. Never printed or saved.
+          TRANSIENT = {429, 500, 502, 503, 504}
           base = os.environ["TEST2_FTP_SERVER_DIR"].strip("/")
           remote = posixpath.join(base, "wp-content/plugins/"
               "example-hello-v2/data/deploy-ensure-token.txt")
-          ftp = ftplib.FTP_TLS(os.environ["TEST2_FTP_HOST"], timeout=60)
-          ftp.login(os.environ["TEST2_FTP_USERNAME"],
-                    os.environ["TEST2_FTP_PASSWORD"])
-          ftp.prot_p()
-          ftp.storbinary(f"STOR {remote}", io.BytesIO(value.encode()))
-          try:
-              url = urlparse(os.environ["TEST2_URL"])
-              if url.scheme != "https" or url.hostname != "test2.blackbyte.net":
-                  raise SystemExit("deploy-ensure target refused")
-              conn = http.client.HTTPSConnection(url.hostname, timeout=30)
-              conn.request("POST", url.path or "/", body=b"",
-                  headers={"X-Chilly-Deploy-Ensure": value})
-              resp = conn.getresponse(); body = resp.read().decode()
-              conn.close()
-              print(f"deploy-ensure status={resp.status} body={body}")
-              if resp.status != 200 or '"ready"' not in body:
-                  raise SystemExit("factory dashboard page not ready after deploy-ensure")
-          finally:
-              try: ftp.delete(remote)  # consumed already, or failure cleanup
-              except ftplib.all_errors: pass
-              ftp.quit()
+          url = urlparse(os.environ["TEST2_URL"])
+          if url.scheme != "https" or url.hostname != "test2.blackbyte.net":
+              raise SystemExit("deploy-ensure target refused")
+          for attempt in range(1, 5):
+              value = secrets.token_hex(32)
+              ftp = ftplib.FTP_TLS(os.environ["TEST2_FTP_HOST"], timeout=60)
+              try:
+                  ftp.login(os.environ["TEST2_FTP_USERNAME"],
+                            os.environ["TEST2_FTP_PASSWORD"])
+                  ftp.prot_p()
+                  ftp.storbinary(f"STOR {remote}", io.BytesIO(value.encode()))
+                  try:
+                      conn = http.client.HTTPSConnection(url.hostname, timeout=30)
+                      conn.request("POST", url.path or "/", body=b"",
+                          headers={"X-Chilly-Deploy-Ensure": value})
+                      resp = conn.getresponse(); body = resp.read().decode()
+                      conn.close()
+                  except (OSError, http.client.HTTPException) as exc:
+                      if attempt == 4:
+                          raise SystemExit(f"deploy-ensure unreachable: {exc}")
+                      print(f"deploy-ensure transient {type(exc).__name__} attempt={attempt}")
+                  else:
+                      print(f"deploy-ensure status={resp.status} attempt={attempt} "
+                            f"body={body[:120]!r}")
+                      if resp.status == 200 and '"ready"' in body:
+                          break
+                      if resp.status == 200:
+                          # Assertion failure, not transient: never retry.
+                          raise SystemExit("factory dashboard page not ready after deploy-ensure")
+                      if resp.status not in TRANSIENT or attempt == 4:
+                          raise SystemExit("factory dashboard page not ready after deploy-ensure")
+              finally:
+                  try: ftp.delete(remote)  # consumed, expired, or cleanup
+                  except ftplib.all_errors: pass
+                  try: ftp.quit()
+                  except ftplib.all_errors: pass
+              backoff = 10 * 2 ** (attempt - 1)
+              print(f"deploy-ensure retry in {backoff}s")
+              time.sleep(backoff)
           PY
   smoke:
     needs: deploy
@@ -150,6 +175,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Playwright smoke test2 (mobile/desktop, light/dark)
+        timeout-minutes: 8
         env:
           TEST2_URL: ${{ secrets.TEST2_URL }}
         run: |
