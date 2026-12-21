@@ -9,10 +9,36 @@ function chilly_lean_setup(): void {
 	register_block_pattern_category( 'chilly', array( 'label' => __( 'Chilly', 'chilly-lean' ) ) );
 }
 add_action( 'after_setup_theme', 'chilly_lean_setup' );
+/**
+ * Cache-bust version for theme assets (DEF-009 stale-cache class).
+ * The static theme Version never changes across deploys, so CDNs,
+ * LiteSpeed and browsers kept serving the previous style.css (smoke
+ * run 50782091372: deployed pill markup, radius 0 from stale CSS).
+ * Version by the newest filemtime across the enqueued style/scripts
+ * so any asset change yields a new ?ver= URL; fall back to the theme
+ * Version only when no asset file can be stat'ed.
+ */
+function chilly_lean_asset_version(): string {
+	$theme_version = (string) wp_get_theme()->get( 'Version' );
+	$latest        = 0;
+	foreach ( array( 'style.css', 'assets/theme-toggle.js', 'assets/chatbot.js', 'assets/search-header.js', 'assets/destination.js' ) as $relative ) {
+		$path = get_theme_file_path( $relative );
+		if ( is_file( $path ) ) {
+			$mtime = filemtime( $path );
+			if ( false !== $mtime && $mtime > $latest ) {
+				$latest = $mtime;
+			}
+		}
+	}
+	if ( 0 === $latest ) {
+		return $theme_version;
+	}
+	return '' !== $theme_version ? $theme_version . '.' . $latest : (string) $latest;
+}
 /** Story 8: block themes do NOT auto-load style.css on the frontend.
  * Enqueue it (after plugin token styles) plus the theme toggle script. */
 function chilly_lean_assets(): void {
-	$version = (string) wp_get_theme()->get( 'Version' );
+	$version = chilly_lean_asset_version();
 	wp_enqueue_style( 'chilly-lean', get_stylesheet_uri(), array(), $version );
 	wp_enqueue_script(
 		'chilly-lean-toggle',
