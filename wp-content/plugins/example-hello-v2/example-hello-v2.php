@@ -1001,7 +1001,7 @@ function chilly_affiliate_attribution(): void {
 	if ( is_user_logged_in() && isset( $_COOKIE['chilly_ref'] ) ) {
 		$raw = sanitize_text_field( wp_unslash( $_COOKIE['chilly_ref'] ) );
 		$parts = explode( '.', $raw, 2 );
-		if ( wp_get_current_user()->user_login === ( $parts[0] ?? '' ) ) {
+		if ( wp_get_current_user()->user_login === ( $parts[0] ) ) {
 			setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
 			return;
 		}
