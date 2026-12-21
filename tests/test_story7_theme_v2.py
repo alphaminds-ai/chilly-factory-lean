@@ -34,7 +34,8 @@ class ThemeV2(unittest.TestCase):
   self.assertIsNotNone(m)
   hero=(T/"patterns/hero-search.php").read_text()
   self.assertNotIn("chilly-card",hero)
-  self.assertIn("[chilly_destination_search]",hero)  # Story53 dropdown search
+  self.assertIn("chilly_lean_search_form()",hero)  # Story53 search-render: wp:html echo, not wp:shortcode
+  self.assertNotIn("wp:shortcode",hero)
  def test_sections_and_native_blocks(self):
   for p in ["patterns/hero-search.php","patterns/destinations.php","patterns/regions.php","patterns/steps-faq.php","patterns/why-cta.php","templates/front-page.html","templates/404.html"]:
    self.assertTrue((T/p).exists(),p)
