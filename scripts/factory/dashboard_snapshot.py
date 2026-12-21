@@ -44,16 +44,30 @@ def parse_guardrails(text):
         "live": find(r"live\s+parked", "parked"),
     }
 
+_APPROVAL_RECORD = re.compile(
+    r"(?i)^\s{0,3}(?:[-*]\s+)?(?:approved(?:\s+batch)?|approval)\s*:\s*"
+    r"(?:approved\s+by\s+|by\s+)?Sohail\b")
+_APPROVAL_NEGATED = re.compile(
+    r"(?i)\b(?:has\s+not\s+approved|have\s+not\s+approved|not\s+approved|"
+    r"not\s+given|no\s+approval|approval\s+(?:is\s+)?pending|"
+    r"pending\s+approval|awaiting\s+(?:Sohail\s+)?approval|"
+    r"must\s+be\s+approved|not\s+yet\s+approved|yet\s+to\s+approve|"
+    r"did\s+not\s+approve|never\s+approved|"
+    r"approval\s+(?:withheld|denied|required)|hasn'?t\s+approved)\b")
+
 def parse_story_file(name, text):
     """Story 25: parse approval/risk strictly from the story file text.
-    Only an approval line naming Sohail counts; evidence text such as
-    "policy-approved label required" never counts as approval."""
+    Only an explicit approval record line anchored at line start counts
+    ("Approval: Sohail ...", "Approved: Sohail ...",
+    "Approved batch: Sohail ..."). Design/evidence text such as
+    "DESIGN-REQUIREMENTS.md approved by Sohail", and negated, pending
+    or required forms, never count as Sohail approval."""
     m = re.match(r"STORY-(\d+)-(.+)\.md$", name or "")
     title = next((ln.lstrip("# ").strip() for ln in (text or "").splitlines()
                   if ln.startswith("#")), name or UNKNOWN)
-    approved = bool(re.search(
-        r"(?im)^(approved( batch)?|approval)\b[^\n]*\bSohail\b"
-        r"|approved by Sohail", text or ""))
+    approved = any(_APPROVAL_RECORD.match(ln)
+                   and not _APPROVAL_NEGATED.search(ln)
+                   for ln in (text or "").splitlines())
     risk_m = re.search(r"(?im)^risk[: ]+\s*(high|standard)\b", text or "")
     return {"story": int(m.group(1)) if m else None,
             "slug": f"story-{m.group(1)}-{m.group(2)}" if m else UNKNOWN,
@@ -70,10 +84,10 @@ def _matches(record, story_no):
 def approval_queue(stories, prs, issues, metrics):
     """Story 25: derive queue states from real records only.
     Any missing source -> items None (unknown, never empty/pass)."""
-    if stories is None or prs is None or issues is None:
+    if stories is None or prs is None or issues is None or metrics is None:
         return {"items": None, "awaiting": None,
-                "trace": ["unknown: story/issue/PR source unavailable"]}
-    metric_slugs = {str(m.get("story", "")) for m in metrics} if metrics else set()
+                "trace": ["unknown: story/issue/PR/metrics source unavailable"]}
+    metric_slugs = {str(m.get("story", "")) for m in metrics}
     items = []
     for s in stories:
         if isinstance(s, str):  # filename only: approval/risk unknown
@@ -234,7 +248,7 @@ def fetch_github():
         issues = gh_api("issues?state=open&per_page=30")
         runs = gh_api("actions/runs?per_page=20")
         return (
-            [{"number": p["number"], "title": p["title"], "sha": p["head"]["sha"][:7],
+            [{"number": p["number"], "title": p["title"], "sha": p["head"]["sha"],
               "head": p["head"]["ref"], "state": p["state"], "url": p["html_url"],
               "labels": [l["name"] for l in p.get("labels", [])]}
              for p in prs] if isinstance(prs, list) else None,
@@ -248,6 +262,20 @@ def fetch_github():
              for r in runs.get("workflow_runs", [])] if isinstance(runs, dict) else None,
             (os.environ.get("GITHUB_SHA") or "")[:7] or None)
     prs, issues, runs = gh_helper("pr-list"), gh_helper("issue-list"), gh_helper("runs", "--per-page", "20")
+    if isinstance(prs, list):
+        # Helper pr-list truncates sha to 7 chars and omits labels; the
+        # exact-head flag must carry the full 40-char head, so enrich
+        # each PR from pr-view (full sha + labels). If that fails the
+        # exact head is unknown, never the truncated prefix.
+        enriched = []
+        for p in prs:
+            view = gh_helper("pr-view", str(p.get("number")))
+            if isinstance(view, dict) and view.get("sha"):
+                p = {**p, "sha": view["sha"], "labels": view.get("labels")}
+            else:
+                p = {**p, "sha": UNKNOWN}
+            enriched.append(p)
+        prs = enriched
     commits = gh_helper("commits", "--per-page", "1")
     head = None
     if isinstance(commits, list) and commits:
