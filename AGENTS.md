@@ -23,6 +23,8 @@ Done = merged plus deployed plus smoke. skipped deploy is not Done.
 Unknown never PASS. Green auto-approve ON (Sohail 2026-12-21):
 green CI + reviewer PASS + security PASS on exact head = policy
 label/merge/deploy without asking; red/failed = repair/dead-letter.
+Exception: money, live, secrets or big decisions are never
+auto-approved; they come to Sohail.
 Dry-run ON: no provisioning/payment.
 Version 1 paused/untouched. Live parked.
 
