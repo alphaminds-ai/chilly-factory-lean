@@ -212,11 +212,9 @@ function chilly_factory_dashboard_slug_occupied(): ?bool {
 			'suppress_filters'    => true,
 		)
 	);
-	if ( ! is_array( $found ) ) { return null; }
 	foreach ( $found as $occupant ) {
-		if ( is_object( $occupant )
-			&& in_array( $occupant->post_type ?? '', array( 'page', 'attachment' ), true )
-			&& 'factory-dashboard' === ( $occupant->post_name ?? '' ) ) {
+		if ( in_array( $occupant->post_type, array( 'page', 'attachment' ), true )
+			&& 'factory-dashboard' === $occupant->post_name ) {
 			return true;
 		}
 	}
@@ -260,15 +258,15 @@ function chilly_factory_dashboard_page(): void {
 				'post_content' => '[chilly_factory_dashboard]',
 			)
 		);
-		if ( ! is_int( $inserted ) || $inserted <= 0 ) { return; }
+		if ( $inserted <= 0 ) { return; }
 		// Verify the inserted post really got the exact slug. If an
 		// occupant raced in and WordPress suffixed it (-2, -3...),
 		// remove only that stray page just created here; the occupant
 		// then blocks every later insert, so nothing accumulates.
 		$created = get_post( $inserted );
 		if ( is_object( $created ) && ! chilly_factory_dashboard_is_page( $created )
-			&& 'page' === ( $created->post_type ?? '' )
-			&& str_starts_with( (string) ( $created->post_name ?? '' ), 'factory-dashboard-' )
+			&& 'page' === $created->post_type
+			&& str_starts_with( $created->post_name, 'factory-dashboard-' )
 			&& function_exists( 'wp_delete_post' ) ) {
 			wp_delete_post( $inserted, true );
 		}
