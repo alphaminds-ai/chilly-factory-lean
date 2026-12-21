@@ -244,6 +244,13 @@ def _marker_live(marker, test_path):
         or (isinstance(n, ast.Assign) and any(
             isinstance(t, ast.Attribute) for t in n.targets)
             and isinstance(n.value, ast.Lambda))
+        or (isinstance(n, ast.ImportFrom) and any(
+            a.name in ("_exit", "exit", "eval", "exec", "compile",
+                       "getattr", "setattr", "skipTest", "SkipTest")
+            for a in n.names))
+        or (isinstance(n, ast.Assign) and isinstance(n.value, ast.Name)
+            and n.value.id in ("getattr", "setattr", "eval", "exec",
+                               "compile"))
         for n in ast.walk(tree))
 
     module_assigned = {t.id for n in tree.body
@@ -481,7 +488,7 @@ def _candidate_executed(test_path, lines):
     key = str(test_path.resolve())
     runner = (
         "import sys,unittest,importlib.util\n"
-        "path=sys.argv[1]; want={int(x) for x in sys.argv[2].split(',')}\n"
+        "path=sys.argv[1]; want={int(x) for x in sys.argv[2].split(',')}; out=sys.stdin.readline().strip()\n"
         "spec=importlib.util.spec_from_file_location('exec_test',path)\n"
         "mod=importlib.util.module_from_spec(spec)\n"
         "state={'test':None,'lines':{}}\n"
@@ -507,19 +514,26 @@ def _candidate_executed(test_path, lines):
         "    ok=False\n"
         "finally:\n"
         "    sys.settrace(None)\n"
+        "open(out,'w').write('hit' if ok else 'miss')\n"
         "import os; os._exit(0 if ok else 3)\n")
     env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key)
     env.pop("CHILLY_POLICY_TRACING", None)
+    token = uuid.uuid4().hex
+    out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-hit-{token}"
     try:
         proc = subprocess.run(
             [sys.executable, "-c", runner, key,
              ",".join(str(x) for x in sorted(lines))],
+            input=str(out_file) + "\n",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=120, env=env,
+            text=True, timeout=120, env=env,
             cwd=str(test_path.resolve().parents[1]))
-        return proc.returncode == 0
+        return (proc.returncode == 0 and out_file.is_file()
+                and out_file.read_text() == "hit")
     except Exception:
         return False
+    finally:
+        out_file.unlink(missing_ok=True)
 
 
 def _suite_passes(test_path):
