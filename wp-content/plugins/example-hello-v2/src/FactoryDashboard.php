@@ -146,6 +146,10 @@ add_shortcode( 'chilly_factory_dashboard', 'chilly_factory_dashboard' );
 
 /** Ensure private admin page exists on test2 (idempotent, slug-checked). */
 function chilly_factory_dashboard_page(): void {
+	$host = isset( $_SERVER['HTTP_HOST'] ) ? (string) $_SERVER['HTTP_HOST'] : '';
+	if ( 'test2.blackbyte.net' !== $host || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
 	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' ) ) {
 		return;
 	}
