@@ -493,15 +493,21 @@ function chilly_lean_compatibility_page(): void {
 	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
 		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
 	if ( 'compatibility' !== $path ) { return; }
+	// Render the parts before wp_head(): rendering enqueues block
+	// script modules (navigation imports @wordpress/interactivity),
+	// and wp_head prints the import map for modules enqueued by
+	// then. Rendering after wp_head left the module unresolvable.
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
 	status_header( 200 );
 	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
 		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
 		. esc_html__( 'Phone compatibility check', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
 	wp_head();
 	echo '</head><body>';
-	echo do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	echo $header;
 	echo '<main class="chilly-section">' . chilly_lean_compatibility() . '</main>';
-	echo do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	echo $footer;
 	wp_footer();
 	echo '</body></html>';
 	exit;
