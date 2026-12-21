@@ -27,7 +27,7 @@ def png_dimensions(data):
         return None  # screenshot file cap; decompression-bomb guard
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return None
-    pos, dims, idat, seen_iend, seen_plte = 8, None, b"", False, False
+    pos, dims, idat, seen_iend, seen_plte, seen_idat = 8, None, b"", False, False, False
     while pos + 8 <= len(data):
         (length,) = struct.unpack(">I", data[pos:pos + 4])
         kind, payload = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
@@ -49,10 +49,15 @@ def png_dimensions(data):
                 return None
             dims = (w, h, depth, colour)
         elif kind == b"PLTE":
+            if seen_idat or length % 3 or length == 0:
+                return None
             seen_plte = True
         elif kind == b"IDAT":
+            seen_idat = True
             idat += payload
         elif kind == b"IEND":
+            if length != 0:
+                return None
             seen_iend = pos + 12 + length == len(data)
             break
         pos += 12 + length
@@ -60,15 +65,21 @@ def png_dimensions(data):
         return None
     w, h, depth, colour = dims
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
-    if channels is None or (colour == 3 and not seen_plte):
+    valid_depth = {0: (8, 16), 2: (8, 16), 3: (8,), 4: (8, 16), 6: (8, 16)}
+    if channels is None or depth not in valid_depth[colour]:
+        return None
+    if colour == 3 and not seen_plte:
         return None
     expected = h * (1 + w * channels * depth // 8)
     if expected > 64 * 1024 * 1024:
         return None
     try:
-        raw = zlib.decompressobj().decompress(idat, expected + 1)
+        obj = zlib.decompressobj()
+        raw = obj.decompress(idat, expected + 1)
     except zlib.error:
         return None
+    if not obj.eof or obj.unused_data:
+        return None  # truncated Adler-32 or trailing garbage
     if len(raw) != expected:
         return None
     stride = 1 + w * channels * depth // 8
