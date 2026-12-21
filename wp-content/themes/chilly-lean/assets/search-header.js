@@ -29,7 +29,7 @@
     var dict = I18N[language] || {};
     document.documentElement.lang = language;
     document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.querySelectorAll(".chilly-header a, .chilly-hero h1, .chilly-eyebrow, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
+    document.querySelectorAll(".chilly-header a:not(.chilly-cart-link), .chilly-hero h1, .chilly-eyebrow, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
       if (!el.dataset.chillySource) el.dataset.chillySource = el.textContent.trim();
       var src = el.dataset.chillySource;
       el.textContent = dict[src] || src;
