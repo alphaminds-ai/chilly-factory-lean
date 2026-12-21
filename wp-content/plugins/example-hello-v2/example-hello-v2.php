@@ -832,3 +832,9 @@ add_action( 'wp_footer', 'chilly_parity_marker', 31 );
 
 /** Story 22 factory dashboard (admin-only). */
 require_once __DIR__ . '/src/FactoryDashboard.php';
+
+/** Belt and braces: exclude test2 from coming-soon regardless of option state. */
+function chilly_coming_soon_exclude_test2( bool $excluded ): bool {
+	return chilly_catalogue_host_ok() ? true : $excluded;
+}
+add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2' );
