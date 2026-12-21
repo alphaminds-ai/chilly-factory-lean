@@ -76,6 +76,20 @@
       "clause": "destination page shows live plan rows with price, QA counts rows or links",
       "test": "tests/test_story21_parity_qa.py",
       "marker": "qa destination-page + destination-plan-rows"
+    },
+    {
+      "id": "DEF-019",
+      "name": "missing snapshot source keys could render fresh; empty source head and near-future time passed",
+      "clause": "all expected source keys present and ok, non-empty source head, future snapshot time stale/unknown never fresh",
+      "test": "tests/test_story24_dashboard_admin.py",
+      "marker": "data-stale data-source-status"
+    },
+    {
+      "id": "DEF-020",
+      "name": "attachment/post/trash object with dashboard slug could be treated as private dashboard page",
+      "clause": "exact page type, slug, private status and shortcode required; wrong-type/trash slug never ready and never updated",
+      "test": "tests/test_story24_dashboard_admin.py",
+      "marker": "data-factory-dashboard-page"
     }
   ],
   "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
