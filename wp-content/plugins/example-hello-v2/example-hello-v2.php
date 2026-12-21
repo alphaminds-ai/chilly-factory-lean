@@ -1217,13 +1217,22 @@ function chilly_delete_account_state( int $user_id ): array {
 		if ( '' !== (string) $wpdb->last_error || null === $count ) { $unknown = true; } else { $records += (int) $count; }
 	}
 	if ( function_exists( 'wc_get_orders' ) ) {
-		$woo = wc_get_orders( array( 'customer_id' => $user_id, 'limit' => 1, 'return' => 'ids' ) );
-		if ( is_wp_error( $woo ) || ! is_array( $woo ) ) { $unknown = true; } else { $records += count( $woo ); }
+		$owner = get_userdata( $user_id );
+		if ( false === $owner ) { $unknown = true; }
+		try {
+			foreach ( array( array( 'customer_id' => $user_id ), array( 'billing_email' => false === $owner ? '' : $owner->user_email ) ) as $query ) {
+				$woo = wc_get_orders( $query + array( 'limit' => 1, 'return' => 'ids', 'status' => 'any' ) );
+				if ( is_wp_error( $woo ) || ! is_array( $woo ) ) { $unknown = true; } else { $records += count( $woo ); }
+			}
+		} catch ( Throwable $e ) { $unknown = true; }
 	} elseif ( class_exists( 'WooCommerce' ) ) { $unknown = true; }
 	$markup = get_user_meta( $user_id, 'chilly_markup_percent', true );
 	if ( ! is_scalar( $markup ) ) { $unknown = true; } elseif ( '' !== (string) $markup && '0' !== (string) $markup ) { $records++; }
 	$posts = get_posts( array( 'author' => $user_id, 'post_type' => 'any', 'post_status' => 'any', 'fields' => 'ids', 'posts_per_page' => 1 ) );
+	if ( '' !== (string) $wpdb->last_error ) { $unknown = true; }
 	$records += count( $posts );
+	$comments = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d", $user_id ) );
+	if ( '' !== (string) $wpdb->last_error || null === $comments ) { $unknown = true; } else { $records += (int) $comments; }
 	return array( 'balance_cents' => $unknown ? null : (int) $balance, 'records' => $unknown ? null : $records, 'unknown' => $unknown );
 }
 function chilly_delete_account_eligible( WP_User $user ): bool {
@@ -1265,19 +1274,31 @@ function chilly_delete_account_handle(): void {
 	if ( ! chilly_catalogue_host_ok() || 'POST' !== $method || ! is_user_logged_in() ) { wp_safe_redirect( home_url( '/wallet/' ) ); exit; }
 	$user = wp_get_current_user();
 	$state = chilly_delete_account_state( $user->ID );
-	$decision = chilly_delete_account_decision( array(
+	// DEF-026: raw confirm, never sanitized before the strict comparison;
+	// padded, tagged or array input must fail closed, not be cleaned to DELETE.
+	$input = array(
 		'logged_in' => true, 'can_manage' => current_user_can( 'manage_options' ),
 		'is_admin' => is_super_admin( $user->ID ) || in_array( 'administrator', $user->roles, true ),
 		'eligible_role' => chilly_delete_account_eligible( $user ),
-		'confirm' => isset( $_POST['delete_confirm'] ) && is_string( $_POST['delete_confirm'] ) ? sanitize_text_field( wp_unslash( $_POST['delete_confirm'] ) ) : '',
-		'understand' => isset( $_POST['delete_understand'] ) && is_string( $_POST['delete_understand'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['delete_understand'] ) ),
-	) + $state );
+		'confirm' => isset( $_POST['delete_confirm'] ) ? wp_unslash( $_POST['delete_confirm'] ) : '',
+		'understand' => isset( $_POST['delete_understand'] ) && '1' === wp_unslash( $_POST['delete_understand'] ),
+	);
+	$decision = chilly_delete_account_decision( $input + $state );
 	if ( 'ok' !== $decision ) { wp_safe_redirect( home_url( '/wallet/?delete-account=' . $decision ) ); exit; }
+	// Fresh balance/record check immediately before deletion (same request).
+	$decision = chilly_delete_account_decision( $input + chilly_delete_account_state( $user->ID ) );
+	if ( 'ok' !== $decision ) { wp_safe_redirect( home_url( '/wallet/?delete-account=' . $decision ) ); exit; }
+	delete_transient( 'chilly_code_' . md5( strtolower( $user->user_email ) ) ); // Pending email code must not resurrect the account.
+	WP_Session_Tokens::get_instance( $user->ID )->destroy_all(); // Every session, not only this browser.
 	require_once ABSPATH . 'wp-admin/includes/user.php';
 	if ( true !== wp_delete_user( $user->ID ) ) { wp_safe_redirect( home_url( '/wallet/?delete-account=failed' ) ); exit; }
+	global $wpdb;
+	$wpdb->delete( $wpdb->prefix . 'chilly_wallets', array( 'user_id' => $user->ID ) ); // Zero-balance wallet row must not orphan.
 	wp_destroy_current_session();
 	wp_clear_auth_cookie();
-	setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+	foreach ( array( 'chilly_ref', 'chilly_cookie_consent' ) as $cookie ) {
+		setcookie( $cookie, '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+	}
 	wp_safe_redirect( home_url( '/?account-deleted=1' ) );
 	exit;
 }
