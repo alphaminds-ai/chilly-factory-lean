@@ -5,10 +5,11 @@ require_once __DIR__ . '/Result.php';
 
 /** Catalogue sync state; unknown is never complete. */
 enum CatalogueState: string {
-	case Pending   = 'pending';
-	case Importing = 'importing';
-	case Complete  = 'complete';
-	case Failed    = 'failed';
+	case Pending    = 'pending';
+	case Importing  = 'importing';
+	case Complete   = 'complete';
+	case Failed     = 'failed';
+	case Incomplete = 'incomplete';
 }
 
 /**
@@ -199,5 +200,50 @@ final class EsimAccessCatalogue {
 	 */
 	public static function sign( string $timestamp, string $requestId, string $accessCode, string $body, string $secret ): string {
 		return hash_hmac( 'sha256', $timestamp . $requestId . $accessCode . $body, $secret );
+	}
+
+	/**
+	 * Story 70: derive catalogue state truthfully. Complete only when
+	 * the import finished flag is set AND live counts are consistent
+	 * (published equals total, destinations present, categories cover
+	 * destinations). A stale importing record (no active lock) is
+	 * honest incomplete with a reason, never complete and never
+	 * importing forever. Unknown never renders complete.
+	 *
+	 * @return array{state: string, reason: string, finished: bool}
+	 */
+	public static function deriveState( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active ): array {
+		$incomplete = static fn( string $reason ): array => array( 'state' => CatalogueState::Incomplete->value, 'reason' => $reason, 'finished' => false );
+		if ( $total <= 0 ) {
+			return array( 'state' => 'unknown', 'reason' => 'missing-total', 'finished' => false );
+		}
+		if ( $published < 0 || $destinations < 0 || $categories < 0 ) {
+			return $incomplete( 'invalid-counts' );
+		}
+		if ( CatalogueState::Importing->value === $stored_state && $lock_active ) {
+			return array( 'state' => CatalogueState::Importing->value, 'reason' => 'importing', 'finished' => false );
+		}
+		if ( CatalogueState::Failed->value === $stored_state ) {
+			return array( 'state' => CatalogueState::Failed->value, 'reason' => 'import-failed', 'finished' => false );
+		}
+		if ( $published < $total ) {
+			return $incomplete( 'published-below-total' );
+		}
+		if ( $published > $total ) {
+			return $incomplete( 'published-exceeds-total' );
+		}
+		if ( $destinations <= 0 ) {
+			return $incomplete( 'destinations-missing' );
+		}
+		if ( $categories < $destinations ) {
+			return $incomplete( 'categories-below-destinations' );
+		}
+		if ( CatalogueState::Complete->value !== $stored_state || ! $finished ) {
+			// Counts agree but no finished import proved it (stale
+			// importing, legacy record, or demoted state): a verifying
+			// re-sync must finish before complete may render.
+			return $incomplete( 'import-not-finished' );
+		}
+		return array( 'state' => CatalogueState::Complete->value, 'reason' => 'ok', 'finished' => true );
 	}
 }
