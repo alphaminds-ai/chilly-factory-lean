@@ -462,6 +462,34 @@ for (const view of views) {
       rec(label, view.name, r.status() < 400 && re.test(d.text) && d.overflow <= 1, `status=${r.status()} overflow=${d.overflow} ` + d.text.slice(0,80));
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
     }
+    // STORY 57: compatibility check page + header/footer/destination links
+    r = await go("/compatibility/");
+    const compat = await page.evaluate(() => ({
+      text: document.body.innerText,
+      marker: document.querySelector("[data-compatibility-check]")?.dataset || null,
+      headerLink: [...document.querySelectorAll(".chilly-header a")].some(a => (a.getAttribute("href") || "").includes("/compatibility/")),
+      footerLink: [...document.querySelectorAll(".chilly-footer a")].some(a => (a.getAttribute("href") || "").includes("/compatibility/")),
+      inputs: document.querySelectorAll("[data-compatibility-check] form, [data-compatibility-check] input").length,
+      ctaH: document.querySelector(".chilly-compat-cta")?.getBoundingClientRect().height || 0,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme"),
+    }));
+    let destCompatLink = false;
+    if (firstCategory) {
+      await go(new URL(firstCategory, BASE).pathname);
+      destCompatLink = await page.evaluate(() => [...document.querySelectorAll(".chilly-destination a")]
+        .some(a => (a.getAttribute("href") || "").includes("/compatibility/")));
+      await go("/compatibility/");
+    }
+    rec("data-compatibility-check-live", view.name,
+      r.status() < 400 && compat.marker?.compatibilityCheck === "live"
+      && /carrier-unlocked/i.test(compat.text) && compat.text.includes("*#06#")
+      && /EID/.test(compat.text) && /check the manufacturer/i.test(compat.text)
+      && /cannot check your exact phone/i.test(compat.text) && /unknown/i.test(compat.text)
+      && compat.headerLink && compat.footerLink && destCompatLink
+      && compat.inputs === 0 && compat.ctaH >= 48 && compat.overflow <= 1 && compat.theme === view.scheme,
+      `status=${r.status()} header=${compat.headerLink} footer=${compat.footerLink} dest=${destCompatLink} inputs=${compat.inputs} ctaH=${compat.ctaH} overflow=${compat.overflow} theme=${compat.theme}`);
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-compatibility.png` });
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
