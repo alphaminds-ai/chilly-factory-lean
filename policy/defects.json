@@ -31,7 +31,7 @@
   {
    "clause": "Sohail approves story contract or named batch before build",
    "id": "DEF-005",
-   "marker": "Approved: Sohail",
+   "marker": "test_contract_duplicate_gibberish_filename_evasion_fail",
    "name": "self-approved story sequence",
    "test": "tests/test_story23_clean_code_gates.py"
   },
