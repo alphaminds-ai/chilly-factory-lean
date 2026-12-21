@@ -34,12 +34,12 @@ class ThemeV2(unittest.TestCase):
   self.assertIsNotNone(m)
   hero=(T/"patterns/hero-search.php").read_text()
   self.assertNotIn("chilly-card",hero)
-  self.assertIn("Where are you travelling?",hero)
+  self.assertIn("[chilly_destination_search]",hero)  # Story53 dropdown search
  def test_sections_and_native_blocks(self):
   for p in ["patterns/hero-search.php","patterns/destinations.php","patterns/regions.php","patterns/steps-faq.php","patterns/why-cta.php","templates/front-page.html","templates/404.html"]:
    self.assertTrue((T/p).exists(),p)
   s=theme_text()
-  for b in ["wp:group","wp:heading","wp:search","wp:details","wp:navigation","wp:html"]:
+  for b in ["wp:group","wp:heading","wp:shortcode","wp:details","wp:navigation","wp:html"]:
    self.assertIn(b,s)
   self.assertNotIn("elementor",s.lower()); self.assertNotIn("saily",s.lower())
  def test_yellow_cta_black_text(self):
