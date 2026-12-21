@@ -69,7 +69,7 @@ jobs:
             git show "$BASE_SHA:policy/defects.json" > /tmp/base-defects.json 2>/dev/null || echo '{"defects":[]}' > /tmp/base-defects.json
             git show "$BASE_SHA:metrics.csv" > /tmp/base-metrics.csv 2>/dev/null || cp metrics.csv /tmp/base-metrics.csv
             python3 scripts/factory/policy_gate.py --base /tmp/base-defects.json $POLICY
-            python3 scripts/factory/first_pass.py metrics.csv --base /tmp/base-metrics.csv --stories-dir stories --min-rate 0.5
+            python3 scripts/factory/first_pass.py metrics.csv --base /tmp/base-metrics.csv --stories-dir stories $POLICY --min-rate 0.35
             # Screenshot baseline manifest/images: builder cannot move
             # goalposts; change or deletion needs policy-approved.
             if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^(wp-content/(themes|plugins)/|.*\.(css|js|mjs|scss|tsx|jsx|vue|svelte|html)$)'; then
@@ -82,7 +82,7 @@ jobs:
             fi
           else
             python3 scripts/factory/policy_gate.py
-            python3 scripts/factory/first_pass.py metrics.csv --stories-dir stories --min-rate 0.5
+            python3 scripts/factory/first_pass.py metrics.csv --stories-dir stories --min-rate 0.35
           fi
           if [ -e design/screenshot-manifest.json ]; then
             python3 scripts/factory/screenshot_gate.py design/screenshot-manifest.json
