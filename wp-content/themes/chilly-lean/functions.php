@@ -21,7 +21,7 @@ add_action( 'after_setup_theme', 'chilly_lean_setup' );
 function chilly_lean_asset_version(): string {
 	$theme_version = (string) wp_get_theme()->get( 'Version' );
 	$latest        = 0;
-	foreach ( array( 'style.css', 'assets/theme-toggle.js', 'assets/chatbot.js', 'assets/search-header.js', 'assets/destination.js' ) as $relative ) {
+	foreach ( array( 'style.css', 'assets/theme-toggle.js', 'assets/chatbot.js', 'assets/search-header.js', 'assets/destination.js', 'assets/cookie-consent.js' ) as $relative ) {
 		$path = get_theme_file_path( $relative );
 		if ( is_file( $path ) ) {
 			$mtime = filemtime( $path );
@@ -50,6 +50,7 @@ function chilly_lean_assets(): void {
 	wp_enqueue_script( 'chilly-lean-chatbot', get_theme_file_uri( 'assets/chatbot.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-search-header', get_theme_file_uri( 'assets/search-header.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-destination', get_theme_file_uri( 'assets/destination.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
+	wp_enqueue_script( 'chilly-lean-cookie-consent', get_theme_file_uri( 'assets/cookie-consent.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 }
 add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
 /** Set data-theme before paint: stored choice wins, else system scheme. */
@@ -562,3 +563,60 @@ function chilly_lean_compatibility_page(): void {
 	exit;
 }
 add_action( 'template_redirect', 'chilly_lean_compatibility_page' );
+
+/** Story 60: consent banner, rendered hidden on every page (cache-safe:
+ * the script shows it only when no valid choice cookie exists). */
+function chilly_lean_cookie_banner(): void {
+	$btn = static fn( string $v, string $label ): string => '<button type="button" class="chilly-cookie-btn" data-cookie-choice="' . $v . '">' . esc_html( $label ) . '</button>';
+	echo '<section class="chilly-cookie-banner" data-cookie-consent hidden aria-label="'
+		. esc_attr__( 'Cookie choice', 'chilly-lean' ) . '"><p><strong>'
+		. esc_html__( 'Your cookie choice', 'chilly-lean' ) . '</strong> '
+		. esc_html__( 'We use necessary cookies to run the shop and remember this choice. Optional cookies are off unless you accept. We do not currently use analytics or advertising cookies; the only optional cookie is affiliate attribution.', 'chilly-lean' )
+		. ' <a href="' . esc_url( home_url( '/cookies/' ) ) . '">' . esc_html__( 'Read the cookie page', 'chilly-lean' ) . '</a></p>'
+		. '<div class="chilly-cookie-actions">'
+		. $btn( 'accepted', __( 'Accept optional', 'chilly-lean' ) )
+		. $btn( 'rejected', __( 'Reject optional', 'chilly-lean' ) )
+		. '</div></section>';
+}
+add_action( 'wp_footer', 'chilly_lean_cookie_banner' );
+/** Story 60: cookie page lists only storage this site really uses. */
+function chilly_lean_cookies(): string {
+	$rows = array(
+		array( 'chilly_cookie_consent', __( 'Necessary. Remembers your accept or reject choice for 180 days.', 'chilly-lean' ) ),
+		array( __( 'WordPress login and shop session cookies', 'chilly-lean' ), __( 'Necessary. Set only when you sign in or use the basket, so the shop knows it is you.', 'chilly-lean' ) ),
+		array( 'chilly_ref', __( 'Optional, affiliate attribution for 30 days. Set only after you accept optional cookies and arrive through an affiliate link; rejecting clears it.', 'chilly-lean' ) ),
+		array( 'chilly-theme, chilly-currency, chilly-language, chilly-dryrun-cart', __( 'Functional browser storage on your device, set only by your own choices (theme, currency, language, dry-run basket). Not sent to us as tracking.', 'chilly-lean' ) ),
+	);
+	$html = '<section class="chilly-cookies" data-cookie-page="live"><h1>'
+		. esc_html__( 'Cookies and browser storage', 'chilly-lean' ) . '</h1><p>'
+		. esc_html__( 'No analytics or advertising cookies are currently used, and no optional tracking runs before you accept. If that ever changes, this page will name it first and it will still wait for your acceptance.', 'chilly-lean' )
+		. '</p><p role="status" data-cookie-status></p><div class="chilly-cookie-actions">'
+		. '<button type="button" class="chilly-cookie-btn" data-cookie-choice="accepted">' . esc_html__( 'Accept optional', 'chilly-lean' ) . '</button>'
+		. '<button type="button" class="chilly-cookie-btn" data-cookie-choice="rejected">' . esc_html__( 'Reject optional', 'chilly-lean' ) . '</button></div><ul class="chilly-cookie-list">';
+	foreach ( $rows as $row ) {
+		$html .= '<li><strong>' . esc_html( $row[0] ) . '</strong> — ' . esc_html( $row[1] ) . '</li>';
+	}
+	return $html . '</ul><p><a href="' . esc_url( home_url( '/privacy-policy/' ) ) . '">'
+		. esc_html__( 'Privacy policy', 'chilly-lean' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_cookies', 'chilly_lean_cookies' );
+/** Story 60: serve /cookies/ from the theme, no DB page needed. */
+function chilly_lean_cookies_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'cookies' !== $path ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Cookies', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_lean_cookies() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_cookies_page' );

@@ -57,6 +57,23 @@ for (const view of views) {
     rec("home-priced-fineprint", view.name, /USD \d+\.\d{2}/.test(home.text) && /validity/i.test(home.text), "price+validity in text");
     rec("home-no-invented", view.name, !/190\+|SoftBank|KDDI|5G Ready|Sample Page|V2 Hello/.test(home.text), "no invented/nav leak");
     rec("home-overflow-theme", view.name, home.overflow <= 1 && home.theme === view.scheme && home.toggle, `overflow=${home.overflow} theme=${home.theme} toggle=${home.toggle}`);
+    // STORY 60: fresh visitor banner, equal choice, reject persists.
+    const consent0 = await page.evaluate(() => { const b = document.querySelector("[data-cookie-consent]");
+      const btns = [...document.querySelectorAll("[data-cookie-consent] [data-cookie-choice]")];
+      return { visible: !!b && !b.hidden, labels: btns.map(x => x.textContent.trim()),
+        heights: btns.map(x => Math.round(x.getBoundingClientRect().height)),
+        ref: document.cookie.includes("chilly_ref="), choice: window.chillyConsent?.() ?? "missing",
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+    await page.click('[data-cookie-consent] [data-cookie-choice="rejected"]');
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
+    const consent1 = await page.evaluate(() => ({ hidden: document.querySelector("[data-cookie-consent]")?.hidden,
+      choice: window.chillyConsent?.(), ref: document.cookie.includes("chilly_ref="),
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("cookie-consent", view.name, consent0.visible && consent0.labels.join() === "Accept optional,Reject optional"
+      && consent0.heights.every(h => h >= 48) && Math.abs(consent0.heights[0] - consent0.heights[1]) <= 1
+      && !consent0.ref && consent0.choice === null && consent0.overflow <= 1
+      && consent1.hidden && consent1.choice === "rejected" && !consent1.ref && consent1.theme === view.scheme,
+      JSON.stringify({ consent0, consent1 }));
     rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
     rec("checkout-dryrun-marker", view.name, home.checkout && home.checkout.state === "dry_run_complete" && home.checkout.balance === home.checkout.ledger, JSON.stringify(home.checkout));
     if (!firstProduct && home.productLinks.length) firstProduct = home.productLinks[0];
@@ -509,6 +526,28 @@ for (const view of views) {
       && compat.inputs === 0 && compat.ctaH >= 48 && compat.overflow <= 1 && compat.theme === view.scheme,
       `status=${r.status()} header=${compat.headerLink} footer=${compat.footerLink} dest=${destCompatLink} inputs=${compat.inputs} ctaH=${compat.ctaH} overflow=${compat.overflow} theme=${compat.theme}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-compatibility.png` });
+    // STORY 60: cookie page lists real storage, change choice, footer reopen.
+    r = await go("/cookies/");
+    const cookiePage = await page.evaluate(() => ({ text: document.body.innerText,
+      marker: document.querySelector("[data-cookie-page]")?.dataset || null,
+      status: document.querySelector("[data-cookie-status]")?.textContent || "",
+      footer: [...document.querySelectorAll(".chilly-footer a")].some(a => (a.getAttribute("href") || "").includes("/cookies/")),
+      settings: !!document.querySelector("[data-cookie-settings]"),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    await page.click('[data-cookie-page] [data-cookie-choice="accepted"]'); await page.waitForTimeout(300);
+    const accepted = await page.evaluate(() => ({ choice: window.chillyConsent?.(),
+      status: document.querySelector("[data-cookie-status]")?.textContent || "" }));
+    await page.click("[data-cookie-settings]"); await page.waitForTimeout(300);
+    const reopened = await page.evaluate(() => !document.querySelector("[data-cookie-consent]")?.hidden);
+    await page.click('[data-cookie-consent] [data-cookie-choice="rejected"]');
+    rec("cookie-page", view.name, r.status() < 400 && cookiePage.marker?.cookiePage === "live"
+      && /no analytics or advertising cookies/i.test(cookiePage.text) && cookiePage.text.includes("chilly_ref")
+      && cookiePage.text.includes("chilly_cookie_consent") && /rejected/.test(cookiePage.status)
+      && cookiePage.footer && cookiePage.settings && cookiePage.overflow <= 1 && cookiePage.theme === view.scheme
+      && accepted.choice === "accepted" && /accepted/.test(accepted.status) && reopened,
+      JSON.stringify({ cookiePage, accepted, reopened }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-cookies.png` });
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {

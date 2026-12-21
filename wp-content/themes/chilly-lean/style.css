@@ -316,3 +316,19 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-compat-cta{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:999px;background:#101418;color:var(--chilly-yellow);font-weight:700;text-decoration:none}
 .chilly-compat-link{font-weight:700;color:var(--chilly-text)}
 @media (max-width:640px){.chilly-compat{padding:28px 16px 40px}}
+/* Story 60 cookie consent: equal choices, theme tokens light/dark */
+.chilly-cookie-banner{position:fixed;left:16px;right:16px;bottom:16px;z-index:60;max-width:640px;margin:0 auto;background:var(--chilly-card);color:var(--chilly-text);border:1px solid var(--chilly-line);border-radius:20px;padding:20px;box-sizing:border-box;box-shadow:0 16px 40px rgb(16 20 24/18%)}
+.chilly-cookie-banner[hidden]{display:none}
+.chilly-cookie-banner p{margin:0 0 14px;color:var(--chilly-muted)}
+.chilly-cookie-banner a{color:var(--chilly-text);font-weight:700}
+.chilly-cookie-actions{display:flex;gap:12px;flex-wrap:wrap}
+.chilly-cookie-btn{flex:1 1 160px;min-height:48px;border-radius:999px;border:2px solid var(--chilly-text);background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer;font:inherit;padding:0 20px}
+.chilly-cookie-btn[data-cookie-choice="rejected"]{background:var(--chilly-card);color:var(--chilly-text)}
+.chilly-cookie-settings{min-height:48px;display:flex;align-items:center;background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.chilly-cookies{padding:40px 24px 56px;box-sizing:border-box;max-width:820px}
+.chilly-cookies h1{letter-spacing:-.03em;line-height:1.08;margin:0 0 12px;font-weight:800}
+.chilly-cookies p{color:var(--chilly-muted);line-height:1.6}
+.chilly-cookie-list{display:grid;gap:12px;padding:0;list-style:none;margin:24px 0}
+.chilly-cookie-list li{background:var(--chilly-card);color:var(--chilly-muted);border:1px solid var(--chilly-line);border-radius:16px;padding:16px;overflow-wrap:anywhere}
+.chilly-cookie-list strong{color:var(--chilly-text)}
+@media (max-width:640px){.chilly-cookie-banner{left:12px;right:12px;bottom:12px;padding:16px}.chilly-cookies{padding:28px 16px 40px}}

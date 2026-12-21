@@ -1116,6 +1116,15 @@ add_action( 'admin_post_chilly_email_verify', 'chilly_email_code_verify' );
 /** Affiliate attribution: 30 days, existing affiliate only, no self-referral. */
 function chilly_affiliate_attribution(): void {
 	if ( ! chilly_catalogue_host_ok() ) { return; }
+	// Story 60: no tracking before consent. Attribution is optional:
+	// set chilly_ref only after acceptance, clear it after rejection.
+	$consent = isset( $_COOKIE['chilly_cookie_consent'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['chilly_cookie_consent'] ) ) : '';
+	if ( 'accepted' !== $consent ) {
+		if ( 'rejected' === $consent && isset( $_COOKIE['chilly_ref'] ) ) {
+			setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+		}
+		return;
+	}
 	// Self-referral rejected at consumption/login time too.
 	if ( is_user_logged_in() && isset( $_COOKIE['chilly_ref'] ) ) {
 		$raw = sanitize_text_field( wp_unslash( $_COOKIE['chilly_ref'] ) );
