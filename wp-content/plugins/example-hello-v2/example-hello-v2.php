@@ -1208,7 +1208,11 @@ add_action( 'wp_footer', 'chilly_login_marker', 32 );
  * to verify and act on. Nothing is deleted here.
  */
 
-/** Pure decision: exact confirm, role subset, duplicate, rate. */
+/**
+ * Pure decision: exact confirm, role subset, duplicate, rate.
+ *
+ * @param string[] $roles Current user roles.
+ */
 function chilly_delete_request_decision( bool $logged_in, array $roles, bool $can_manage, mixed $confirm, mixed $understand, bool $already, bool $rate_ok ): string {
 	if ( ! $logged_in ) { return 'logged-out'; }
 	$allowed = array( 'customer', 'chilly_reseller', 'chilly_affiliate' );
@@ -1302,7 +1306,7 @@ function chilly_delete_request_submit(): void {
 		'post_title' => 'Support ticket: Delete account request',
 		'post_content' => "Delete account request. Support to verify identity, records, wallet and orders, then delete or explain the block.\n\nCategory: delete-account\nUser ID: " . $user->ID . "\nContact: " . $user->user_email,
 	), true );
-	if ( is_wp_error( $ticket_id ) || (int) $ticket_id <= 0 ) {
+	if ( is_wp_error( $ticket_id ) ) {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $claim_name, $claim_value ) );
 		wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit;
 	}
