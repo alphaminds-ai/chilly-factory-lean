@@ -118,6 +118,13 @@
    "clause": "add to dry-run cart, clear cart page with totals, checkout summary with pay disabled, no payment/provisioning/order",
    "test": "tests/test_story54_days_toggle_cart.py",
    "marker": "qa add-to-cart-dryrun cart-clear-total checkout-dryrun-summary cart-clear-empties"
+  },
+  {
+   "id": "DEF-019",
+   "name": "unlimited toggle classified by plan name only, daily fair-use plans hidden as fixed",
+   "clause": "unlimited = title says Unlimited or one-day validity with non-empty fair-use meta; one classification drives counts and rows; plain fair-use note near toggle",
+   "test": "tests/test_story55_unlimited_toggle.py",
+   "marker": "qa data-type-toggle-daily-fup-live data-type-toggle-unlimited-live"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

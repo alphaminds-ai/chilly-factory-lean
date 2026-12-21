@@ -246,25 +246,47 @@ for (const view of views) {
     rec("days-clamp-currency", view.name, clampState.hi === "30" && clampState.lo === "1" &&
       (!clampState.hasMulti || clampState.multiHidden === true) && /AED/.test(aedBreak),
       `hi=${clampState.hi} lo=${clampState.lo} multiHidden=${clampState.multiHidden} aed=${aedBreak}`);
-    // Japan has live unlimited plans: positive filter proof there.
-    const japanUrl = await page.evaluate(() => (window.chillyDestinations || []).find(d => d.name === "Japan")?.url || "");
-    if (japanUrl) {
-      await go(new URL(japanUrl, BASE).pathname);
+    // Story 55: Japan proves name-unlimited; United Arab Emirates has
+    // no name-unlimited plan, so its unlimited rows can only come from
+    // one-day + fair-use plans (DEF-019). Counts must match rows.
+    for (const [destName, clause, noNameUnlimited] of [
+      ["Japan", "data-type-toggle-unlimited-live", false],
+      ["United Arab Emirates", "data-type-toggle-daily-fup-live", true],
+    ]) {
+      const destUrl = await page.evaluate((name) =>
+        (window.chillyDestinations || []).find(d => d.name === name)?.url || "", destName);
+      if (!destUrl) { rec(clause, view.name, false, `${destName} destination missing from live index`); continue; }
+      await go(new URL(destUrl, BASE).pathname);
       await page.evaluate(() => {
         const fixed = document.querySelector('.chilly-plan-row[data-plan-type="fixed"] input');
         if (fixed) { fixed.checked = true; fixed.dispatchEvent(new Event("change", { bubbles: true })); }
       });
       await page.click('.chilly-data-toggle-btn[data-filter="unlimited"]'); await page.waitForTimeout(200);
-      const jp = await page.evaluate(() => ({
-        visible: [...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).length,
-        types: [...new Set([...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).map(r => r.dataset.planType))],
-        checkedType: document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.dataset.planType,
-        checkedVisible: !document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.hidden }));
-      rec("data-type-toggle-unlimited-live", view.name, jp.visible >= 1 && jp.types.join() === "unlimited" &&
-        jp.checkedType === "unlimited" && jp.checkedVisible,
-        `japan unlimited visible=${jp.visible} types=${jp.types} checked=${jp.checkedType}`);
+      const st = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll(".chilly-plan-row")];
+        const btnCounts = [...document.querySelectorAll(".chilly-data-toggle-btn")]
+          .map(b => Number((b.textContent.match(/\((\d+)\)/) || [])[1]));
+        return {
+          visible: rows.filter(r => !r.hidden).length,
+          types: [...new Set(rows.filter(r => !r.hidden).map(r => r.dataset.planType))],
+          checkedType: document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.dataset.planType,
+          checkedVisible: !document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.hidden,
+          rows: rows.length,
+          unlimited: rows.filter(r => r.dataset.planType === "unlimited").length,
+          fixed: rows.filter(r => r.dataset.planType === "fixed").length,
+          nameUnlimited: rows.filter(r => /unlimited/i.test(r.querySelector("input")?.dataset.planTitle || "")).length,
+          btnCounts,
+          note: document.querySelector(".chilly-unlimited-note")?.textContent || "",
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      rec(clause, view.name, st.visible >= 1 && st.visible === st.unlimited &&
+        st.types.join() === "unlimited" && st.checkedType === "unlimited" && st.checkedVisible &&
+        st.btnCounts[0] === st.rows && st.btnCounts[1] === st.unlimited && st.btnCounts[2] === st.fixed &&
+        st.unlimited + st.fixed === st.rows && /fair-use speed/.test(st.note) && st.overflow <= 1 &&
+        (!noNameUnlimited || st.nameUnlimited === 0),
+        `${destName} unlimited visible=${st.visible} rows=${st.rows} fixed=${st.fixed} nameUnlimited=${st.nameUnlimited} btns=${st.btnCounts.join("/")} checked=${st.checkedType}`);
       await go(catPath);
-    } else rec("data-type-toggle-unlimited-live", view.name, false, "Japan destination missing from live index");
+    }
     // Add selected one-day plan, 2 days, to dry-run cart.
     await page.evaluate(() => {
       const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
