@@ -57,6 +57,6 @@
    "test": "tests/test_story23_clean_code_gates.py"
   }
  ],
- "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS. Register never shrinks.",
+ "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS. Register only grows.",
  "version": 2
 }
