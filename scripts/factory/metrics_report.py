@@ -7,7 +7,7 @@ file); unbound/invented rows listed, never counted. Totals sum
 measured values only. Blocking enforcement parked (Sohail split).
 """
 from __future__ import annotations
-import argparse, csv, json, math, sys
+import argparse, csv, json, math, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import meter
@@ -15,6 +15,9 @@ import meter
 HEADER = ("story,lead_min,active_min,wait_min,tokens,human_min,"
           "first_pass,rework_rounds,gate_catches,escapes")
 FIELDS = ("lead_min", "tokens", "human_min")
+# Slug is written raw into CSV: strict shape blocks comma/newline
+# injection that could forge extra rows/columns.
+SLUG_RE = re.compile(r"^story-[0-9]+-[a-z0-9-]+$")
 
 def _num(v):
     try:
@@ -66,6 +69,15 @@ def record_row(path, story, start=None, end=None, tokens=None,
                human_min=None, first_pass="unknown", rework=0,
                gate_catches=0, escapes=0):
     """Append one story row; unmeasured stays unknown, never invented."""
+    if not isinstance(story, str) or not SLUG_RE.match(story):
+        raise ValueError(
+            "story slug must match ^story-[0-9]+-[a-z0-9-]+$")
+    for label, v in (("rework", rework), ("gate_catches", gate_catches),
+                     ("escapes", escapes)):
+        # bool is an int subclass; str/float counts are not measured
+        # counts. Reject all three, plus negatives, before any write.
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            raise ValueError(f"{label} must be a non-negative int")
     if first_pass not in ("yes", "no", "unknown"):
         raise ValueError("first_pass must be yes/no/unknown")
     for label, v in (("tokens", tokens), ("human_min", human_min)):
