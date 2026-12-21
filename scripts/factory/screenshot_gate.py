@@ -149,7 +149,12 @@ def main(argv=None):
         print("usage: screenshot_gate.py MANIFEST.json")
         return 2
     path = pathlib.Path(argv[0])
-    errors = check(json.loads(path.read_text()), path.parent)
+    with path.open("rb") as fh:
+        raw = fh.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        print("SCREENSHOT GATE FAIL: manifest over 1 MiB cap")
+        return 1
+    errors = check(json.loads(raw), path.parent)
     for e in errors:
         print(f"SCREENSHOT GATE FAIL: {e}")
     print("screenshot gate PASS" if not errors else "screenshot gate FAIL")
