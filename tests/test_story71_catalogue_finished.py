@@ -194,7 +194,7 @@ echo "guard OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-1], "DEF-031")
+        self.assertEqual(ids[-1], "DEF-032")
         d31 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-031"]
         self.assertEqual([d["test"] for d in d31],
                          ["tests/test_story71_catalogue_finished.py"])
