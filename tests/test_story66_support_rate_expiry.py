@@ -99,6 +99,7 @@ class Story66(unittest.TestCase):
         # counters read it fresh through a string-returning helper.
         self.assertIn("function chilly_db_last_error(): string {", P)
         self.assertIn("return (string) $wpdb->last_error;", P)
+        self.assertIn("@phpstan-impure", P)
         self.assertEqual(BLOCK.count("chilly_db_last_error()"), 3)
     def test_contract_and_defect(self):
         for marker in ["DEF-026", "issue #95", "WP-Cron", "100", "fail closed",
