@@ -24,7 +24,7 @@ def dupes(items):
 
 def check(path, root=None, base_text=None, policy_approved=False, acdsp=False):
     text = pathlib.Path(path).read_text(); root = pathlib.Path(root or ".")
-    errors = gates.contract_errors(text) if acdsp else []
+    errors = gates.contract_errors(text, str(path)) if acdsp else []
     risks = re.findall(r"^Risk:\s*(high|low)\s*$", text, re.M)
     if not risks: return ["missing 'Risk: high|low'"]
     m = re.search(r"^Risk:\s*(high|low)\s*$", text, re.M)
