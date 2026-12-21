@@ -24,8 +24,8 @@ for (const view of views) {
   const ctx = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.scheme });
   const page = await ctx.newPage();
   const errors = [], failed = [];
-  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", m => { if (m.type() === "error") errors.push(`${page.url()} :: ${m.text()}`); });
+  page.on("pageerror", e => errors.push(`${page.url()} :: ${String(e)}`));
   page.on("response", r => { if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
   const go = async (path) => {
     const r = await page.goto(BASE + path, { waitUntil: "domcontentloaded", timeout: 45000 });

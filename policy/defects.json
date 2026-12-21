@@ -146,6 +146,13 @@
    "clause": "deploy ensures private dashboard page via one-time 256-bit token FTPS to protected data dir, HTTPS header, hash_equals, consumed before ensure, 15-minute expiry; wrong/absent/malformed/off-host/non-POST token writes and deletes nothing; replay denied; occupant still blocks; smoke/marker never weakened",
    "test": "tests/test_story58_deploy_ensure.py",
    "marker": "data-factory-dashboard-page=ready + deploy-ensure status=200"
+  },
+  {
+   "id": "DEF-023",
+   "name": "compatibility virtual route rendered header/footer after wp_head, navigation script module missed import map and @wordpress/interactivity failed to resolve in all QA views",
+   "clause": "hand-rolled routes render template parts before wp_head so block script modules enqueue before import map; QA console/page errors name their page; zero console errors, no whitelist",
+   "test": "tests/test_story59_compatibility_console.py",
+   "marker": "qa console-errors data-compatibility-check-live"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
