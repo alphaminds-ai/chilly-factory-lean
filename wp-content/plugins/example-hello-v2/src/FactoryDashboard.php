@@ -259,16 +259,18 @@ function chilly_factory_dashboard_slug_occupied(): ?bool {
 /**
  * Ensure private admin page exists on test2 (idempotent, slug-checked).
  * Repairs a public/draft/shortcode-missing page, preserving content.
- * Admin-triggered only (manage_options, as Story 22): no anonymous
- * write. The page stays private, shortcode admin-only; the marker and
+ * Admin-triggered (manage_options) or Story 58 one-time deploy token:
+ * no anonymous write. The page stays private, shortcode admin-only;
+ * the marker and
  * smoke prove state truthfully and fail if the page is missing.
  * DEF-021: if the exact slug is occupied by a non-exact object
  * (attachment, trash, auto-draft or custom-status page/attachment),
  * insert nothing: no insert loop, no suffixed-page write amplification
  * on every admin init. A human must clear the occupant first.
  */
-function chilly_factory_dashboard_page(): void {
-	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) { return; }
+function chilly_factory_dashboard_page( bool $deploy_authorized = false ): void {
+	if ( ! chilly_factory_dashboard_host_ok()
+		|| ( ! $deploy_authorized && ! current_user_can( 'manage_options' ) ) ) { return; }
 	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' )
 		|| ! function_exists( 'get_posts' ) || ! function_exists( 'get_post' ) ) {
 		return;
@@ -336,24 +338,74 @@ function chilly_factory_dashboard_admin_bar( WP_Admin_Bar $bar ): void {
 }
 add_action( 'admin_bar_menu', 'chilly_factory_dashboard_admin_bar', 90 );
 
+/** Story 24/58 page state: ready only exact private shortcode page.
+ * @return array{0:string,1:bool} State and shortcode presence. */
+function chilly_factory_dashboard_page_state(): array {
+	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
+	$is_page = chilly_factory_dashboard_is_page( $page );
+	$shortcode = $is_page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
+	if ( $is_page && 'private' === $page->post_status && $shortcode ) {
+		return array( 'ready', true );
+	}
+	if ( $page ) { return array( 'invalid', $shortcode ); }
+	// DEF-021: occupied/unverifiable slug is invalid, verified-empty missing.
+	return array( false === chilly_factory_dashboard_slug_occupied() ? 'missing' : 'invalid', false );
+}
+
+/**
+ * Story 58 deploy-ensure: one-time token uploaded by FTPS to the
+ * protected data dir, presented once by HTTPS header. Consumed
+ * (deleted) before the existing Story 24 ensure runs; wrong/absent/
+ * malformed/off-host/non-POST writes and deletes nothing. Null means
+ * no header: normal request untouched. Params are a test seam only;
+ * production reads header, default token path and clock.
+ * @return array{status:int,state:string}|null
+ */
+function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?string $token_file = null, ?int $now = null ): ?array {
+	if ( null === $presented ) {
+		$header = $_SERVER['HTTP_X_CHILLY_DEPLOY_ENSURE'] ?? null;
+		if ( ! is_string( $header ) ) { return null; }
+		$presented = $header;
+	}
+	$deny = array( 'status' => 403, 'state' => 'denied' );
+	if ( ! chilly_factory_dashboard_host_ok()
+		|| 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
+		|| 1 !== preg_match( '/\A[a-f0-9]{64}\z/', $presented ) ) { return $deny; }
+	$token_file ??= dirname( __DIR__ ) . '/data/deploy-ensure-token.txt';
+	if ( ! is_readable( $token_file ) ) { return $deny; }
+	$expected = trim( (string) file_get_contents( $token_file ) );
+	$mtime = filemtime( $token_file );
+	if ( 1 !== preg_match( '/\A[a-f0-9]{64}\z/', $expected ) || false === $mtime
+		|| ! hash_equals( $expected, $presented ) ) { return $deny; }
+	// Correct token: consume before ensure/expiry so it can never replay.
+	if ( ! unlink( $token_file ) ) { return array( 'status' => 500, 'state' => 'unknown' ); }
+	$now ??= time();
+	if ( $now - $mtime > 900 || $mtime - $now > 60 ) {
+		return array( 'status' => 410, 'state' => 'expired' );
+	}
+	chilly_factory_dashboard_page( true );
+	$state = chilly_factory_dashboard_page_state()[0];
+	return array( 'status' => 'ready' === $state ? 200 : 409, 'state' => $state );
+}
+
+/** Story 58 hook: state-only JSON, no pipeline data, never cached. */
+function chilly_factory_dashboard_deploy_ensure_hook(): void {
+	$result = chilly_factory_dashboard_deploy_ensure();
+	if ( null === $result ) { return; }
+	status_header( $result['status'] );
+	header( 'Content-Type: application/json' );
+	header( 'Cache-Control: no-store' );
+	echo (string) json_encode( array( 'state' => $result['state'] ) );
+	exit;
+}
+add_action( 'init', 'chilly_factory_dashboard_deploy_ensure_hook', 64 );
+
 /** Story 24 proof marker: page state only, no pipeline data/secrets. */
 function chilly_factory_dashboard_marker(): void {
 	if ( ! chilly_factory_dashboard_host_ok() || ! function_exists( 'get_page_by_path' ) ) {
 		return;
 	}
-	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
-	$is_page = chilly_factory_dashboard_is_page( $page );
-	$shortcode = $is_page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
-	if ( $is_page && 'private' === $page->post_status && $shortcode ) {
-		$state = 'ready';
-	} elseif ( $page ) {
-		$state = 'invalid';
-	} else {
-		// DEF-021: no exact page but the slug is occupied (attachment/
-		// trash) or occupancy is unverifiable: invalid, never ready.
-		// Verified-empty namespace is honestly missing.
-		$state = false === chilly_factory_dashboard_slug_occupied() ? 'missing' : 'invalid';
-	}
+	list( $state, $shortcode ) = chilly_factory_dashboard_page_state();
 	echo '<p data-factory-dashboard-page="' . esc_attr( $state )
 		. '" data-factory-dashboard-shortcode="' . ( $shortcode ? '1' : '0' ) . '" hidden>factory dashboard</p>';
 }

@@ -139,6 +139,13 @@
    "clause": "exact page type, slug, private status and shortcode required; slug occupancy checked across page+attachment including trash before inserting, occupied or unverifiable slug means insert nothing, inserted slug verified exact, no insert loop or suffixed-page write amplification; plain post slug separate namespace does not block; wrong-type/trash slug never ready and never updated",
    "test": "tests/test_story24_dashboard_admin.py",
    "marker": "data-factory-dashboard-page"
+  },
+  {
+   "id": "DEF-022",
+   "name": "admin-gated dashboard page ensure never ran on test2; anonymous smoke failed missing page after Story 24 deploy",
+   "clause": "deploy ensures private dashboard page via one-time 256-bit token FTPS to protected data dir, HTTPS header, hash_equals, consumed before ensure, 15-minute expiry; wrong/absent/malformed/off-host/non-POST token writes and deletes nothing; replay denied; occupant still blocks; smoke/marker never weakened",
+   "test": "tests/test_story58_deploy_ensure.py",
+   "marker": "data-factory-dashboard-page=ready + deploy-ensure status=200"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

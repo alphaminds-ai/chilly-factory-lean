@@ -98,6 +98,46 @@ jobs:
           ftp.quit()
           print(f"FTPS deploy complete: {len(files)} files")
           PY
+      - name: Story 58 one-time deploy-ensure factory dashboard page
+        if: steps.gate.outputs.deployed == 'true'
+        env:
+          TEST2_FTP_HOST: ${{ secrets.TEST2_FTP_HOST }}
+          TEST2_FTP_USERNAME: ${{ secrets.TEST2_FTP_USERNAME }}
+          TEST2_FTP_PASSWORD: ${{ secrets.TEST2_FTP_PASSWORD }}
+          TEST2_FTP_SERVER_DIR: ${{ secrets.TEST2_FTP_SERVER_DIR }}
+          TEST2_URL: ${{ secrets.TEST2_URL }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, http.client, io, os, posixpath, secrets
+          from urllib.parse import urlparse
+          # Fresh 256-bit value lives only in this step's memory: never
+          # printed, never in repo/outputs/env files/URL/smoke job.
+          value = secrets.token_hex(32)
+          base = os.environ["TEST2_FTP_SERVER_DIR"].strip("/")
+          remote = posixpath.join(base, "wp-content/plugins/"
+              "example-hello-v2/data/deploy-ensure-token.txt")
+          ftp = ftplib.FTP_TLS(os.environ["TEST2_FTP_HOST"], timeout=60)
+          ftp.login(os.environ["TEST2_FTP_USERNAME"],
+                    os.environ["TEST2_FTP_PASSWORD"])
+          ftp.prot_p()
+          ftp.storbinary(f"STOR {remote}", io.BytesIO(value.encode()))
+          try:
+              url = urlparse(os.environ["TEST2_URL"])
+              if url.scheme != "https" or url.hostname != "test2.blackbyte.net":
+                  raise SystemExit("deploy-ensure target refused")
+              conn = http.client.HTTPSConnection(url.hostname, timeout=30)
+              conn.request("POST", url.path or "/", body=b"",
+                  headers={"X-Chilly-Deploy-Ensure": value})
+              resp = conn.getresponse(); body = resp.read().decode()
+              conn.close()
+              print(f"deploy-ensure status={resp.status} body={body}")
+              if resp.status != 200 or '"ready"' not in body:
+                  raise SystemExit("factory dashboard page not ready after deploy-ensure")
+          finally:
+              try: ftp.delete(remote)  # consumed already, or failure cleanup
+              except ftplib.all_errors: pass
+              ftp.quit()
+          PY
   smoke:
     needs: deploy
     if: needs.deploy.outputs.deployed == 'true'
