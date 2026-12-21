@@ -37,7 +37,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	$missing = array();
 	// DEF-020: every expected source key must be present and ok; a
 	// missing key is unknown, never fresh (keys mirror snapshot builder).
-	foreach ( array( 'stories', 'metrics', 'defects', 'prs', 'issues', 'runs', 'guardrails', 'source_head' ) as $name ) {
+	foreach ( array( 'stories', 'metrics', 'defects', 'prs', 'issues', 'runs', 'guardrails', 'source_head', 'gates' ) as $name ) {
 		if ( ! array_key_exists( $name, $status ) || 'ok' !== (string) $status[ $name ] ) {
 			$missing[] = $name;
 		}
@@ -89,7 +89,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 		$h .= '<p>Sources: ' . esc_html( implode( ' · ', $parts ) ) . '</p>';
 	}
 	$h .= '<div class="chilly-factory-toggle" role="group" aria-label="Pipeline view">';
-	foreach ( array( 'sync' => 'Synchronous', 'async' => 'Asynchronous', 'remediation' => 'Remediation / dead-letter', 'approval' => 'Approval queue' ) as $id => $label ) {
+	foreach ( array( 'sync' => 'Synchronous', 'async' => 'Asynchronous', 'remediation' => 'Remediation / dead-letter', 'approval' => 'Approval queue', 'gates' => 'Ask Check Decide Save Pick' ) as $id => $label ) {
 		$h .= '<button type="button" data-factory-view="' . esc_attr( $id ) . '" aria-pressed="'
 			. ( 'sync' === $id ? 'true' : 'false' ) . '">' . esc_html( $label ) . '</button>';
 	}
@@ -192,6 +192,26 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 				. '</li>';
 		}
 		$h .= '</ul>' . $trace( $queue['trace'] ?? null );
+	}
+	$h .= '</div><div data-factory-panel="gates" hidden><h3>Ask Check Decide Save Pick gates'
+		. ( $stale ? ' (STALE)' : '' ) . '</h3>';
+	$gate_rows = is_array( $snap['gates_acdsp'] ?? null ) ? $snap['gates_acdsp'] : null;
+	if ( null === $gate_rows ) {
+		$h .= '<p data-gates-acdsp="unknown">Gates unknown: policy/gates.json snapshot source unavailable.</p>';
+	} else {
+		$h .= '<p>ASK = question, who is asked, exact head/story. CHECK = evidence; unknown stays unknown, stale head does not count. DECIDE = PASS / FAIL-repair / PARK-decision / DISCARD-rewrite. SAVE = record where, ids/links, no secret values. PICK = next action, named owner/lane, no idle blocked work.</p>'
+			. '<ol data-gates-acdsp="' . esc_attr( (string) count( $gate_rows ) ) . '">';
+		foreach ( $gate_rows as $g ) {
+			$g = is_array( $g ) ? $g : array();
+			$h .= '<li data-gate="' . esc_attr( (string) ( $g['id'] ?? 'unknown' ) ) . '" data-gate-state="'
+				. esc_attr( (string) ( $g['state'] ?? 'unknown' ) ) . '"><h4>' . esc_html( (string) ( $g['id'] ?? 'unknown' ) )
+				. ' — ' . esc_html( (string) ( $g['decision'] ?? 'unknown (not PASS)' ) ) . '</h4><ul>';
+			foreach ( array( 'ask' => 'ASK', 'check' => 'CHECK', 'decide' => 'DECIDE', 'save' => 'SAVE', 'pick' => 'PICK' ) as $k => $label ) {
+				$h .= '<li>' . $label . ': ' . esc_html( (string) ( $g[ $k ] ?? 'unknown' ) ) . '</li>';
+			}
+			$h .= '<li>Evidence: ' . esc_html( (string) ( $g['detail'] ?? 'unknown' ) ) . '</li></ul></li>';
+		}
+		$h .= '</ol>';
 	}
 	$h .= '</div>';
 	$g = is_array( $snap['guardrails'] ?? null ) ? $snap['guardrails'] : array();
