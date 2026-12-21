@@ -86,7 +86,7 @@ def check(text):
         errors.append("behavioural: contract must state red test first")
     if not re.search(r"^##\s*Evidence\b", text, re.M):
         errors.append("evidence: missing '## Evidence' section")
-    for label in ("Approved:", "Risk:"):
+    for label in ("Approved:", "Risk:", "- Forbidden:", "## Evidence"):
         if len(re.findall(rf"^{label}", text, re.M)) > 1:
             errors.append(f"duplicate {label} line")
     if "first-pass" not in text.lower():
@@ -100,12 +100,23 @@ def main(argv=None):
     if argv[:1] == ["--stories-dir"]:
         d = pathlib.Path(argv[1] if len(argv) > 1 else "stories")
         argv, bad_names, seen_nums = [], [], {}
-        for f in sorted(d.glob("*.md")):
+        for f in sorted(d.rglob("*")):
+            if f.is_dir():
+                continue
+            if f.parent != d:
+                bad_names.append(f"{f.relative_to(d)} (nested story file)")
+                continue
+            if f.suffix != ".md":
+                bad_names.append(f"{f.name} (non-markdown story file)")
+                continue
             m = re.match(r"STORY-(\d+)-[a-z0-9-]+\.md$", f.name)
             if not m:
                 bad_names.append(f.name)  # STORY-24.md / story25-x.md evasion
                 continue
             num = int(m.group(1))
+            if num == 0:
+                bad_names.append(f"{f.name} (story 0 evasion)")
+                continue
             if num in seen_nums:
                 bad_names.append(f"{f.name} (duplicate story {num})")
             seen_nums[num] = f.name
