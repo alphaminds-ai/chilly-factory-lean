@@ -761,3 +761,35 @@ class DeadAssertRound14(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound15(unittest.TestCase):
+    """FAIL a172470 name-anchor never-run shapes."""
+    def test_never_run_name_anchor_fails(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\n"
+            f"def {marker}_helper():\n    assert pathlib.Path(__file__).exists()\n"
+            "class T(unittest.TestCase):\n    def test_other(self): self.assertTrue(True)\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            "    def setUp(self): self.skipTest('x')\n"
+            f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(eval('True'))\n",
+            "import unittest, pathlib\nclass Base:\n    assertTrue = lambda self, x: None\n"
+            "class T(Base, unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, os, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        os._exit(0)\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
