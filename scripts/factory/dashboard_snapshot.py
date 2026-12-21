@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path.home() / "workspace/custom-connectors/custom.github-org-actions/bin/github_org_actions.py"
 sys.path.insert(0, str(Path(__file__).parent))
-import remediation  # noqa: E402
+import remediation
 
 STAGES = [
     ("contract", "1 Contract", "Story is contract: clauses, forbidden, evidence per clause. Sohail approves story or named batch."),
@@ -62,7 +62,7 @@ def main():
     }
     dead = []
     for r in failed:
-        case = {"error": f"{r['name']} {r.get('conclusion')}", "attempts": 1}
+        case = {"error": f"{r['name']} {r.get('conclusion')} attempts unknown"}
         verdict = remediation.remediate(case)
         dead.append({"item": run_text(r), "url": r.get("url", ""),
                      "classification": verdict["classification"],
@@ -73,7 +73,7 @@ def main():
         "source": "stories + metrics.csv + policy/defects.json + GitHub CLI helper",
         "stages": [{"id": i, "name": n, "rule": rule, "activities": activities[i],
                     "blockers": blockers[i]} for i, n, rule in STAGES],
-        "async": {"activities": [run_text(r) for r in async_runs] or ["No async run in latest 20"],
+        "async": {"activities": [run_text(r) for r in async_runs] or ["unknown: no async run in latest 20 or source unavailable"],
                   "blocker_queue": [f"Issue #{i['number']}: {i['title']}" for i in (issues or [])],
                   "metrics_rows": len(metrics),
                   "metrics_unknown": sum(1 for m in metrics if m.get("tokens") == "unknown"),
