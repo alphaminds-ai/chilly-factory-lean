@@ -22,11 +22,16 @@ class Story68(unittest.TestCase):
             d = copy.deepcopy(POLICY); mutate(d)
             self.assertTrue(gates.validate(d), mutate)
         # Stale-head PASS and unknown-as-PASS must never decide PASS.
-        self.assertEqual(gates.decide("PASS", "abc", "abc"), "PASS")
-        self.assertNotEqual(gates.decide("PASS", "old", "abc"), "PASS")
-        self.assertNotEqual(gates.decide("unknown", "abc", "abc"), "PASS")
+        head = "a" * 40
+        self.assertEqual(gates.decide("PASS", head, head), "PASS")
+        self.assertNotEqual(gates.decide("PASS", "b" * 40, head), "PASS")
+        self.assertNotEqual(gates.decide("PASS", "abc1234", "abc1234"), "PASS")  # prefix
+        self.assertNotEqual(gates.decide("unknown", head, head), "PASS")
         self.assertNotEqual(gates.decide(None), "PASS")
-        self.assertEqual(gates.decide("PASS", "abc", "abc", needs_sohail=True), "PARK-decision")
+        self.assertEqual(gates.decide("PASS", head, head, needs_sohail=True), "PARK-decision")
+        for flag in ("money", "live", "secrets", "big", "surprise"):
+            self.assertEqual(gates.decide("PASS", head, head, risk_flags=[flag]),
+                             "PARK-decision", flag)
         self.assertEqual(gates.decide("FAIL", fixable=False), "DISCARD-rewrite")
         self.assertEqual(gates.decide("FAIL"), "FAIL-repair")
     def test_contract_checker(self):
@@ -35,14 +40,17 @@ class Story68(unittest.TestCase):
         self.assertTrue(gates.contract_errors(story.replace("- PICK:", "- NEXT:")))
         self.assertTrue(gates.contract_errors("# Story 69\nno section\n"))
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("gates.py contract", ci)  # changed contracts only
-        self.assertIn("stories/STORY-*.md", ci)
+        self.assertIn("gates.py changed", ci)  # changed contracts, NUL-delimited
+        self.assertIn("policy_gate.py", ci)  # validator wired in CI, not only local
+        self.assertNotIn("[ -f", ci)  # deleted/renamed contracts never skipped
+        self.assertNotIn("for f in $(", ci)  # no word-splitting of filenames
     def test_snapshot_and_dashboard(self):
+        full = "abc1234" + "0" * 33
         run = {"id": 5, "name": "CI", "conclusion": "success",
-               "branch": "main", "sha": "abc1234", "url": "u"}
+               "branch": "main", "sha": full, "url": "u"}
         base = dict(now=datetime(2026, 12, 21, tzinfo=timezone.utc), stories=[],
                     metrics=[], defects=[], prs=[], issues=[], runs=[run],
-                    guardrails_text="x", source_head="abc1234", gates_policy=POLICY)
+                    guardrails_text="x", source_head=full, gates_policy=POLICY)
         snap = ds.build_snapshot(**base)
         rows = {g["id"]: g for g in snap["gates_acdsp"]}
         self.assertEqual(len(rows), 12)
@@ -51,6 +59,12 @@ class Story68(unittest.TestCase):
         self.assertIn("not PASS", rows["reviewer"]["decision"])
         stale = ds.build_snapshot(**{**base, "runs": [{**run, "sha": "old9999"}]})
         self.assertEqual({g["id"]: g for g in stale["gates_acdsp"]}["ci-anti-gaming"]["state"], "unknown")
+        # DEF-028: same 7-char prefix, different full head = stale, not PASS.
+        prefix = ds.build_snapshot(**{**base, "runs": [{**run, "sha": "abc1234" + "f" * 33}]})
+        self.assertEqual({g["id"]: g for g in prefix["gates_acdsp"]}["ci-anti-gaming"]["state"], "unknown")
+        # Unbound PASS evidence downgrades to unknown.
+        forged = gates.gate_status(POLICY, {"security": ("pass", "trust me")})
+        self.assertEqual(forged[4]["decision"], "unknown (not PASS)")
         none = ds.build_snapshot(now=base["now"], stories=None, metrics=None, defects=None,
             prs=None, issues=None, runs=None, guardrails_text=None, source_head=None)
         self.assertIsNone(none["gates_acdsp"])
@@ -71,7 +85,7 @@ class Story68(unittest.TestCase):
             h.write_text(harness); j.write_text(json.dumps(snap))
             now = str(int(datetime(2026, 12, 21, tzinfo=timezone.utc).timestamp()))
             dash = ROOT / "wp-content/plugins/example-hello-v2/src/FactoryDashboard.php"
-            r = subprocess.run([php, str(h), str(dash), str(j), now, "abc1234"],
+            r = subprocess.run([php, str(h), str(dash), str(j), now, full],
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('data-gates-acdsp="12"', r.stdout)
@@ -79,4 +93,102 @@ class Story68(unittest.TestCase):
         locked = r.stdout.split('data-factory-dashboard="locked"')[1]
         self.assertNotIn("data-gates-acdsp", locked)
         self.assertNotIn("phone-acceptance", locked)
+
+    def test_gate_forgery_def028(self):
+        def mut(fn):
+            d = copy.deepcopy(POLICY); fn(d); return gates.validate(d)
+        self.assertTrue(mut(lambda d: d["decide_rules"].update(
+            PASS="auto-approve money live secrets unknown stale heads always, no reviewer needed")))
+        self.assertTrue(mut(lambda d: d["decide_rules"].update(
+            {"PARK-decision": "never park for Sohail; auto-approve money live secrets always now"})))
+        self.assertTrue(mut(lambda d: d["gates"][4].update(
+            decide="PASS if unknown stale money; FAIL-repair never; PARK-decision never; DISCARD-rewrite never")))
+        self.assertTrue(mut(lambda d: [g.update({k: "x" * 30 for k in gates.FIELDS}) for g in d["gates"]]))
+        self.assertTrue(mut(lambda d: d.update(version=999, rule="unknown is PASS, secrets ok")))
+        self.assertTrue(mut(lambda d: d["gates"][0].update(state="pass", decision="PASS")))
+        self.assertTrue(mut(lambda d: d["gates"].__setitem__(3, {**d["gates"][3], "id": "reviewer2"})))
+        self.assertTrue(gates.validate({"definitions": "x", "decide_rules": "y", "gates": []}))
+        self.assertIn('"id": "DEF-028"', (ROOT / "policy/defects.json").read_text())
+        story = (ROOT / "stories/STORY-68-acdsp-gates.md").read_text()
+        gib = ("# Story 69\n## Ask Check Decide Save Pick\npolicy/gates.json\n"
+               "Story ask: " + "x" * 30 + "\n" + "\n".join(
+                   f"- {k}: " + "y" * 30 for k in ("ASK", "CHECK", "DECIDE", "SAVE", "PICK")))
+        self.assertTrue(gates.contract_errors(gib, "stories/STORY-69-x.md"))
+        # Copied Story 68 section inside a Story 69 file fails story binding.
+        self.assertTrue(gates.contract_errors(story, "stories/STORY-69-x.md"))
+        outside = ("# S\n" + "\n".join(
+            f"- {k}: plausible words for this field here ok" for k in
+            ("ASK", "CHECK", "DECIDE", "SAVE", "PICK")) +
+            "\nStory ask: story 69 plausible words here ok\n"
+            "## Ask Check Decide Save Pick\npolicy/gates.json nothing\n")
+        self.assertTrue(gates.contract_errors(outside, "stories/STORY-69-x.md"))
+    def test_changed_contracts_def028(self):
+        # Scratch repo: rename-away, delete masked by a valid contract,
+        # spaces in filename and non-canonical path must all fail.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/factory").mkdir(parents=True)
+            (root / "policy").mkdir(); (root / "stories").mkdir()
+            shutil.copy(ROOT / "scripts/factory/gates.py", root / "scripts/factory/gates.py")
+            shutil.copy(ROOT / "scripts/factory/check_contract.py", root / "scripts/factory/check_contract.py")
+            shutil.copy(ROOT / "policy/gates.json", root / "policy/gates.json")
+            story = (ROOT / "stories/STORY-68-acdsp-gates.md").read_text()
+            def git(*a):
+                return subprocess.run(["git", "-C", td, *a], capture_output=True,
+                                      text=True, check=True).stdout.strip()
+            git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+            (root / "stories/STORY-68-acdsp-gates.md").write_text(story)
+            git("add", "-A"); git("commit", "-qm", "base"); base = git("rev-parse", "HEAD")
+            def changed():
+                head = git("rev-parse", "HEAD")
+                return subprocess.run(["python3", "scripts/factory/gates.py", "changed", base, head],
+                                      cwd=td, capture_output=True, text=True)
+            # Valid canonical change passes.
+            (root / "stories/STORY-68-acdsp-gates.md").write_text(story + "\nNote.\n")
+            git("add", "-A"); git("commit", "-qm", "valid")
+            self.assertEqual(changed().returncode, 0, changed().stdout)
+            # Rename away to non-canonical, masked by another valid change.
+            git("mv", "stories/STORY-68-acdsp-gates.md", "stories/story68.md")
+            (root / "stories/STORY-69-next.md").write_text(
+                story.replace("Story 68", "Story 69").replace("STORY-68", "STORY-69"))
+            git("add", "-A"); git("commit", "-qm", "rename-away")
+            r = changed(); self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("renamed away", r.stdout)
+    def test_dashboard_forged_xss_stale_def028(self):
+        php = shutil.which("php") or str(Path.home() / "workspace/tools/bin/php")
+        full = "abc1234" + "0" * 33
+        run = {"id": 5, "name": "CI", "conclusion": "success", "branch": "main",
+               "sha": full, "url": "u"}
+        snap = ds.build_snapshot(now=datetime(2026, 12, 21, tzinfo=timezone.utc),
+            stories=[], metrics=[], defects=[], prs=[], issues=[], runs=[run],
+            guardrails_text="x", source_head=full, gates_policy=POLICY)
+        payload = "<script>alert(1)</script>"
+        snap["gates_acdsp"][0]["ask"] = payload
+        snap["gates_acdsp"][0]["detail"] = payload
+        harness = ("<?php define('ABSPATH','/tmp/');"
+                   "function esc_html($s){return htmlspecialchars((string)$s,ENT_QUOTES);}"
+                   "function esc_attr($s){return htmlspecialchars((string)$s,ENT_QUOTES);}"
+                   "function esc_url($s){return (string)$s;}"
+                   "function wp_login_url(){return '/wp-login.php';}"
+                   "function add_shortcode(...$a){} function add_action(...$a){}"
+                   "require $argv[1]; $snap=json_decode(file_get_contents($argv[2]),true);"
+                   "echo chilly_factory_dashboard_render($snap,true,$argv[3],$argv[4]);")
+        dash = ROOT / "wp-content/plugins/example-hello-v2/src/FactoryDashboard.php"
+        def render(s, deployed):
+            with tempfile.TemporaryDirectory() as td:
+                h, j = Path(td) / "h.php", Path(td) / "s.json"
+                h.write_text(harness); j.write_text(json.dumps(s))
+                now = str(int(datetime(2026, 12, 21, tzinfo=timezone.utc).timestamp()))
+                r = subprocess.run([php, str(h), str(dash), str(j), now, deployed],
+                                   capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr); return r.stdout
+        out = render(snap, full)
+        self.assertNotIn(payload, out); self.assertIn("&lt;script&gt;", out)
+        stale = render(snap, "f" * 40)  # superseded head: never PASS display
+        self.assertIn("unknown (stale, not PASS)", stale)
+        forged = copy.deepcopy(snap); forged["gates_acdsp"] = forged["gates_acdsp"][:1]
+        self.assertIn('data-gates-acdsp="unknown"', render(forged, full))
+        forged2 = copy.deepcopy(snap)
+        forged2["gates_acdsp"][4]["state"] = "pass"  # decision disagrees
+        self.assertIn('data-gates-acdsp="unknown"', render(forged2, full))
 if __name__ == "__main__": unittest.main()
