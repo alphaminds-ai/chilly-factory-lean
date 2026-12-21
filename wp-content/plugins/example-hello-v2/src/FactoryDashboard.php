@@ -19,13 +19,14 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	}
 	$generated = isset( $snap['generated_at'] ) ? (string) $snap['generated_at'] : '';
 	$generated_ts = '' !== $generated ? strtotime( $generated ) : false;
-	$source_head = isset( $snap['source_head'] ) ? (string) $snap['source_head'] : 'unknown';
+	$source_head = isset( $snap['source_head'] ) ? trim( (string) $snap['source_head'] ) : '';
+	if ( '' === $source_head ) { $source_head = 'unknown'; }
 	$stale_reasons = array();
 	if ( false === $generated_ts ) {
 		$stale_reasons[] = 'snapshot time unknown';
 	} elseif ( $generated_ts < $now - 3600 ) {
 		$stale_reasons[] = 'snapshot older than 60 minutes';
-	} elseif ( $generated_ts > $now + 300 ) {
+	} elseif ( $generated_ts > $now ) {
 		$stale_reasons[] = 'snapshot time in future unknown';
 	}
 	$stage_count = count( $snap['stages'] );
@@ -34,8 +35,17 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	}
 	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
 	$missing = array();
+	// DEF-019: every expected source key must be present and ok; a
+	// missing key is unknown, never fresh (keys mirror snapshot builder).
+	foreach ( array( 'stories', 'metrics', 'defects', 'prs', 'issues', 'runs', 'guardrails', 'source_head' ) as $name ) {
+		if ( ! array_key_exists( $name, $status ) || 'ok' !== (string) $status[ $name ] ) {
+			$missing[] = $name;
+		}
+	}
 	foreach ( $status as $name => $value ) {
-		if ( 'ok' !== (string) $value ) { $missing[] = (string) $name; }
+		if ( 'ok' !== (string) $value && ! in_array( (string) $name, $missing, true ) ) {
+			$missing[] = (string) $name;
+		}
 	}
 	if ( ! $status || $missing ) {
 		$stale_reasons[] = 'missing source unknown: ' . ( $missing ? implode( ', ', $missing ) : 'source_status' );
@@ -166,6 +176,14 @@ function chilly_factory_dashboard_host_ok(): bool {
 	return 'test2.blackbyte.net' === $host;
 }
 
+
+/** DEF-020: exact dashboard page identity, nothing else counts. */
+function chilly_factory_dashboard_is_page( mixed $page ): bool {
+	return is_object( $page )
+		&& 'page' === ( $page->post_type ?? '' )
+		&& 'factory-dashboard' === ( $page->post_name ?? '' );
+}
+
 /**
  * Ensure private admin page exists on test2 (idempotent, slug-checked).
  * Repairs a public/draft/shortcode-missing page, preserving content.
@@ -178,8 +196,11 @@ function chilly_factory_dashboard_page(): void {
 	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' ) ) {
 		return;
 	}
-	$page = get_page_by_path( 'factory-dashboard' );
-	if ( ! $page ) {
+	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
+	// DEF-020: only an exact page/slug object may be repaired in place.
+	// An attachment/post/trash/wrong-slug object is never updated and
+	// never counts as the dashboard; create the real private page.
+	if ( ! chilly_factory_dashboard_is_page( $page ) || 'trash' === $page->post_status ) {
 		wp_insert_post(
 			array(
 				'post_type'    => 'page',
@@ -225,10 +246,11 @@ function chilly_factory_dashboard_marker(): void {
 	if ( ! chilly_factory_dashboard_host_ok() || ! function_exists( 'get_page_by_path' ) ) {
 		return;
 	}
-	$page = get_page_by_path( 'factory-dashboard' );
-	$shortcode = $page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
+	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
+	$is_page = chilly_factory_dashboard_is_page( $page );
+	$shortcode = $is_page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
 	$state = ! $page ? 'missing'
-		: ( 'private' === $page->post_status && $shortcode ? 'ready' : 'invalid' );
+		: ( $is_page && 'private' === $page->post_status && $shortcode ? 'ready' : 'invalid' );
 	echo '<p data-factory-dashboard-page="' . esc_attr( $state )
 		. '" data-factory-dashboard-shortcode="' . ( $shortcode ? '1' : '0' ) . '" hidden>factory dashboard</p>';
 }
