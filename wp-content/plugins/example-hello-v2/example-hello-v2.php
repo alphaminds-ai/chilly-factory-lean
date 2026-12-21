@@ -2038,9 +2038,9 @@ function chilly_support_ops_render(): void {
 	$state = isset( $_GET['support_ops'] ) && is_string( $_GET['support_ops'] ) ? sanitize_text_field( wp_unslash( $_GET['support_ops'] ) ) : '';
 	$args = array( 'post_type' => 'post', 'post_status' => 'private', 'posts_per_page' => 50, 'orderby' => 'date', 'order' => 'DESC', 'fields' => 'ids' );
 	if ( 'resolved' === $filter ) {
-		$args['meta_query'] = array( array( 'key' => '_chilly_ticket_status', 'value' => 'resolved' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+		$args['meta_query'] = array( array( 'key' => '_chilly_ticket_status', 'value' => 'resolved' ) );
 	} elseif ( 'pending' === $filter ) {
-		$args['meta_query'] = array( 'relation' => 'OR', array( 'key' => '_chilly_ticket_status', 'compare' => 'NOT EXISTS' ), array( 'key' => '_chilly_ticket_status', 'value' => 'resolved', 'compare' => '!=' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
+		$args['meta_query'] = array( 'relation' => 'OR', array( 'key' => '_chilly_ticket_status', 'compare' => 'NOT EXISTS' ), array( 'key' => '_chilly_ticket_status', 'value' => 'resolved', 'compare' => '!=' ) );
 	}
 	$tickets = array();
 	foreach ( get_posts( $args ) as $ticket_id ) {
