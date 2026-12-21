@@ -196,18 +196,18 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	$h .= '</div><div data-factory-panel="gates" hidden><h3>Ask Check Decide Save Pick gates'
 		. ( $stale ? ' (STALE)' : '' ) . '</h3>';
 	$gate_rows = is_array( $snap['gates_acdsp'] ?? null ) ? $snap['gates_acdsp'] : null;
-	// DEF-028: a forged/stale snapshot cannot invent gates or PASS.
-	// Rows must be exactly the 12 policy gates in order, state and
-	// decision must agree, every field a scalar; stale never PASS.
+	// DEF-028 trust boundary: the snapshot is a builder-editable repo
+	// file, so it is record-keeping, not proof. Gate status renders
+	// unknown (or unknown/stale) only, whatever state/decision the
+	// file claims; PASS is proven on GitHub at the exact head, never
+	// here. Rows must still be exactly the 12 policy gates in order
+	// with scalar fields, or the panel is unknown.
 	$gate_ids = array( 'contract', 'build-local-verify', 'ci-anti-gaming', 'reviewer', 'security', 'policy-label', 'merge', 'staging-deploy', 'smoke', 'qa-4-views', 'phone-acceptance', 'metrics-policy-update' );
-	$gate_decisions = array( 'pass' => 'PASS', 'fail' => 'FAIL-repair', 'parked' => 'PARK-decision', 'unknown' => 'unknown (not PASS)' );
 	if ( null !== $gate_rows ) {
 		if ( count( $gate_rows ) !== count( $gate_ids ) ) { $gate_rows = null; }
 		else {
 			foreach ( array_values( $gate_rows ) as $i => $g ) {
-				$ok = is_array( $g ) && ( $g['id'] ?? null ) === $gate_ids[ $i ]
-					&& isset( $gate_decisions[ (string) ( $g['state'] ?? '' ) ] )
-					&& ( $g['decision'] ?? null ) === $gate_decisions[ (string) $g['state'] ];
+				$ok = is_array( $g ) && ( $g['id'] ?? null ) === $gate_ids[ $i ];
 				foreach ( array( 'ask', 'check', 'decide', 'save', 'pick', 'detail' ) as $k ) {
 					$ok = $ok && isset( $g[ $k ] ) && is_scalar( $g[ $k ] );
 				}
@@ -222,13 +222,13 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 			. '<ol data-gates-acdsp="' . esc_attr( (string) count( $gate_rows ) ) . '">';
 		foreach ( $gate_rows as $g ) {
 			$g = is_array( $g ) ? $g : array();
-			$h .= '<li data-gate="' . esc_attr( (string) ( $g['id'] ?? 'unknown' ) ) . '" data-gate-state="'
-				. esc_attr( (string) ( $g['state'] ?? 'unknown' ) ) . '"><h4>' . esc_html( (string) ( $g['id'] ?? 'unknown' ) )
-				. ' — ' . esc_html( $stale ? 'unknown (stale, not PASS)' : (string) $g['decision'] ) . '</h4><ul>';
+			$h .= '<li data-gate="' . esc_attr( (string) ( $g['id'] ?? 'unknown' ) )
+				. '" data-gate-state="unknown"><h4>' . esc_html( (string) ( $g['id'] ?? 'unknown' ) )
+				. ' — ' . esc_html( $stale ? 'unknown (stale, not PASS)' : 'unknown (not PASS)' ) . '</h4><ul>';
 			foreach ( array( 'ask' => 'ASK', 'check' => 'CHECK', 'decide' => 'DECIDE', 'save' => 'SAVE', 'pick' => 'PICK' ) as $k => $label ) {
 				$h .= '<li>' . $label . ': ' . esc_html( (string) ( $g[ $k ] ?? 'unknown' ) ) . '</li>';
 			}
-			$h .= '<li>Evidence: ' . esc_html( (string) ( $g['detail'] ?? 'unknown' ) ) . '</li></ul></li>';
+			$h .= '<li>Record (not proof): ' . esc_html( (string) ( $g['detail'] ?? 'unknown' ) ) . '</li></ul></li>';
 		}
 		$h .= '</ol>';
 	}
