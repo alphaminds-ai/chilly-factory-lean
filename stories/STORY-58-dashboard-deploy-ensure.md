@@ -1,8 +1,5 @@
 # Story 58 dashboard deploy-ensure (dead-letter remediation, issue #75)
-Cause: Story 24 page ensure is admin-gated; no admin visited test2, so
-anonymous smoke truthfully failed (run 50821330696, marker missing,
-/factory-dashboard/ 404). Fix the class; never weaken smoke, marker,
-private-page, shortcode or DEF-021 occupant checks.
+Cause: Story 24 page ensure is admin-gated; no admin visited test2, so anonymous smoke truthfully failed (run 50821330696, marker missing, /factory-dashboard/ 404). Fix the class; never weaken smoke, marker, private-page, shortcode or DEF-021 occupant checks.
 Risk high: workflow + auth hook. Policy-approved; reviewer + security exact-head PASS + green CI before merge. Dry-run ON, live parked, Version 1 paused, test2 only.
 ## Contract (EARS)
 - When staging deploy uploads code to test2, it shall then generate a
