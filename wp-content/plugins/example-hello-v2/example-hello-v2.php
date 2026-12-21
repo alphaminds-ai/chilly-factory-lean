@@ -878,13 +878,14 @@ function chilly_schedule_catalogue_sync(): void {
 		return;
 	}
 	$state = get_option( 'chilly_catalogue_sync_v1', array() );
+	$state = is_array( $state ) ? $state : array();
 	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';
 	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
 	$woo   = class_exists( 'WooCommerce' ) ? 1 : 0;
 	// Mirror sync early-return: changed hash or Woo state must schedule.
 	// Story 70: derived complete only; a stored complete record with
 	// inconsistent live counts schedules the repairing re-sync.
-	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
+	if ( 'complete' === ( $state['state'] ?? '' )
 		&& 'complete' === chilly_catalogue_derived()['state']
 		&& ( $state['hash'] ?? '' ) === $hash && (int) ( $state['woo'] ?? 0 ) === $woo
 		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
@@ -892,9 +893,9 @@ function chilly_schedule_catalogue_sync(): void {
 	}
 	// Bounded retry: a failed or reconciled-incomplete attempt waits
 	// 60 seconds before the next sync, never a per-visitor hammer.
-	$attempted_at = is_array( $state ) ? max( (int) ( $state['attempted_at'] ?? 0 ), 'failed' === ( $state['state'] ?? '' ) ? (int) ( $state['synced_at'] ?? 0 ) : 0 ) : 0;
+	$attempted_at = max( (int) ( $state['attempted_at'] ?? 0 ), 'failed' === ( $state['state'] ?? '' ) ? (int) ( $state['synced_at'] ?? 0 ) : 0 );
 	if ( $attempted_at > 0 && time() - $attempted_at < 60
-		&& in_array( is_array( $state ) ? (string) ( $state['state'] ?? '' ) : '', array( 'failed', 'incomplete' ), true ) ) {
+		&& in_array( (string) ( $state['state'] ?? '' ), array( 'failed', 'incomplete' ), true ) ) {
 		return;
 	}
 	if ( ! wp_next_scheduled( 'chilly_catalogue_sync_cron' ) ) {
