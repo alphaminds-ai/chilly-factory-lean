@@ -188,6 +188,13 @@
    "clause": "trust boundary simplified (Story 23 lesson): policy file, contract checker and dashboard snapshot are record-keeping, not proof; dashboard gate status unknown/stale only, never PASS rendered from a builder-editable repo/snapshot file, data-gate-state always unknown; snapshot run record binds exact workflow name and names run id/head/branch as record only; validator rejects unknown top-level/definition/decide keys, scans rule text, PASS clause may not cover unknown/stale/money/live/secrets/big; contracts are plain rendered markdown with no raw HTML tags (any tag fails, no hidden-tag enumeration), comments/fences stripped, changed-contract check NUL-delimited and fails deleted/renamed/non-canonical contracts; proof remains green CI plus reviewer and security verdicts on exact head",
    "test": "tests/test_story68_acdsp_gates.py",
    "marker": "unit + CI gates changed; qa gates-acdsp unchanged"
+  },
+  {
+   "id": "DEF-029",
+   "name": "deploy smoke catalogue wait ran per view up to 240 silent 5s polls plus reload, so a throttled origin hit the 10-minute job timeout and reported cancelled/unknown (runs 50853760811, 50855242420, 50858566247); deploy-ensure made one attempt and failed on one origin 500 (50841200328, 50853297444); QA failed 261/262 on one goto timeout (50852031299); smoke captured no console errors",
+   "clause": "smoke waits for the catalogue once, bounded and logged, with an internal deadline and step timeout inside the job timeout so failure is named, never cancelled/unknown; navigation and deploy-ensure retry only transient 429/500/502/503/504/timeout with bounded backoff, assertion failures never retry; deploy-ensure mints and uploads a fresh single-use token per attempt, old token consumed/expired/overwritten and deleted; concurrency cancel-in-progress false serializes deploy and QA; smoke console/page errors fail all 4 views with no whitelist; QA deadline inside job timeout",
+   "test": "tests/test_story69_deploy_reliability.py",
+   "marker": "smoke catalogue poll + deadline elapsed logs; deploy-ensure status attempt logs; qa transient logs"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
