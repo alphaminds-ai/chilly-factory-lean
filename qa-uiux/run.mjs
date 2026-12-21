@@ -197,6 +197,9 @@ for (const view of views) {
     const chat = await page.evaluate(() => ({ open: !document.querySelector(".chilly-chat-panel")?.hidden, text: document.querySelector(".chilly-chat-log")?.innerText || "" }));
     rec("chatbot", view.name, parity.chatBtn && chat.open && /refund policy/i.test(chat.text), chat.text.slice(0,120));
     await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    const chatClosed = await page.evaluate(() => document.querySelector(".chilly-chat-panel")?.hidden === true);
+    rec("chatbot-close", view.name, chatClosed, `closed=${chatClosed}`);
     for (const [label,path,re] of [["support-page","/support/",/support/i],["privacy-page","/privacy-policy/",/privacy/i],["terms-page","/terms/",/terms/i],["refund-page","/refund-policy/",/refund/i]]) {
       r = await go(path);
       const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, form: !!document.querySelector("form") }));
@@ -212,6 +215,12 @@ for (const view of views) {
     r = await go("/wallet/");
     const dash = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
     rec("dashboard-wallet", view.name, r.status() < 400 && /login|wallet/i.test(dash.text) && dash.overflow <= 1, dash.text.slice(0,120));
+    for (const [label,path,re] of [["affiliate-surface","/affiliate/",/affiliate|login/i],["reseller-surface","/partner/",/reseller|partner|login/i]]) {
+      r = await go(path);
+      const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+      rec(label, view.name, r.status() < 400 && re.test(d.text) && d.overflow <= 1, `status=${r.status()} overflow=${d.overflow} ` + d.text.slice(0,80));
+      await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
+    }
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
