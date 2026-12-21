@@ -228,18 +228,30 @@ def _marker_live(marker, test_path):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
             local_defs.add(n.name)
     banned_shapes = any(
-        (isinstance(n, ast.FunctionDef) and n.name in ("load_tests", "run", "setUp"))
+        (isinstance(n, ast.FunctionDef) and n.name in
+         ("load_tests", "run", "setUp", "setUpClass", "__call__", "__init__"))
         or (isinstance(n, ast.Call) and (
             (isinstance(n.func, ast.Attribute) and n.func.attr in
-             ("skipTest", "skipIf", "skipUnless", "_exit"))
+             ("skipTest", "skipIf", "skipUnless", "_exit", "exit"))
             or (isinstance(n.func, ast.Name) and n.func.id in
-                ("eval", "exec", "compile"))))
+                ("eval", "exec", "compile", "getattr", "setattr",
+                 "SystemExit", "SkipTest"))))
         or (isinstance(n, ast.Attribute) and n.attr in
-            ("skipTest", "skipIf", "skipUnless"))
+            ("skipTest", "skipIf", "skipUnless", "_exit",
+             "__unittest_skip__"))
+        or (isinstance(n, ast.Name) and n.id in
+            ("__unittest_skip__", "SystemExit"))
+        or (isinstance(n, ast.Assign) and any(
+            isinstance(t, ast.Attribute) for t in n.targets)
+            and isinstance(n.value, ast.Lambda))
         for n in ast.walk(tree))
 
+    module_assigned = {t.id for n in tree.body
+                       if isinstance(n, ast.Assign)
+                       for t in n.targets if isinstance(t, ast.Name)}
+
     def external_expr(expr, func):
-        assigned = set()
+        assigned = set(module_assigned)
         if func is not None:
             for n in ast.walk(func):
                 if isinstance(n, ast.Assign) and any(
@@ -253,10 +265,20 @@ def _marker_live(marker, test_path):
                             assigned.add(t.id)
         for n in ast.walk(expr):
             if isinstance(n, ast.Call):
-                if isinstance(n.func, ast.Attribute) and not (
-                        isinstance(n.func.value, ast.Name)
-                        and n.func.value.id == "self"):
-                    return True
+                if isinstance(n.func, ast.Attribute):
+                    root = n.func
+                    while isinstance(root, (ast.Attribute, ast.Subscript,
+                                            ast.Call)):
+                        root = (root.value if isinstance(
+                            root, (ast.Attribute, ast.Subscript))
+                            else root.func)
+                    if isinstance(root, ast.Name) and (
+                            root.id in imported or root.id in assigned):
+                        return True
+                    if any(isinstance(n, ast.Name) and (
+                            n.id in imported or n.id in assigned)
+                           for n in ast.walk(root)):
+                        return True
                 if isinstance(n.func, ast.Name) and n.func.id in imported:
                     return True
             if isinstance(n, ast.Name) and n.id in assigned:
@@ -297,17 +319,18 @@ def _marker_live(marker, test_path):
             cur = parents[cur]
             if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef,
                                 ast.Lambda, ast.While, ast.Try, ast.With,
-                                ast.BoolOp, ast.IfExp)):
+                                ast.BoolOp, ast.IfExp, ast.For)):
                 return False
             if isinstance(cur, ast.If) and isinstance(
                     cur.test, ast.Constant):
                 return False
         return True
 
-    for node in ast.walk(tree):
+    for node in tree.body:
         if banned_shapes:
             break
-        if isinstance(node, ast.ClassDef) and is_testcase_class(node):
+        if isinstance(node, ast.ClassDef) and is_testcase_class(node) and (
+                "unittest" in imported or "TestCase" in imported):
             for func in node.body:
                 if not (isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef))
                         and func.name.startswith("test_")
@@ -327,6 +350,7 @@ def _marker_live(marker, test_path):
                         if fname.startswith("assert") and falsifiable(sub):
                             candidates.add(sub.lineno)
                             name_candidate_lines.add(sub.lineno)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
                 continue
@@ -443,13 +467,59 @@ def _marker_live(marker, test_path):
     if os.environ.get("CHILLY_POLICY_SUITE_FILE") == str(
             test_path.resolve()):
         return True
+    if candidates & name_candidate_lines:
+        return _candidate_executed(
+            test_path, candidates & name_candidate_lines)
     if not _suite_passes(test_path):
         return False
-    if candidates & name_candidate_lines:
-        return True
     if marker in text:
         return _mutation_breaks(marker, test_path, text)
     return True
+
+
+def _candidate_executed(test_path, lines):
+    key = str(test_path.resolve())
+    runner = (
+        "import sys,unittest,importlib.util\n"
+        "path=sys.argv[1]; want={int(x) for x in sys.argv[2].split(',')}\n"
+        "spec=importlib.util.spec_from_file_location('exec_test',path)\n"
+        "mod=importlib.util.module_from_spec(spec)\n"
+        "state={'test':None,'lines':{}}\n"
+        "def tracer(frame,event,arg):\n"
+        "    if frame.f_code.co_filename==path and event=='line' and state['test']:\n"
+        "        state['lines'].setdefault(state['test'],set()).add(frame.f_lineno)\n"
+        "    return tracer\n"
+        "class R(unittest.TextTestResult):\n"
+        "    def startTest(self,t):\n"
+        "        state['test']=t.id(); super().startTest(t)\n"
+        "    def stopTest(self,t):\n"
+        "        state['test']=None; super().stopTest(t)\n"
+        "sys.settrace(tracer)\n"
+        "try:\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
+        "    result=unittest.TextTestRunner(verbosity=0,resultclass=R).run(suite)\n"
+        "    bad={t.id() for t,_ in result.failures+result.errors+result.skipped+result.expectedFailures}\n"
+        "    bad|={t.id() for t in result.unexpectedSuccesses}\n"
+        "    hit=any(want & ls for tid,ls in state['lines'].items() if tid not in bad)\n"
+        "    ok=result.testsRun>0 and hit\n"
+        "except BaseException:\n"
+        "    ok=False\n"
+        "finally:\n"
+        "    sys.settrace(None)\n"
+        "import os; os._exit(0 if ok else 3)\n")
+    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key)
+    env.pop("CHILLY_POLICY_TRACING", None)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", runner, key,
+             ",".join(str(x) for x in sorted(lines))],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=120, env=env,
+            cwd=str(test_path.resolve().parents[1]))
+        return proc.returncode == 0
+    except Exception:
+        return False
 
 
 def _suite_passes(test_path):
