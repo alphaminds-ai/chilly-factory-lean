@@ -89,7 +89,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 		$h .= '<p>Sources: ' . esc_html( implode( ' · ', $parts ) ) . '</p>';
 	}
 	$h .= '<div class="chilly-factory-toggle" role="group" aria-label="Pipeline view">';
-	foreach ( array( 'sync' => 'Synchronous', 'async' => 'Asynchronous', 'remediation' => 'Remediation / dead-letter' ) as $id => $label ) {
+	foreach ( array( 'sync' => 'Synchronous', 'async' => 'Asynchronous', 'remediation' => 'Remediation / dead-letter', 'approval' => 'Approval queue' ) as $id => $label ) {
 		$h .= '<button type="button" data-factory-view="' . esc_attr( $id ) . '" aria-pressed="'
 			. ( 'sync' === $id ? 'true' : 'false' ) . '">' . esc_html( $label ) . '</button>';
 	}
@@ -144,8 +144,43 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 			$h .= '<li>None recorded (source ok)</li>';
 		}
 	}
+	$queue = is_array( $snap['approval_queue'] ?? null ) ? $snap['approval_queue'] : array();
+	$h .= '</ul>' . $trace( $rem['trace'] ?? null ) . '</div>'
+		. '<div data-factory-panel="approval" hidden><h3>Approval queue'
+		. ( $stale ? ' (STALE)' : '' ) . '</h3>'
+		. '<p>Read-only: approval happens outside the dashboard; there is no approve control here.</p>';
+	if ( ! is_array( $queue['items'] ?? null ) ) {
+		$h .= '<p>Approval queue unknown: story/issue/PR source unavailable.</p>';
+	} else {
+		$awaiting = is_array( $queue['awaiting'] ?? null ) ? $queue['awaiting'] : array();
+		$h .= '<h4>Awaiting approval (' . count( $awaiting ) . ')</h4><ul>';
+		foreach ( $queue['items'] as $item ) {
+			$item = is_array( $item ) ? $item : array();
+			if ( ! in_array( $item['story'] ?? null, $awaiting, true ) ) {
+				continue;
+			}
+			$h .= '<li>Story ' . esc_html( (string) ( $item['story'] ?? 'unknown' ) ) . ' '
+				. esc_html( (string) ( $item['title'] ?? 'unknown' ) )
+				. ' — ' . esc_html( (string) ( $item['state'] ?? 'unknown' ) )
+				. ', risk ' . esc_html( (string) ( $item['risk'] ?? 'unknown' ) )
+				. ( ! empty( $item['flag'] ) ? ' — ' . esc_html( (string) $item['flag'] ) : '' )
+				. '<br>Trace: ' . esc_html( (string) ( $item['trace'] ?? 'unknown' ) ) . '</li>';
+		}
+		if ( ! $awaiting ) {
+			$h .= '<li>None recorded (source ok)</li>';
+		}
+		$h .= '</ul><h4>All stories by state</h4><ul>';
+		foreach ( array( 'awaiting-approval', 'approved', 'active', 'blocked', 'done', 'unknown' ) as $state ) {
+			$in_state = array_filter( $queue['items'], static fn( $i ): bool => is_array( $i ) && $state === ( $i['state'] ?? '' ) );
+			$h .= '<li>' . esc_html( $state ) . ' (' . count( $in_state ) . '): '
+				. esc_html( $in_state ? implode( ', ', array_map( static fn( $i ): string => 'Story ' . (string) ( $i['story'] ?? 'unknown' ), $in_state ) ) : 'none recorded (source ok)' )
+				. '</li>';
+		}
+		$h .= '</ul>' . $trace( $queue['trace'] ?? null );
+	}
+	$h .= '</div>';
 	$g = is_array( $snap['guardrails'] ?? null ) ? $snap['guardrails'] : array();
-	$h .= '</ul>' . $trace( $rem['trace'] ?? null ) . '</div><p>Auto-approve '
+	$h .= '<p>Auto-approve '
 		. esc_html( (string) ( $g['auto_approve'] ?? 'unknown' ) )
 		. ' · Dry-run ' . esc_html( (string) ( $g['dry_run'] ?? 'unknown' ) )
 		. ' · Version 1 ' . esc_html( (string) ( $g['version1'] ?? 'unknown' ) )
