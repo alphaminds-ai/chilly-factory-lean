@@ -111,7 +111,7 @@ try {
       const g = (sel) => { const el = document.querySelector(sel);
         return el ? getComputedStyle(el) : null; };
       const hero = g(".chilly-hero"), card = g(".chilly-hero-card"),
-        wrap = g(".wp-block-search__inside-wrapper"),
+        wrap = g(".chilly-search-pill"),
         tab = g(".chilly-tabs .is-active"), body = getComputedStyle(document.body);
       return {
         heroBg: hero?.backgroundImage || "none",
