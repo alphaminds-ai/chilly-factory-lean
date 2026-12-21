@@ -342,6 +342,12 @@ function chilly_lean_destination(): string {
 		. '<button type="button" class="chilly-days-minus" aria-label="' . esc_attr__( 'Remove one day', 'chilly-lean' ) . '">&minus;</button>'
 		. '<input class="chilly-days-input" type="number" min="1" max="30" step="1" value="1" aria-label="' . esc_attr__( 'Number of days', 'chilly-lean' ) . '" />'
 		. '<button type="button" class="chilly-days-plus" aria-label="' . esc_attr__( 'Add one day', 'chilly-lean' ) . '">+</button></span>';
+	// Story 61: travellers 1-10 for every plan type, default 1.
+	$travellers = '<span class="chilly-travellers-selector">'
+		. '<span class="chilly-travellers-label">' . esc_html__( 'Travellers', 'chilly-lean' ) . '</span>'
+		. '<button type="button" class="chilly-travellers-minus" aria-label="' . esc_attr__( 'Remove one traveller', 'chilly-lean' ) . '">&minus;</button>'
+		. '<input class="chilly-travellers-input" type="number" min="1" max="10" step="1" value="1" aria-label="' . esc_attr__( 'Number of travellers', 'chilly-lean' ) . '" />'
+		. '<button type="button" class="chilly-travellers-plus" aria-label="' . esc_attr__( 'Add one traveller', 'chilly-lean' ) . '">+</button></span>';
 	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
 		. esc_attr( (string) count( $products ) ) . '">' . $crumb . $head
 		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' )
@@ -352,7 +358,7 @@ function chilly_lean_destination(): string {
 		. '<p class="chilly-no-matching-plans" hidden>' . esc_html__( 'No plans of this type for this destination yet. Choose All plans to see every published plan.', 'chilly-lean' ) . '</p>'
 		. '<div class="chilly-checkout-bar"><span>' . esc_html__( 'Selected plan', 'chilly-lean' )
 		. ': <strong class="chilly-selected-price" data-chilly-price-usd="' . esc_attr( $first_price ) . '">' . esc_html( $first_label ) . '</strong>'
-		. ' <span class="chilly-price-breakdown"></span></span>' . $days
+		. ' <span class="chilly-price-breakdown"></span></span>' . $days . $travellers
 		. '<button type="button" class="chilly-add-to-cart">' . esc_html__( 'Add to cart', 'chilly-lean' ) . '</button>'
 		. '<a class="chilly-view-cart" href="' . esc_url( home_url( '/cart/' ) ) . '">' . esc_html__( 'View cart', 'chilly-lean' ) . '</a>'
 		. '<span class="chilly-added-note" role="status"></span>'
