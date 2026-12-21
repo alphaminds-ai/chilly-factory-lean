@@ -845,6 +845,50 @@ function chilly_support_shortcode(): string {
 }
 add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
 
+/**
+ * Story 66 (DEF-026): support rate counters expire. The hour bucket is
+ * readable in the row name so cleanup can tell old rows from current
+ * ones; the IP stays hashed, never raw. Current and previous hour
+ * buckets are kept, so a request finishing at an hour boundary is
+ * never deleted under itself.
+ */
+function chilly_support_rate_name( string $ip ): string {
+	$bucket = gmdate( 'YmdH' );
+	return 'chilly_support_rate_' . $bucket . '_' . md5( $ip . '|' . $bucket );
+}
+
+/** Atomic shared counter, 5 per hour per IP. Unknown storage fails closed. */
+function chilly_support_rate_count( string $ip ): int {
+	global $wpdb;
+	$name = chilly_support_rate_name( $ip );
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	// A corrupt stored value goes over the limit, never resets to a free pass.
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 6; }
+	return (int) $value;
+}
+
+/**
+ * Delete expired, old-format and corrupt support counter rows, at most
+ * 100 per run, oldest first. Bounded on purpose: a backlog drains over
+ * hourly runs instead of one unbounded delete.
+ */
+function chilly_support_rate_cleanup(): void {
+	global $wpdb;
+	$cutoff = 'chilly_support_rate_' . gmdate( 'YmdH', time() - HOUR_IN_SECONDS );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND ( option_name < %s OR option_name NOT REGEXP %s ) ORDER BY option_name LIMIT 100", $wpdb->esc_like( 'chilly_support_rate_' ) . '%', $cutoff, '^chilly_support_rate_20[0-9]{8}_[0-9a-f]{32}$' ) );
+}
+add_action( 'chilly_support_rate_cleanup_cron', 'chilly_support_rate_cleanup' );
+
+/** Hourly WP-Cron cleanup; visitors never pay for it on submit. */
+function chilly_schedule_support_rate_cleanup(): void {
+	if ( ! wp_next_scheduled( 'chilly_support_rate_cleanup_cron' ) ) {
+		wp_schedule_event( time(), 'hourly', 'chilly_support_rate_cleanup_cron' );
+	}
+}
+add_action( 'init', 'chilly_schedule_support_rate_cleanup', 5 );
+
 /** Store support ticket privately; rate limited; never public. */
 function chilly_support_ticket(): void {
 	check_admin_referer( 'chilly_support' );
@@ -857,13 +901,8 @@ function chilly_support_ticket(): void {
 	$topics = array( 'Plan help', 'Order help', 'Refund', 'Partner' );
 	$valid = '' === $honeypot && is_email( $email ) && strlen( $email ) <= 120
 		&& in_array( $topic, $topics, true ) && '' !== $message && strlen( $message ) <= 2000;
-	// Atomic IP-only rate limit: rotating email cannot bypass. Hour bucket
-	// counter row, INSERT IGNORE creates it, single UPDATE increments.
-	global $wpdb;
-	$rate_name = 'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $rate_name ) );
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s", $rate_name ) );
-	$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $rate_name ) );
+	// Atomic IP-only rate limit: rotating email cannot bypass.
+	$count = chilly_support_rate_count( $ip );
 	$ticket_id = 0;
 	if ( $valid && $count <= 5 ) {
 		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
@@ -1238,11 +1277,7 @@ function chilly_delete_request_already( int $user_id ): ?bool {
 
 /** Reuse the existing support rate counter: same bucket, 5 per hour. */
 function chilly_delete_request_rate_count( string $ip ): int {
-	global $wpdb;
-	$name = 'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s", $name ) );
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+	return chilly_support_rate_count( $ip );
 }
 
 /** My Account section: request form, already message, or contact support. */
