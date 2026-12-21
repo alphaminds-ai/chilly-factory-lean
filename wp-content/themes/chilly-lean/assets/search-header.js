@@ -7,9 +7,9 @@
   var SYMBOLS = { USD: "USD ", AED: "AED ", EUR: "EUR ", GBP: "GBP ", INR: "INR " };
   var I18N = {
     en: {}, // source strings
-    ar: { "Destinations": "الوجهات", "How it works": "كيف يعمل", "Help centre": "مركز المساعدة", "Get eSIM": "احصل على eSIM", "Land connected. Skip the roaming bill.": "ابقَ متصلاً وتجنب فاتورة التجوال.", "Where are you travelling?": "إلى أين تسافر؟", "Search": "بحث", "from": "من" },
-    hi: { "Destinations": "गंतव्य", "How it works": "यह कैसे काम करता है", "Help centre": "सहायता केंद्र", "Get eSIM": "eSIM लें", "Land connected. Skip the roaming bill.": "जुड़े हुए उतरें। रोमिंग बिल छोड़ें।", "Where are you travelling?": "आप कहाँ यात्रा कर रहे हैं?", "Search": "खोजें", "from": "से" },
-    es: { "Destinations": "Destinos", "How it works": "Cómo funciona", "Help centre": "Ayuda", "Get eSIM": "Obtener eSIM", "Land connected. Skip the roaming bill.": "Aterriza conectado. Evita el roaming.", "Where are you travelling?": "¿A dónde viajas?", "Search": "Buscar", "from": "desde" }
+    ar: { "Destinations": "الوجهات", "How it works": "كيف يعمل", "Help centre": "مركز المساعدة", "Get eSIM": "احصل على eSIM", "Land connected. Skip the roaming bill.": "ابقَ متصلاً وتجنب فاتورة التجوال.", "Where are you travelling?": "إلى أين تسافر؟", "Search": "بحث", "from": "من", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "ابحث عن وجهتك واختر خطة وثبّت برمز QR.", "Instant QR delivery": "تسليم QR فوري", "Keep your number": "احتفظ برقمك", "Fine print before checkout": "الشروط قبل الدفع" },
+    hi: { "Destinations": "गंतव्य", "How it works": "यह कैसे काम करता है", "Help centre": "सहायता केंद्र", "Get eSIM": "eSIM लें", "Land connected. Skip the roaming bill.": "जुड़े हुए उतरें। रोमिंग बिल छोड़ें।", "Where are you travelling?": "आप कहाँ यात्रा कर रहे हैं?", "Search": "खोजें", "from": "से", "Instant QR delivery": "तुरंत QR डिलीवरी", "Keep your number": "अपना नंबर रखें", "Fine print before checkout": "चेकआउट से पहले शर्तें" },
+    es: { "Destinations": "Destinos", "How it works": "Cómo funciona", "Help centre": "Ayuda", "Get eSIM": "Obtener eSIM", "Land connected. Skip the roaming bill.": "Aterriza conectado. Evita el roaming.", "Where are you travelling?": "¿A dónde viajas?", "Search": "Buscar", "from": "desde", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "Busca tu destino, elige un plan e instala por QR.", "Instant QR delivery": "Entrega QR instantánea", "Keep your number": "Mantén tu número", "Fine print before checkout": "Letra pequeña antes de pagar" }
   };
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   var currency = store("chilly-currency"); if (!RATES[currency]) currency = "USD";
@@ -29,7 +29,7 @@
     var dict = I18N[language] || {};
     document.documentElement.lang = language;
     document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.querySelectorAll(".chilly-header a, .chilly-hero h1, .chilly-cta h2").forEach(function (el) {
+    document.querySelectorAll(".chilly-header a, .chilly-hero h1, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
       if (!el.dataset.chillySource) el.dataset.chillySource = el.textContent.trim();
       var src = el.dataset.chillySource;
       if (dict[src]) el.textContent = dict[src]; else if (language === "en") el.textContent = src;
@@ -48,7 +48,12 @@
     q = q.trim().toLowerCase();
     var all = destinations();
     if (!q) return all.slice(0, 8);
-    return all.filter(function (d) { return d.name.toLowerCase().indexOf(q) !== -1; }).slice(0, 8);
+    var hit = all.filter(function (d) { return d.name.toLowerCase().indexOf(q) !== -1; });
+    hit.sort(function (a, b) {
+      var ae = a.name.toLowerCase() === q ? 0 : 1, be = b.name.toLowerCase() === q ? 0 : 1;
+      return ae - be || a.name.localeCompare(b.name);
+    });
+    return hit.slice(0, 8);
   }
 
   document.querySelectorAll(".chilly-search").forEach(function (form) {
