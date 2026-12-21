@@ -11,6 +11,9 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
+  actions: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -45,6 +48,14 @@ jobs:
             *) echo "::error::TEST2_URL must be https://test2.blackbyte.net"; exit 1 ;;
           esac
           echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: Regenerate factory dashboard snapshot for deployed head
+        if: steps.gate.outputs.deployed == 'true'
+        env:
+          FACTORY_SNAPSHOT_GH: "1"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/factory/dashboard_snapshot.py
+          printf '%s' "$GITHUB_SHA" > wp-content/plugins/example-hello-v2/data/deployed-head.txt
       - name: FTPS upload wp-content plugins and chilly-lean theme to test2
         if: steps.gate.outputs.deployed == 'true'
         env:
