@@ -30,7 +30,16 @@ auto-approve OFF, Version 1 paused, live parked.
   head non-empty, and any future snapshot time stale/unknown; only
   an exact page-type, exact-slug, private, shortcode page shall be
   ready or repaired in place, and an attachment/post/trash/
-  wrong-slug object shall never be ready or updated.
+  wrong-slug object shall never be ready or updated. Slug occupancy
+  shall be checked across page+attachment including trash (every
+  status) before inserting: if the exact slug is occupied by a
+  non-exact object or occupancy cannot be verified, the system shall
+  insert nothing, however often admin init runs (no insert loop, no
+  factory-dashboard-2/-3 write amplification), the marker shall stay
+  invalid/missing and smoke shall fail truthfully until a human
+  clears the occupant; the inserted post shall be verified to have
+  the exact slug (a raced suffixed stray is removed), and a plain
+  post slug, a separate namespace, shall not block creation.
 - Forbidden: hardcoded counts/status, public access, secrets, live,
   Version 1, auto-approve, approving from the dashboard.
 ## Evidence
