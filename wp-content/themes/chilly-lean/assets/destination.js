@@ -120,6 +120,7 @@
         id: r.value,
         title: r.getAttribute("data-plan-title") || "",
         destination: r.getAttribute("data-destination") || "",
+        finePrint: r.getAttribute("data-fine-print") || "",
         unitUsd: unit, days: d
       });
       saveCart(items);
@@ -150,6 +151,12 @@
         maths.textContent = fmt(item.unitUsd) + " × " + item.days +
           (item.days === 1 ? " day" : " days") + " = " + fmt(line);
         row.appendChild(main); row.appendChild(maths);
+        /* Story 30: repeat plan fine print in cart and checkout. */
+        var fine = document.createElement("span");
+        fine.className = "chilly-cart-fine";
+        fine.textContent = item.finePrint ||
+          "Plan fine print was not saved with this cart item — check the plan before checkout.";
+        row.appendChild(fine);
         if (panel.getAttribute("data-dryrun-panel") === "cart") {
           var rm = document.createElement("button");
           rm.type = "button"; rm.className = "chilly-cart-remove";
