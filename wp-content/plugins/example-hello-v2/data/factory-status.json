@@ -1,0 +1,283 @@
+{
+ "generated_at": "2026-12-21T04:50:14+00:00",
+ "source_head": "3a1199b",
+ "source": "stories + metrics.csv + policy/defects.json + AGENTS.md + GitHub CLI helper",
+ "source_status": {
+  "stories": "ok",
+  "metrics": "ok",
+  "defects": "ok",
+  "prs": "ok",
+  "issues": "ok",
+  "runs": "ok",
+  "guardrails": "ok",
+  "source_head": "ok"
+ },
+ "stages": [
+  {
+   "id": "contract",
+   "name": "1 Contract",
+   "rule": "Story is contract: clauses, forbidden, evidence per clause. Sohail approves story or named batch.",
+   "activities": [
+    "22 story contracts in repo",
+    "Open issue #46: Story 22 staging factory dashboard",
+    "Open issue #43: Feature parity batch Stories 19-21: defect policy, login/social, footer/chatbot/support/legal/SEO, reseller/affiliate/wallet"
+   ],
+   "blockers": [],
+   "trace": [
+    "stories/STORY-*.md",
+    "GitHub issues via CLI helper"
+   ]
+  },
+  {
+   "id": "build",
+   "name": "2 Build + local verify",
+   "rule": "Red test first, local CI identical to CI. Red local = no pull request.",
+   "activities": [
+    "Open PR #48: Story 22 staging factory dashboard #46 @ 977854b"
+   ],
+   "blockers": [],
+   "trace": [
+    "GitHub pull requests via CLI helper"
+   ]
+  },
+  {
+   "id": "ci",
+   "name": "3 Deterministic CI + anti-gaming",
+   "rule": "Contract, sabotage, secret scan, PHPStan, unit. Catastrophic guards unconditional.",
+   "activities": [
+    "CI #50730738165 success (main) @ 3a1199b"
+   ],
+   "blockers": [
+    "CI #50730336668 cancelled (agent/story19-hotfix-contamination) @ 81a6c70",
+    "CI #50729680367 cancelled (agent/story19-hotfix-contamination) @ 78967a5",
+    "CI #50729655456 cancelled (agent/story19-hotfix-contamination) @ 7cba475"
+   ],
+   "trace": [
+    "GitHub run 50730738165 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730738165"
+   ]
+  },
+  {
+   "id": "review",
+   "name": "4 Bounded review",
+   "rule": "Standard one reviewer; high risk security verdict + policy approval, exact head.",
+   "activities": [
+    "Verdicts bound to exact head; fresh verdict on new head",
+    "PR #48 awaiting verdict at 977854b"
+   ],
+   "blockers": [
+    "Sohail policy approval required before high-risk merge"
+   ],
+   "trace": [
+    "GitHub pull requests via CLI helper",
+    "PR verdict comments exact head"
+   ]
+  },
+  {
+   "id": "staging",
+   "name": "5 Serialized staging",
+   "rule": "Single deploy lock, test2 only, smoke asserts state, rollback redeploys previous code.",
+   "activities": [
+    "Staging Deploy (test2 only) #50730738106 in_progress (main) @ 3a1199b"
+   ],
+   "blockers": [
+    "Staging Deploy (test2 only) #50730052023 failure (main) @ dde158a",
+    "Staging Deploy (test2 only) #50729343269 failure (main) @ 7e05bb1"
+   ],
+   "trace": [
+    "GitHub run 50730738106 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730738106"
+   ]
+  }
+ ],
+ "async": {
+  "activities": [
+   "QA UIUX functional (test2 only) #50730412152 in_progress (main) @ dde158a"
+  ],
+  "blocker_queue": [
+   "Issue #46: Story 22 staging factory dashboard",
+   "Issue #43: Feature parity batch Stories 19-21: defect policy, login/social, footer/chatbot/support/legal/SEO, reseller/affiliate/wallet"
+  ],
+  "metrics_rows": 16,
+  "metrics_unknown": 16,
+  "defects": [
+   {
+    "clause": "visual fidelity computed styles mobile/desktop light/dark",
+    "id": "DEF-001",
+    "marker": "staging_smoke computed-styles",
+    "name": "theme stylesheet not enqueued",
+    "test": "tests/test_story8_theme_fix.py"
+   },
+   {
+    "clause": "page/single templates render post content",
+    "id": "DEF-002",
+    "marker": "qa account-render",
+    "name": "account template missing login form",
+    "test": "tests/test_story17_uiux.py"
+   },
+   {
+    "clause": "published equals total, categories by location code",
+    "id": "DEF-003",
+    "marker": "data-catalogue",
+    "name": "catalogue count cap and category collapse",
+    "test": "tests/test_story16_catalogue.py"
+   },
+   {
+    "clause": "anonymous shop/product/destination/search/cart/checkout render real content, never coming-soon",
+    "id": "DEF-004",
+    "marker": "data-parity coming-soon=off",
+    "name": "WooCommerce coming-soon intercepts anonymous store pages",
+    "test": "tests/test_story19_parity.py"
+   },
+   {
+    "clause": "Sohail approves story contract or named batch before build",
+    "id": "DEF-005",
+    "marker": "story contract approval line",
+    "name": "self-approved story sequence",
+    "test": "tests/test_story19_parity.py"
+   },
+   {
+    "clause": "one story per lane, checkpoint counts",
+    "id": "DEF-006",
+    "marker": "metrics per story",
+    "name": "bundled stories long lane no checkpoint",
+    "test": "tests/test_story19_parity.py"
+   },
+   {
+    "id": "DEF-007",
+    "name": "shared local tree contamination require without source",
+    "clause": "every require_once target exists in repo tree; isolated lane worktree",
+    "test": "tests/test_story19_parity.py",
+    "marker": "staging smoke parity + no critical error"
+   }
+  ],
+  "trace": [
+   "metrics.csv",
+   "policy/defects.json",
+   "GitHub issues/runs via CLI helper"
+  ]
+ },
+ "remediation": {
+  "dead_letter": [
+   {
+    "item": "CI #50730336668 cancelled (agent/story19-hotfix-contamination) @ 81a6c70",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730336668",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50730336668 @ 81a6c70 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730336668"
+   },
+   {
+    "item": "Staging Deploy (test2 only) #50730052023 failure (main) @ dde158a",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730052023",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50730052023 @ dde158a https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50730052023"
+   },
+   {
+    "item": "CI #50729680367 cancelled (agent/story19-hotfix-contamination) @ 78967a5",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729680367",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729680367 @ 78967a5 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729680367"
+   },
+   {
+    "item": "CI #50729655456 cancelled (agent/story19-hotfix-contamination) @ 7cba475",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729655456",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729655456 @ 7cba475 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729655456"
+   },
+   {
+    "item": "CI #50729531359 cancelled (agent/story22-factory-dashboard) @ b5e0090",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729531359",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729531359 @ b5e0090 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729531359"
+   },
+   {
+    "item": "CI #50729522788 cancelled (agent/story22-factory-dashboard) @ 7692640",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729522788",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729522788 @ 7692640 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729522788"
+   },
+   {
+    "item": "CI #50729512388 cancelled (agent/story22-factory-dashboard) @ daf20ce",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729512388",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729512388 @ daf20ce https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729512388"
+   },
+   {
+    "item": "CI #50729502360 cancelled (agent/story22-factory-dashboard) @ 1323a09",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729502360",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729502360 @ 1323a09 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729502360"
+   },
+   {
+    "item": "CI #50729448963 cancelled (agent/story22-factory-dashboard) @ 98a83f5",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729448963",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729448963 @ 98a83f5 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729448963"
+   },
+   {
+    "item": "Staging Deploy (test2 only) #50729343269 failure (main) @ 7e05bb1",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729343269",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729343269 @ 7e05bb1 https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729343269"
+   },
+   {
+    "item": "CI #50729184636 failure (agent/story22-factory-dashboard) @ ff20a5b",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729184636",
+    "classification": "unknown",
+    "attempts": "unknown",
+    "action": "escalate",
+    "reason": "insufficient-evidence: run name/conclusion only, attempts unknown",
+    "auto_merge": false,
+    "trace": "GitHub run 50729184636 @ ff20a5b https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729184636"
+   }
+  ],
+  "rules": "classify, one bounded fix, local re-check, re-enter with fresh verdicts or escalate; never auto-merge",
+  "trace": [
+   "GitHub failed/cancelled runs via CLI helper",
+   "scripts/factory/remediation.py"
+  ]
+ },
+ "guardrails": {
+  "auto_approve": "OFF",
+  "dry_run": "ON",
+  "version1": "paused",
+  "live": "parked"
+ }
+}
