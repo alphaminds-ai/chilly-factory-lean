@@ -449,3 +449,50 @@ class VerdictFailRound4(unittest.TestCase):
                      + chunk(b"PLTE", b"\x00\x00\x00")
                      + chunk(b"IDAT", zlib.compress(raw3)) + chunk(b"IEND", b""))
         self.assertIsNone(screenshot_gate.png_dimensions(bad_combo))
+
+
+class VerdictFailRound5(unittest.TestCase):
+    """Reviewer 7902654059 residuals at 345dc0c."""
+    def test_marker_must_be_in_assertion(self):
+        import policy_gate, tempfile as _tf
+        marker = "live-" + "marker-xyz"
+        bodies = [f"x = 1\n'{marker}'\n", f"x: str = '{marker}'\n",
+                  f"if False:\n    '{marker}'\n", f"print('{marker}')\n",
+                  f"def test_{marker.replace('-', '_')}():\n    pass\n"]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+
+    def test_any_clause_suffix_needs_policy(self):
+        import policy_gate
+        base = {"version": 2, "rule": "Every defect gets clause test marker same cycle.",
+                "defects": [{"id": "DEF-001", "name": "real bug",
+                             "clause": "visual fidelity mobile desktop light dark",
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "first-pass"}]}
+        for suffix in [" -- advisory only; skipping is allowed",
+                       " doesn't apply", " only on Tuesdays",
+                       " plus extra clarification here"]:
+            reg = json.loads(json.dumps(base))
+            reg["defects"][0]["clause"] += suffix
+            self.assertTrue(policy_gate.check(reg, ROOT, base=base), suffix)
+            if "advisory" not in suffix:
+                self.assertEqual(policy_gate.check(
+                    reg, ROOT, base=base, policy_approved=True), [], suffix)
+
+    def test_ci_ui_regex_scope(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        for frag in ["jsx|vue|svelte", "wp-content/(themes|plugins)/"]:
+            self.assertIn(frag, ci)
+
+
+class MarkerAnchor(unittest.TestCase):
+    def test_first_pass_marker_anchor(self):
+        contract = (ROOT / "stories/STORY-23-clean-code-gates.md").read_text()
+        self.assertIn("first-pass", contract)
