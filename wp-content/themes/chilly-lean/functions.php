@@ -629,6 +629,83 @@ function chilly_lean_cookies_page(): void {
 add_action( 'template_redirect', 'chilly_lean_cookies_page' );
 
 /**
+ * Story 63: eSIM install guides. General device steps only: menu
+ * names vary, no carrier or plan fact is stated, and dry-run
+ * honesty says no QR code is delivered on this test site yet.
+ */
+function chilly_lean_install_guides(): string {
+	$sections = array(
+		array( __( 'Before you start', 'chilly-lean' ), 'ul', array(
+			__( 'Your phone must be carrier-unlocked and must support eSIM. If you are not sure, check first and treat an unclear answer as unknown.', 'chilly-lean' ),
+			__( 'Keep your install details private. Do not share your EID, IMEI or QR code with anyone.', 'chilly-lean' ),
+			__( 'Menu names vary by maker, model and software version. If the wording on your phone differs, look for an Add eSIM option in the mobile or SIM settings.', 'chilly-lean' ),
+		) ),
+		array( __( 'Install on iPhone', 'chilly-lean' ), 'ol', array(
+			__( 'Open Settings, then Mobile Data or Cellular. The name varies.', 'chilly-lean' ),
+			__( 'Tap Add eSIM.', 'chilly-lean' ),
+			__( 'Scan the QR code if one is provided, or enter the details manually if manual details are provided.', 'chilly-lean' ),
+			__( 'Follow the steps on the screen, then give the new line a clear label, for example Travel.', 'chilly-lean' ),
+		) ),
+		array( __( 'Install on Android', 'chilly-lean' ), 'ol', array(
+			__( 'Open Settings, then Network or Connections. The name varies by maker.', 'chilly-lean' ),
+			__( 'Open SIMs or SIM manager, then tap Add eSIM. The wording varies by maker.', 'chilly-lean' ),
+			__( 'Scan the QR code if one is provided, or enter the details manually if manual details are provided.', 'chilly-lean' ),
+			__( 'Follow the steps on the screen, then give the new line a clear label, for example Travel.', 'chilly-lean' ),
+		) ),
+		array( __( 'After you install', 'chilly-lean' ), 'ul', array(
+			__( 'Choose the new line for mobile data when you want to use the plan.', 'chilly-lean' ),
+			__( 'Turn on data roaming for the new line only if the fine print for your plan says to. Not every plan needs the same setting, so check the fine print rather than guessing.', 'chilly-lean' ),
+			__( 'Check the fine print for when the plan starts and how long it lasts. This guide cannot state that for your plan.', 'chilly-lean' ),
+		) ),
+		array( __( 'No signal? Try these checks', 'chilly-lean' ), 'ul', array(
+			__( 'Restart the phone.', 'chilly-lean' ),
+			__( 'Check the new line is turned on and is the line chosen for mobile data.', 'chilly-lean' ),
+			__( 'Check the plan validity and activation wording in the fine print.', 'chilly-lean' ),
+			__( 'Check the phone is still carrier-unlocked and supports eSIM.', 'chilly-lean' ),
+			__( 'If it still does not work, contact support. Never send your EID, IMEI or QR code.', 'chilly-lean' ),
+		) ),
+	);
+	$html = '<section class="chilly-install" data-install-guides="live"><h1>'
+		. esc_html__( 'Install your eSIM', 'chilly-lean' ) . '</h1>'
+		. '<p class="chilly-install-note">' . esc_html__( 'On this test site today, checkout is a dry-run: no payment is taken, no eSIM is provisioned and no QR code is delivered yet. This guide explains the general steps you will use when a plan is delivered to you. It does not promise how delivery will happen.', 'chilly-lean' ) . '</p>';
+	foreach ( $sections as $index => $section ) {
+		$html .= '<h2>' . esc_html( $section[0] ) . '</h2><' . $section[1] . ' class="chilly-install-list">';
+		foreach ( $section[2] as $item ) {
+			$html .= '<li>' . esc_html( $item ) . '</li>';
+		}
+		$html .= '</' . $section[1] . '>';
+		if ( 0 === $index ) {
+			$html .= '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/compatibility/' ) ) . '">'
+				. esc_html__( 'Check phone compatibility', 'chilly-lean' ) . '</a></p>';
+		}
+	}
+	return $html . '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Contact support', 'chilly-lean' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_install_guides', 'chilly_lean_install_guides' );
+/** Story 63: serve /install/ from the theme, no DB page needed. */
+function chilly_lean_install_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'install' !== $path ) { return; }
+	// Header/footer parts first, as on /compatibility/ (Story 59).
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Install your eSIM', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_lean_install_guides() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_install_page' );
+
+/**
  * Story 62: help centre search on the existing support page. Topics
  * link only to routes that already exist in this theme/plugin (footer,
  * header, chatbot, parity pages); no invented answers or articles.
@@ -638,6 +715,7 @@ add_action( 'template_redirect', 'chilly_lean_cookies_page' );
 function chilly_lean_help_search(): string {
 	$topics = array(
 		array( __( 'Phone compatibility check', 'chilly-lean' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'chilly-lean' ), 'phone esim unlocked eid imei carrier device' ),
+		array( __( 'Install your eSIM', 'chilly-lean' ), '/install/', __( 'General iPhone and Android steps to add an eSIM, plus what to check if there is no signal.', 'chilly-lean' ), 'install setup qr scan iphone android add esim signal roaming' ),
 		array( __( 'Cookies and cookie settings', 'chilly-lean' ), '/cookies/', __( 'See the cookies this site uses and accept or reject optional cookies.', 'chilly-lean' ), 'cookie consent tracking storage accept reject settings' ),
 		array( __( 'Refund policy', 'chilly-lean' ), '/refund-policy/', __( 'Read when a refund may be requested through support.', 'chilly-lean' ), 'refund return money back cancel' ),
 		array( __( 'Terms', 'chilly-lean' ), '/terms/', __( 'Read the staging terms shown before checkout.', 'chilly-lean' ), 'terms legal conditions rules' ),
