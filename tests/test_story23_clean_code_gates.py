@@ -523,4 +523,20 @@ class SecurityFailRound6(unittest.TestCase):
             errs = screenshot_gate.check({"views": files}, root)
             self.assertTrue(any("cap" in e for e in errs), errs)
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("grep -qiE", ci)
+        self.assertIn("grep -zqiE", ci)
+
+
+class SecurityFailRound7(unittest.TestCase):
+    """Security 7902982963: git C-quoting evades grep guards."""
+    def test_nul_delimited_ui_and_baseline_guards(self):
+        import subprocess
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("git diff --name-only -z", ci)
+        ui = r"^(wp-content/(themes|plugins)/|.*\.(css|js|mjs|scss|tsx|jsx|vue|svelte|html)$)"
+        base = r"^design/(screenshot-manifest\.json|screenshots/)"
+        for pattern, names in [
+                (ui, ["café.CSS", "wp-content/themes/café.php", "a\nb.TSX"]),
+                (base, ["design/screenshots/café.png"])]:
+            data = b"\x00".join(n.encode() for n in names) + b"\x00"
+            rc = subprocess.run(["grep", "-zqiE", pattern], input=data).returncode
+            self.assertEqual(rc, 0, names)
