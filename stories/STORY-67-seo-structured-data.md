@@ -3,7 +3,9 @@ Approval: green auto-approve (checks green plus independent reviewer and
 security PASS on exact head = policy label, merge, deploy test2; red/FAIL =
 repair; money, live, secrets and big decisions still come to Sohail).
 Dry-run ON, live chilly.red parked, test2 only, staging noindex unchanged.
-Parked decision items excluded.
+Parked decision items excluded. The DEF register lives in policy/, so
+this PR carries the policy-approved label for the sabotage gate; merge
+still needs independent reviewer and security PASS on the exact head.
 Audit (main b930b47): Story 19 derived SEO meta/canonical/OG exists, but
 there is no JSON-LD anywhere in the plugin, theme, tests or QA. The only
 structured data that can appear is WooCommerce native markup: a Product
