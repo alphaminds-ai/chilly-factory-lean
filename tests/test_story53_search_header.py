@@ -1,0 +1,31 @@
+"""Story 53 regression: search dropdown least price, language/currency,
+mobile Get eSIM alignment. Escape was QA asserting only input exists."""
+import pathlib, unittest
+R = pathlib.Path(__file__).resolve().parents[1]
+T = R / "wp-content/themes/chilly-lean"
+class Story53(unittest.TestCase):
+    def test_search_dropdown_least_price_live(self):
+        php = (T/"functions.php").read_text(); js = (T/"assets/search-header.js").read_text()
+        self.assertIn("chilly_lean_destination_index", php)
+        self.assertIn("MIN(CAST(pm.meta_value", php)  # least published price
+        self.assertIn("post_status = 'publish'", php)
+        self.assertIn("chilly_destination_search", php)
+        self.assertIn("minPriceUsd", js); self.assertIn("listbox", php)
+        for f in ["patterns/hero-search.php","patterns/why-cta.php"]:
+            self.assertIn("[chilly_destination_search]", (T/f).read_text())
+            self.assertNotIn("wp:search", (T/f).read_text())
+    def test_language_currency_header(self):
+        h = (T/"parts/header.html").read_text(); js = (T/"assets/search-header.js").read_text()
+        self.assertIn("chilly-language-select", h); self.assertIn("chilly-currency-select", h)
+        self.assertIn("chilly-currency", js); self.assertIn("chilly-language", js)
+        self.assertIn("data-chilly-price-usd", (T/"functions.php").read_text())
+    def test_mobile_get_esim_alignment_css(self):
+        css = (T/"style.css").read_text(); h = (T/"parts/header.html").read_text()
+        self.assertIn("chilly-get-esim", h); self.assertIn(".chilly-get-esim{white-space:nowrap", css)
+        self.assertIn("@media (max-width:640px)", css)
+        self.assertIn(".chilly-header-controls{order:6", css)
+    def test_qa_types_and_asserts(self):
+        qa = (R/"qa-uiux/run.mjs").read_text()
+        for marker in ["search-dropdown-least-price","currency-switch","language-switch","get-esim-aligned"]:
+            self.assertIn(marker, qa)
+if __name__ == "__main__": unittest.main()
