@@ -47,13 +47,22 @@ def check(reg, root, base=None, policy_approved=False):
             errors.append(f"{did} test missing {test}")
         marker = str(d.get("marker", ""))
         if marker and test_path is not None and test_path.is_file():
-            if marker not in test_path.read_text(errors="ignore"):
-                errors.append(f"{did} marker not in named test {test}: {marker}")
+            code = "\n".join(
+                ln for ln in test_path.read_text(errors="ignore").splitlines()
+                if not ln.lstrip().startswith("#"))
+            if marker not in code:
+                errors.append(f"{did} marker not in code of named test "
+                              f"{test}: {marker}")
     if base is not None:
         # Content monotonicity: keeping IDs while gutting clause/rule/
         # test/marker is shrink by another name (class escape eececf8).
         if str(base.get("rule", "")) not in str(reg.get("rule", "")):
             errors.append("register rule gutted vs base (must contain base rule)")
+        rule_suffix = str(reg.get("rule", "")).replace(
+            str(base.get("rule", "")), "", 1).lower()
+        if re.search(r"\b(repealed|no longer|not required|waived|ignore|exempt)\b",
+                     rule_suffix):
+            errors.append("register rule negation appended vs base")
         if isinstance(reg.get("version"), int) and isinstance(base.get("version"), int):
             if reg["version"] < base["version"]:
                 errors.append("register version went backwards vs base")
@@ -66,6 +75,11 @@ def check(reg, root, base=None, policy_approved=False):
                 continue
             if str(bd.get("clause", "")) not in str(nd.get("clause", "")):
                 errors.append(f"{bid} clause gutted vs base")
+            suffix = str(nd.get("clause", "")).replace(
+                str(bd.get("clause", "")), "", 1).lower()
+            if re.search(r"\b(repealed|no longer|not required|waived|"
+                         r"ignore|exempt)\b", suffix):
+                errors.append(f"{bid} clause negation appended vs base")
             for k in ("name", "test", "marker"):
                 if str(nd.get(k, "")) != str(bd.get(k, "")) and not policy_approved:
                     errors.append(f"{bid} {k} changed vs base without "
