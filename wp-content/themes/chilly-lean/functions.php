@@ -172,13 +172,34 @@ function chilly_lean_destination(): string {
 	if ( array() === $products ) {
 		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head . $empty . '</section>';
 	}
-	$rows = ''; $first_label = ''; $first_price = '0';
+	// Story 54: type and one-day eligibility derive live from published
+	// plan name + validity meta. Unlimited only when the name says so.
+	$counts = array( 'all' => count( $products ), 'unlimited' => 0, 'fixed' => 0 );
+	foreach ( $products as $product ) {
+		$counts[ false !== stripos( get_the_title( $product ), 'unlimited' ) ? 'unlimited' : 'fixed' ]++;
+	}
+	$toggle = '<div class="chilly-data-toggle" role="group" aria-label="'
+		. esc_attr__( 'Plan type', 'chilly-lean' ) . '">';
+	foreach ( array(
+		'all' => __( 'All plans', 'chilly-lean' ),
+		'unlimited' => __( 'Unlimited data', 'chilly-lean' ),
+		'fixed' => __( 'Fixed data', 'chilly-lean' ),
+	) as $filter => $filter_label ) {
+		$toggle .= '<button type="button" class="chilly-data-toggle-btn" data-filter="'
+			. esc_attr( $filter ) . '" aria-pressed="' . ( 'all' === $filter ? 'true' : 'false' ) . '">'
+			. esc_html( $filter_label ) . ' (' . esc_html( (string) $counts[ $filter ] ) . ')</button>';
+	}
+	$toggle .= '</div>';
+	$rows = ''; $first_label = ''; $first_price = '0'; $first_one_day = false;
 	foreach ( $products as $i => $product ) {
 		$price = get_post_meta( $product->ID, '_price', true );
 		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
+		$validity = get_post_meta( $product->ID, '_chilly_validity', true );
+		$one_day = is_string( $validity ) && 1 === preg_match( '/^1\s+day\b/i', trim( $validity ) );
+		$plan_type = false !== stripos( get_the_title( $product ), 'unlimited' ) ? 'unlimited' : 'fixed';
 		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
 			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
-		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; }
+		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; $first_one_day = $one_day; }
 		$fine = '';
 		foreach ( array(
 			'_chilly_data' => __( 'Data', 'chilly-lean' ),
@@ -193,21 +214,35 @@ function chilly_lean_destination(): string {
 			$fine .= '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> '
 				. esc_html( is_string( $val ) && '' !== $val ? $val : __( 'not provided by supplier', 'chilly-lean' ) ) . '</span>';
 		}
-		$rows .= '<label class="chilly-plan-row"><input type="radio" name="chilly-plan" value="'
-			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '"'
+		$rows .= '<label class="chilly-plan-row" data-plan-type="' . esc_attr( $plan_type ) . '"><input type="radio" name="chilly-plan" value="'
+			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
+			. '" data-one-day="' . ( $one_day ? '1' : '0' ) . '" data-plan-title="' . esc_attr( get_the_title( $product ) )
+			. '" data-destination="' . esc_attr( $term->name ) . '"'
 			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
 			. esc_html( get_the_title( $product ) ) . '</strong><span class="chilly-plan-fine">' . $fine
-			. '</span></span><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span></label>';
+			. '</span></span><span class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
+			. ( $one_day ? '<span class="chilly-per-day">/' . esc_html__( 'day', 'chilly-lean' ) . '</span>' : '' ) . '</span></label>';
 	}
+	$days = '<span class="chilly-days-selector"' . ( $first_one_day ? '' : ' hidden' ) . '>'
+		. '<span class="chilly-days-label">' . esc_html__( 'Days', 'chilly-lean' ) . '</span>'
+		. '<button type="button" class="chilly-days-minus" aria-label="' . esc_attr__( 'Remove one day', 'chilly-lean' ) . '">&minus;</button>'
+		. '<input class="chilly-days-input" type="number" min="1" max="30" step="1" value="1" aria-label="' . esc_attr__( 'Number of days', 'chilly-lean' ) . '" />'
+		. '<button type="button" class="chilly-days-plus" aria-label="' . esc_attr__( 'Add one day', 'chilly-lean' ) . '">+</button></span>';
 	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
 		. esc_attr( (string) count( $products ) ) . '">' . $crumb . $head
 		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' ) . '</p>'
+		. $toggle
 		. '<form class="chilly-plan-form">' . $rows
+		. '<p class="chilly-no-matching-plans" hidden>' . esc_html__( 'No plans of this type for this destination yet. Choose All plans to see every published plan.', 'chilly-lean' ) . '</p>'
 		. '<div class="chilly-checkout-bar"><span>' . esc_html__( 'Selected plan', 'chilly-lean' )
-		. ': <strong class="chilly-selected-price" data-chilly-price-usd="' . esc_attr( $first_price ) . '">' . esc_html( $first_label ) . '</strong></span>'
+		. ': <strong class="chilly-selected-price" data-chilly-price-usd="' . esc_attr( $first_price ) . '">' . esc_html( $first_label ) . '</strong>'
+		. ' <span class="chilly-price-breakdown"></span></span>' . $days
+		. '<button type="button" class="chilly-add-to-cart">' . esc_html__( 'Add to cart', 'chilly-lean' ) . '</button>'
+		. '<a class="chilly-view-cart" href="' . esc_url( home_url( '/cart/' ) ) . '">' . esc_html__( 'View cart', 'chilly-lean' ) . '</a>'
+		. '<span class="chilly-added-note" role="status"></span>'
 		. '<button type="button" class="chilly-checkout-btn" disabled aria-disabled="true" data-dry-run="1">'
 		. esc_html__( 'Checkout (dry-run)', 'chilly-lean' ) . '</button></div>'
-		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment or provisioning is taken.', 'chilly-lean' ) . '</p></form></section>';
+		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: adding to cart takes no payment and provisions no eSIM.', 'chilly-lean' ) . '</p></form></section>';
 }
 add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
 
@@ -309,3 +344,47 @@ add_action( 'deleted_post', 'chilly_lean_destination_index_flush' );
 add_action( 'edited_product_cat', 'chilly_lean_destination_index_flush' );
 add_action( 'created_product_cat', 'chilly_lean_destination_index_flush' );
 add_action( 'deleted_product_cat', 'chilly_lean_destination_index_flush' );
+
+/**
+ * Story 54: clear dry-run cart and checkout panels. The cart lives only
+ * in the browser (localStorage); products stay not purchasable, no
+ * WooCommerce order, payment or provisioning is created.
+ */
+function chilly_lean_cart_checkout_panel( string $content ): string {
+	static $done = false;
+	if ( $done || ! is_main_query() || ! in_the_loop() ) {
+		return $content;
+	}
+	$is_cart_page = function_exists( 'is_cart' ) && is_cart();
+	$is_checkout_page = function_exists( 'is_checkout' ) && is_checkout();
+	if ( ! $is_cart_page && ! $is_checkout_page ) {
+		return $content;
+	}
+	$done = true;
+	$kind = $is_checkout_page ? 'checkout' : 'cart';
+	$panel = '<section class="' . ( $is_checkout_page ? 'chilly-dryrun-checkout' : 'chilly-dryrun-cart' )
+		. '" data-dryrun-panel="' . $kind . '"><h2>'
+		. esc_html( $is_checkout_page ? __( 'Checkout summary (dry-run)', 'chilly-lean' ) : __( 'Your cart (dry-run)', 'chilly-lean' ) ) . '</h2>'
+		. '<div class="chilly-cart-items"></div>'
+		. '<p class="chilly-cart-empty">' . esc_html__( 'Your cart is empty.', 'chilly-lean' )
+		. ' <a href="' . esc_url( home_url( '/shop/' ) ) . '">' . esc_html__( 'Browse destinations', 'chilly-lean' ) . '</a></p>'
+		. '<p class="chilly-cart-total-row">' . esc_html__( 'Total', 'chilly-lean' )
+		. ': <strong class="chilly-cart-total">USD 0.00</strong></p>';
+	if ( $is_cart_page ) {
+		$panel .= '<p class="chilly-cart-actions"><button type="button" class="chilly-clear-cart">'
+			. esc_html__( 'Clear cart', 'chilly-lean' ) . '</button> '
+			. '<a class="chilly-go-checkout" href="' . esc_url( home_url( '/checkout/?chilly-dry-run=1' ) ) . '">'
+			. esc_html__( 'Go to checkout', 'chilly-lean' ) . '</a></p>';
+	} else {
+		$panel .= '<p><button type="button" class="chilly-pay-btn" disabled aria-disabled="true" data-dry-run="1">'
+			. esc_html__( 'Pay (dry-run disabled)', 'chilly-lean' ) . '</button></p>'
+			. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment is taken, no eSIM is provisioned and no order is created.', 'chilly-lean' ) . '</p>';
+	}
+	return $panel . '</section>' . $content;
+}
+add_filter( 'the_content', 'chilly_lean_cart_checkout_panel' );
+/** Let the dry-run checkout summary render even though the Woo cart is empty. */
+function chilly_lean_dryrun_checkout_no_redirect( bool $redirect ): bool {
+	return isset( $_GET['chilly-dry-run'] ) ? false : $redirect;
+}
+add_filter( 'woocommerce_checkout_redirect_empty_cart', 'chilly_lean_dryrun_checkout_no_redirect' );

@@ -175,6 +175,155 @@ for (const view of views) {
     } else rec("destination-selection-price", view.name, !!dest.selPrice, `single row price=${dest.selPrice}`);
     rec("destination-checkout-dryrun", view.name, dest.btn && dest.btn.disabled && dest.btn.dry === "1" && !dest.loginWall, JSON.stringify(dest.btn)+` loginWall=${dest.loginWall}`);
     rec("destination-tap-targets", view.name, dest.rowH >= 48 && dest.btn && dest.btn.h >= 48, `rowH=${dest.rowH} btnH=${dest.btn?.h}`);
+    // Story 54: days selector, Unlimited/Fixed toggle, dry-run cart/checkout
+    const s54 = await page.evaluate(() => {
+      const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
+      if (one) { one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true })); }
+      const btns = [...document.querySelectorAll(".chilly-data-toggle-btn")].map(b => b.textContent.trim());
+      const btnCounts = btns.map(t => Number((t.match(/\((\d+)\)/) || [])[1]));
+      return { hasOneDay: !!one, unit: one ? parseFloat(one.dataset.priceUsd) : 0, btns, btnCounts,
+        rows: document.querySelectorAll(".chilly-plan-row").length,
+        unlimited: document.querySelectorAll('.chilly-plan-row[data-plan-type="unlimited"]').length,
+        fixed: document.querySelectorAll('.chilly-plan-row[data-plan-type="fixed"]').length };
+    });
+    await page.click(".chilly-days-plus"); await page.click(".chilly-days-plus");
+    await page.waitForTimeout(200);
+    const daysState = await page.evaluate(() => ({
+      days: document.querySelector(".chilly-days-input")?.value,
+      selectorVisible: !document.querySelector(".chilly-days-selector")?.hidden,
+      breakdown: document.querySelector(".chilly-price-breakdown")?.textContent || "",
+      total: document.querySelector(".chilly-selected-price")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    const expectedTotal = "USD " + (s54.unit * 3).toFixed(2);
+    rec("days-selector-total", view.name, s54.hasOneDay && daysState.days === "3" && daysState.selectorVisible &&
+      daysState.total === expectedTotal && daysState.breakdown.includes("× 3 days") &&
+      daysState.breakdown.includes(expectedTotal) && daysState.overflow <= 1,
+      `unit=${s54.unit} days=${daysState.days} total=${daysState.total} expected=${expectedTotal} breakdown=${daysState.breakdown}`);
+    await page.click(".chilly-days-minus"); await page.waitForTimeout(150);
+    const afterMinus = await page.evaluate(() => document.querySelector(".chilly-days-input")?.value);
+    await page.click('.chilly-data-toggle-btn[data-filter="fixed"]'); await page.waitForTimeout(200);
+    const fixedState = await page.evaluate(() => ({
+      visible: [...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).length,
+      visibleTypes: [...new Set([...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).map(r => r.dataset.planType))],
+      pressed: document.querySelector('.chilly-data-toggle-btn[data-filter="fixed"]')?.getAttribute("aria-pressed") }));
+    await page.click('.chilly-data-toggle-btn[data-filter="unlimited"]'); await page.waitForTimeout(200);
+    const unlState = await page.evaluate(() => ({
+      visible: [...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).length,
+      visibleTypes: [...new Set([...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).map(r => r.dataset.planType))],
+      noMatch: !document.querySelector(".chilly-no-matching-plans")?.hidden,
+      addDisabled: !!document.querySelector(".chilly-add-to-cart")?.disabled,
+      selPrice: document.querySelector(".chilly-selected-price")?.textContent || "" }));
+    await page.click('.chilly-data-toggle-btn[data-filter="all"]'); await page.waitForTimeout(200);
+    const allState = await page.evaluate(() => [...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).length);
+    rec("data-type-toggle", view.name, s54.btns.length === 3 &&
+      s54.btnCounts[0] === s54.rows && s54.btnCounts[1] === s54.unlimited && s54.btnCounts[2] === s54.fixed &&
+      s54.unlimited + s54.fixed === s54.rows &&
+      fixedState.visible === s54.fixed && fixedState.visibleTypes.join() === "fixed" && fixedState.pressed === "true" &&
+      unlState.visible === s54.unlimited && (s54.unlimited === 0
+        ? (unlState.noMatch && unlState.addDisabled && unlState.selPrice === "—")
+        : unlState.visibleTypes.join() === "unlimited") &&
+      allState === s54.rows && afterMinus === "2",
+      `btns=${s54.btns.join("|")} rows=${s54.rows} unl=${s54.unlimited} fixed=${s54.fixed} fixedVis=${fixedState.visible} unlVis=${unlState.visible} allVis=${allState}`);
+    const clampState = await page.evaluate(() => {
+      const input = document.querySelector(".chilly-days-input");
+      const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
+      one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
+      input.value = "99"; input.dispatchEvent(new Event("change", { bubbles: true }));
+      const hi = input.value;
+      input.value = "0"; input.dispatchEvent(new Event("change", { bubbles: true }));
+      const lo = input.value;
+      input.value = "2"; input.dispatchEvent(new Event("change", { bubbles: true }));
+      const multi = document.querySelector('.chilly-plan-row input[data-one-day="0"]');
+      let multiHidden = null;
+      if (multi) { multi.checked = true; multi.dispatchEvent(new Event("change", { bubbles: true }));
+        multiHidden = document.querySelector(".chilly-days-selector")?.hidden; }
+      one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
+      return { hi, lo, multiHidden, hasMulti: !!multi };
+    });
+    await page.selectOption(".chilly-currency-select", "AED"); await page.waitForTimeout(250);
+    const aedBreak = await page.evaluate(() => document.querySelector(".chilly-price-breakdown")?.textContent || "");
+    await page.selectOption(".chilly-currency-select", "USD"); await page.waitForTimeout(250);
+    rec("days-clamp-currency", view.name, clampState.hi === "30" && clampState.lo === "1" &&
+      (!clampState.hasMulti || clampState.multiHidden === true) && /AED/.test(aedBreak),
+      `hi=${clampState.hi} lo=${clampState.lo} multiHidden=${clampState.multiHidden} aed=${aedBreak}`);
+    // Japan has live unlimited plans: positive filter proof there.
+    const japanUrl = await page.evaluate(() => (window.chillyDestinations || []).find(d => d.name === "Japan")?.url || "");
+    if (japanUrl) {
+      await go(new URL(japanUrl, BASE).pathname);
+      await page.evaluate(() => {
+        const fixed = document.querySelector('.chilly-plan-row[data-plan-type="fixed"] input');
+        if (fixed) { fixed.checked = true; fixed.dispatchEvent(new Event("change", { bubbles: true })); }
+      });
+      await page.click('.chilly-data-toggle-btn[data-filter="unlimited"]'); await page.waitForTimeout(200);
+      const jp = await page.evaluate(() => ({
+        visible: [...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).length,
+        types: [...new Set([...document.querySelectorAll(".chilly-plan-row")].filter(r => !r.hidden).map(r => r.dataset.planType))],
+        checkedType: document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.dataset.planType,
+        checkedVisible: !document.querySelector(".chilly-plan-row input:checked")?.closest(".chilly-plan-row")?.hidden }));
+      rec("data-type-toggle-unlimited-live", view.name, jp.visible >= 1 && jp.types.join() === "unlimited" &&
+        jp.checkedType === "unlimited" && jp.checkedVisible,
+        `japan unlimited visible=${jp.visible} types=${jp.types} checked=${jp.checkedType}`);
+      await go(catPath);
+    } else rec("data-type-toggle-unlimited-live", view.name, false, "Japan destination missing from live index");
+    // Add selected one-day plan, 2 days, to dry-run cart.
+    await page.evaluate(() => {
+      const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
+      one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
+      const input = document.querySelector(".chilly-days-input");
+      input.value = "2"; input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.click(".chilly-add-to-cart"); await page.waitForTimeout(200);
+    const added = await page.evaluate(() => ({
+      note: document.querySelector(".chilly-added-note")?.textContent || "",
+      badge: document.querySelector(".chilly-cart-count")?.textContent || "",
+      stored: JSON.parse(localStorage.getItem("chilly-dryrun-cart") || "[]") }));
+    const cartExpected = "USD " + (s54.unit * 2).toFixed(2);
+    rec("add-to-cart-dryrun", view.name, /Added to cart/.test(added.note) && added.badge === "1" &&
+      added.stored.length === 1 && added.stored[0].days === 2,
+      `note=${added.note} badge=${added.badge} stored=${JSON.stringify(added.stored).slice(0, 200)}`);
+    await page.click(".chilly-view-cart"); await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
+    const cartState = await page.evaluate(() => ({
+      panel: !!document.querySelector('[data-dryrun-panel="cart"]'),
+      items: document.querySelectorAll(".chilly-cart-item").length,
+      text: document.querySelector('[data-dryrun-panel="cart"]')?.innerText || "",
+      total: document.querySelector(".chilly-cart-total")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("cart-clear-total", view.name, cartState.panel && cartState.items === 1 &&
+      cartState.total === cartExpected && cartState.text.includes("× 2 days") && cartState.overflow <= 1,
+      `items=${cartState.items} total=${cartState.total} expected=${cartExpected}`);
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-cart.png` });
+    await page.click(".chilly-go-checkout"); await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
+    const coState = await page.evaluate(() => ({
+      panel: !!document.querySelector('[data-dryrun-panel="checkout"]'),
+      items: document.querySelectorAll(".chilly-cart-item").length,
+      total: document.querySelector(".chilly-cart-total")?.textContent || "",
+      pay: (() => { const b = document.querySelector(".chilly-pay-btn"); return b ? { disabled: b.disabled, dry: b.dataset.dryRun, text: b.textContent.trim() } : null; })(),
+      text: document.querySelector('[data-dryrun-panel="checkout"]')?.innerText || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("checkout-dryrun-summary", view.name, coState.panel && coState.items === 1 &&
+      coState.total === cartExpected && coState.pay && coState.pay.disabled && coState.pay.dry === "1" &&
+      /no payment is taken/.test(coState.text) && coState.overflow <= 1,
+      `items=${coState.items} total=${coState.total} pay=${JSON.stringify(coState.pay)}`);
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-checkout-dryrun.png` });
+    await go("/cart/");
+    await page.click(".chilly-clear-cart"); await page.waitForTimeout(200);
+    const cleared = await page.evaluate(() => ({
+      items: document.querySelectorAll(".chilly-cart-item").length,
+      emptyVisible: !document.querySelector(".chilly-cart-empty")?.hidden }));
+    rec("cart-clear-empties", view.name, cleared.items === 0 && cleared.emptyVisible, JSON.stringify(cleared));
+    await go(catPath);
+    await page.evaluate(() => {
+      const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
+      one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.click(".chilly-add-to-cart"); await page.waitForTimeout(200);
+    await go("/cart/");
+    await page.click(".chilly-cart-remove"); await page.waitForTimeout(200);
+    const removed = await page.evaluate(() => ({
+      items: document.querySelectorAll(".chilly-cart-item").length,
+      badgeHidden: !!document.querySelector(".chilly-cart-count")?.hidden }));
+    rec("cart-remove-item", view.name, removed.items === 0 && removed.badgeHidden, JSON.stringify(removed));
+    await go(catPath);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination.png` });
 
     // PRODUCT + plan selection / dry-run purchasable state

@@ -97,6 +97,27 @@
    "clause": "mobile header Get eSIM in viewport, centred, no overflow",
    "test": "tests/test_story53_search_header.py",
    "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
+  },
+  {
+   "id": "DEF-016",
+   "name": "one-day plans had no days quantity or clear total",
+   "clause": "selected one-day plan shows days selector 1-30, breakdown unit x days = total, price per day",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa days-selector-total"
+  },
+  {
+   "id": "DEF-017",
+   "name": "destination plans had no Unlimited/Fixed filter",
+   "clause": "All/Unlimited/Fixed toggle with live counts filters rows by published plan type, honest zero state",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa data-type-toggle data-type-toggle-unlimited-live"
+  },
+  {
+   "id": "DEF-018",
+   "name": "cart/checkout path missing for selected plans",
+   "clause": "add to dry-run cart, clear cart page with totals, checkout summary with pay disabled, no payment/provisioning/order",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa add-to-cart-dryrun cart-clear-total checkout-dryrun-summary cart-clear-empties"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
