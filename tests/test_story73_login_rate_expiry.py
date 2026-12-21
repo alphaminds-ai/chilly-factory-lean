@@ -108,6 +108,18 @@ class Story73(unittest.TestCase):
             "in_array( $bucket, array( 'login', 'loginmail', 'verify', 'verifymail', 'codeattempt' ), true )",
             BLOCK)
         self.assertLess(BLOCK.index("in_array( $bucket"), BLOCK.index("INSERT IGNORE"))
+        # SEC73-1: write failures fail closed. Each write result and
+        # last_error are checked immediately, before a later SELECT can
+        # clear last_error and read back a stale under-limit count.
+        self.assertIn("$inserted = $wpdb->query(", BLOCK)
+        self.assertIn("false === $inserted || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertIn("$updated = $wpdb->query(", BLOCK)
+        self.assertIn("false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error", BLOCK)
+        self.assertLess(BLOCK.index("false === $inserted"), BLOCK.index("UPDATE {$wpdb->options}"))
+        self.assertLess(BLOCK.index("false === $updated"), BLOCK.index("SELECT option_value"))
+        # No discarded counter write remains in either rate helper.
+        self.assertNotIn("\t$wpdb->query( $wpdb->prepare( \"INSERT IGNORE", P)
+        self.assertNotIn("\t$wpdb->query( $wpdb->prepare( \"UPDATE {$wpdb->options} SET option_value = CASE", P)
     def test_contract_and_defect(self):
         for marker in ["DEF-033", "issue #109", "WP-Cron", "100", "fail closed",
                        "chilly_support_rate_", "QA clause: none added",
