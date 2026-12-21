@@ -18,3 +18,6 @@ class WC_Product_Simple extends WC_Product {
 	public function save(): int { return 0; }
 }
 function wc_get_product( int $id ): WC_Product|false { return false; }
+
+function is_cart(): bool {}
+function is_checkout(): bool {}

@@ -168,3 +168,30 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-checkout-bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding:18px;border:1px solid var(--chilly-line);border-radius:20px;background:var(--chilly-mist)}
 .chilly-checkout-btn{min-height:48px;border-radius:999px;border:0;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:not-allowed;opacity:.75}
 .chilly-dryrun-note{color:var(--chilly-muted)}
+/* Story 19 footer/support/chatbot/login */
+.chilly-footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:28px;max-width:1200px;margin:0 auto}
+.chilly-footer-grid nav{display:grid;gap:10px;align-content:start}
+.chilly-footer-grid nav a{text-decoration:none;font-weight:600;min-height:48px;display:flex;align-items:center}
+.chilly-footer-grid h3{margin:0}
+.chilly-footer-legal{max-width:1200px;margin:28px auto 0;color:var(--chilly-muted)}
+.chilly-support label,.chilly-login-card label{display:grid;gap:6px;margin:14px 0;font-weight:700}
+.chilly-support input,.chilly-support select,.chilly-support textarea,.chilly-login-card input,.chilly-login-card select{min-height:48px;border:1px solid var(--chilly-line);border-radius:14px;padding:10px 14px;background:var(--chilly-card);color:var(--chilly-text);font:inherit}
+.chilly-support button,.chilly-login-card button{min-height:48px;border:0;border-radius:999px;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer}
+.chilly-honeypot{position:absolute;left:-9999px}
+.chilly-chat{position:fixed;right:18px;bottom:18px;z-index:80}
+.chilly-chat-btn{min-height:52px;border:0;border-radius:999px;padding:0 24px;background:#101418;color:var(--chilly-yellow);font-weight:800;box-shadow:0 12px 30px rgb(16 20 24/25%);cursor:pointer}
+.chilly-chat-panel{position:absolute;right:0;bottom:64px;width:min(360px,calc(100vw - 36px));max-height:min(520px,calc(100vh - 110px));display:grid;grid-template-rows:auto 1fr auto;background:var(--chilly-card);color:var(--chilly-text);border:1px solid var(--chilly-line);border-radius:24px;box-shadow:0 20px 50px rgb(16 20 24/25%);overflow:hidden}
+.chilly-chat-panel[hidden]{display:none}
+.chilly-chat-panel header{display:flex;gap:10px;align-items:center;padding:16px;border-bottom:1px solid var(--chilly-line)}
+.chilly-chat-panel header span{color:var(--chilly-muted);font-size:.85rem;flex:1}
+.chilly-chat-close{width:44px;height:44px;border:1px solid var(--chilly-line);border-radius:999px;background:var(--chilly-mist);color:var(--chilly-text);cursor:pointer}
+.chilly-chat-log{padding:16px;overflow:auto;display:grid;gap:10px;align-content:start}
+.chilly-chat-log p{margin:0;background:var(--chilly-mist);border-radius:16px;padding:12px 14px}
+.chilly-chat-log .chilly-chat-user{background:var(--chilly-sky)}
+.chilly-chat-form{display:flex;gap:8px;padding:14px;border-top:1px solid var(--chilly-line)}
+.chilly-chat-input{flex:1;min-width:0;min-height:48px;border:1px solid var(--chilly-line);border-radius:999px;padding:0 16px;background:var(--chilly-card);color:var(--chilly-text)}
+.chilly-chat-form button{min-height:48px;border:0;border-radius:999px;padding:0 20px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer}
+.chilly-social{display:grid;gap:10px;margin-top:18px}
+.chilly-social button{min-height:48px;border:1px solid var(--chilly-line);border-radius:999px;background:var(--chilly-mist);color:var(--chilly-muted);font-weight:700}
+.chilly-dashboard{display:grid;gap:16px}
+@media (max-width:640px){.chilly-footer-grid{grid-template-columns:1fr 1fr}.chilly-chat{right:12px;bottom:12px}}

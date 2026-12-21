@@ -99,6 +99,11 @@ try {
     }
 
     // Story 8: computed-style compare vs approved Stitch design.
+    // Story 19 coming-soon defect regression + parity marker.
+    if (/Great things are on the horizon|Something big is brewing/.test(text)) throw new Error(`Smoke ${view.name}: coming-soon page rendered`);
+    const parity = await page.evaluate(() => document.querySelector("[data-parity]")?.dataset || null);
+    if (!parity || parity.comingSoon !== "off" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
+      throw new Error(`Smoke ${view.name}: parity ${JSON.stringify(parity)}`);
     if (/Sample Page|V2 Hello/.test(text)) throw new Error(`Smoke ${view.name}: auto page nav present`);
     const cs = await page.evaluate(() => {
       const g = (sel) => { const el = document.querySelector(sel);
