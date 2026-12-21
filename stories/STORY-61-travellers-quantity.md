@@ -40,5 +40,8 @@ Risk: standard (browser-only dry-run cart maths/display; no money/auth/SQL/hooks
 | failure-1 | test:tests/test_story61_travellers_quantity.py::test_legacy_and_fixed_honesty |
 QA clause: travellers-quantity + travellers-legacy-cart (qa-uiux/run.mjs), mobile/desktop
 light/dark: bounds, total change, stored travellers, cart edit/totals, checkout, Pay disabled,
-legacy 1 traveller, no overflow. Evidence: red tests, local checks, PR CI, exact-head verdicts,
+legacy 1 traveller, no overflow. Repair (DEF-025): Story 54 test asserts the shared stepper
+bounds/clamp contract instead of the removed Math.min(30 literal, and QA cookie-consent
+distinguishes missing chillyConsent from a correct null choice.
+Evidence: red tests, local checks, PR CI, exact-head verdicts,
 test2 smoke and QA, phone check. Unknown never PASS.
