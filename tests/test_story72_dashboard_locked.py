@@ -129,7 +129,14 @@ echo "locked html OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-1], "DEF-032")
+        # Presence and order only, never exact last (DEF-034): later
+        # defects may be appended after DEF-032.
+        self.assertIn("DEF-032", ids)
+        self.assertEqual(ids, sorted(ids))  # append order preserved
+        i32 = ids.index("DEF-032")
+        self.assertGreaterEqual(i32, 2)
+        self.assertEqual(ids[i32 - 2:i32 + 1],
+                         ["DEF-030", "DEF-031", "DEF-032"])
         d32 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-032"]
         self.assertEqual([d["test"] for d in d32],
                          ["tests/test_story72_dashboard_locked.py"])
