@@ -7,8 +7,9 @@ excluded. Builder does not apply the policy label. Audit main
 f1ff982: policy/defects.json + policy_gate.py, check_contract.py,
 verdict_gate.py exact-head, dashboard_snapshot.py, FactoryDashboard
 admin-only locked logged-out, approval queue, metrics report exist;
-reuse them, no duplicate system. DEF register ends DEF-027; no real
-new defect found, so no DEF entry.
+reuse them, no duplicate system. DEF register ended DEF-027;
+security FAIL on PR 100 found gate-forgery evasions, so DEF-028
+was added in the bounded repair with regression tests.
 - requires-1: policy/gates.json lists all 12 gates (contract, build/local verify, CI anti-gaming, reviewer, security, policy label, merge, staging deploy, smoke, QA 4 views, phone acceptance, metrics/policy update), each with ask/check/decide/save/pick and the four decide outcomes, definitions in plain English.
 - ensures-1: validator fails CI on missing/malformed gate or field; decide() PASS only on PASS evidence at exact head; unknown or stale head never PASS; money/live/secrets/big parks; unfixable FAIL discards and rewrites.
 - ensures-2: changed story contracts in a pull request must carry the Ask Check Decide Save Pick section; old contracts untouched.
