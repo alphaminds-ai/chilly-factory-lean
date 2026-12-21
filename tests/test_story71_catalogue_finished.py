@@ -194,7 +194,16 @@ echo "guard OK";
             self.assertIn(token, CONTRACT)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids[-1], "DEF-032")
+        # Presence and order only, never exact last (DEF-034): later
+        # defects may be appended after DEF-031 and DEF-032.
+        self.assertIn("DEF-031", ids)
+        self.assertIn("DEF-032", ids)
+        self.assertEqual(ids, sorted(ids))  # append order preserved
+        i31 = ids.index("DEF-031")
+        self.assertGreaterEqual(i31, 2)
+        self.assertEqual(ids[i31 - 2:i31 + 1],
+                         ["DEF-029", "DEF-030", "DEF-031"])
+        self.assertLess(i31, ids.index("DEF-032"))
         d31 = [d for d in DEFECTS["defects"] if d["id"] == "DEF-031"]
         self.assertEqual([d["test"] for d in d31],
                          ["tests/test_story71_catalogue_finished.py"])
