@@ -540,3 +540,32 @@ class SecurityFailRound7(unittest.TestCase):
             data = b"\x00".join(n.encode() for n in names) + b"\x00"
             rc = subprocess.run(["grep", "-zqiE", pattern], input=data).returncode
             self.assertEqual(rc, 0, names)
+
+
+class ReviewerFailRound8(unittest.TestCase):
+    """Reviewer 7903132579 dead-assert marker class."""
+    def test_dead_assert_marker_fails(self):
+        import policy_gate, tempfile as _tf
+        marker = "live-" + "marker-xyz"
+        bodies = [
+            f"def test_x():\n    if False:\n        assert '{marker}'\n",
+            f"def test_x():\n    while False:\n        assert '{marker}'\n",
+            f"def test_x():\n    return\n    assert '{marker}'\n",
+            f"def helper():\n    assert '{marker}'\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    @unittest.skip('x')\n    def test_x(self): self.assertIn('{marker}', 'y')\n",
+            f"def test_x():\n    assert True, '{marker}'\n",
+            f"def test_x():\n    assert False or '{marker}'\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+            (root / "tests/test_x.py").write_text(
+                f"def test_x():\n    assert '{marker}' in 'x{marker}y'\n")
+            self.assertEqual(policy_gate.check(reg, root), [])
