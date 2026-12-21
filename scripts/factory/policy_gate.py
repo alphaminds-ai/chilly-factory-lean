@@ -57,7 +57,7 @@ def check(reg, root, base=None, policy_approved=False):
         # test/marker is shrink by another name (class escape eececf8).
         if str(base.get("rule", "")) not in str(reg.get("rule", "")):
             errors.append("register rule gutted vs base (must contain base rule)")
-        if _negated(str(base.get("rule", "")), str(reg.get("rule", ""))):
+        if _negated(str(base.get("rule", "")), str(reg.get("rule", "")), policy_approved):
             errors.append("register rule negation/prepend vs base")
         if isinstance(reg.get("version"), int) and isinstance(base.get("version"), int):
             if reg["version"] < base["version"]:
@@ -71,7 +71,7 @@ def check(reg, root, base=None, policy_approved=False):
                 continue
             if str(bd.get("clause", "")) not in str(nd.get("clause", "")):
                 errors.append(f"{bid} clause gutted vs base")
-            if _negated(str(bd.get("clause", "")), str(nd.get("clause", ""))):
+            if _negated(str(bd.get("clause", "")), str(nd.get("clause", "")), policy_approved):
                 errors.append(f"{bid} clause negation/prepend vs base")
             for k in ("name", "test", "marker"):
                 if str(nd.get(k, "")) != str(bd.get(k, "")) and not policy_approved:
@@ -82,52 +82,63 @@ def check(reg, root, base=None, policy_approved=False):
 
 
 def _marker_live(marker, test_path):
-    """Marker must be a test/class name or a used string constant.
+    """Marker must sit inside a real executing assertion.
 
-    Comments and docstrings are not in the AST walk below; a bare or
-    dead assignment string does not count (reviewer 7902510865).
+    Counts: string constant inside an assert statement or assert*
+    call; constant in a for-loop iterable whose body asserts; test
+    function/class name whose body contains assertions. Comments,
+    docstrings, dead/bare/print strings and empty tests never count
+    (reviewer 7902510865, 7902654059).
     """
     try:
         tree = ast.parse(test_path.read_text(errors="ignore"))
     except SyntaxError:
         return False
-    loaded = {n.id for n in ast.walk(tree)
-              if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    docstrings = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                             ast.AsyncFunctionDef)):
-            if (node.body and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)):
-                docstrings.add(id(node.body[0].value))
-    dead_assigns = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
-            if names and all(n == "_" or n not in loaded for n in names):
-                for sub in ast.walk(node.value):
-                    dead_assigns.add(id(sub))
+
+    def has_assert(node):
+        return any(isinstance(n, ast.Assert) or
+                   (isinstance(n, ast.Call) and
+                    ((isinstance(n.func, ast.Attribute)
+                      and n.func.attr.startswith("assert")) or
+                     (isinstance(n.func, ast.Name)
+                      and n.func.id.startswith("assert"))))
+                   for n in ast.walk(node))
+
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)) and marker in node.name:
-            return True
-        if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                and marker in node.value
-                and id(node) not in docstrings
-                and id(node) not in dead_assigns):
-            return True
+                             ast.ClassDef)):
+            if marker in node.name and has_assert(node):
+                return True
+        if isinstance(node, ast.Assert):
+            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   and marker in n.value for n in ast.walk(node)):
+                return True
+        if isinstance(node, ast.Call):
+            fname = (node.func.attr if isinstance(node.func, ast.Attribute)
+                     else node.func.id if isinstance(node.func, ast.Name)
+                     else "")
+            if fname.startswith("assert") and any(
+                    isinstance(n, ast.Constant) and isinstance(n.value, str)
+                    and marker in n.value for n in ast.walk(node)):
+                return True
+        if isinstance(node, ast.For) and has_assert(node):
+            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   and marker in n.value for n in ast.walk(node.iter)):
+                return True
     return False
 
 
-def _negated(base_text, new_text):
-    """Append-only monotonicity: no prepend, no negation synonyms."""
+def _negated(base_text, new_text, policy_approved=False):
+    """Exact base, or append-only suffix with policy-approved.
+
+    Any suffix (advisory/doesn't apply/only on Tuesdays) without
+    policy approval fails; prepend always fails (7902654059).
+    """
+    if new_text == base_text:
+        return False
     if not new_text.startswith(base_text):
         return True
-    suffix = new_text[len(base_text):].lower()
-    return bool(re.search(
-        r"\b(repealed|superseded|void|optional|never|not|no longer|"
-        r"waived|ignore|exempt|unenforced|disabled|removed|obsolete|"
-        r"deprecated|instead|except|unless)\b", suffix))
+    return not policy_approved
 
 
 def main():
