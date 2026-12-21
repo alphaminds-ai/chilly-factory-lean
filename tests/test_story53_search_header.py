@@ -24,6 +24,22 @@ class Story53(unittest.TestCase):
         self.assertIn("chilly-get-esim", h); self.assertIn(".chilly-get-esim{white-space:nowrap", css)
         self.assertIn("@media (max-width:640px)", css)
         self.assertIn(".chilly-header-controls{order:6", css)
+    def test_asset_version_filemtime_cache_bust(self):
+        # DEF-009: static theme Version served stale style.css after
+        # deploy (pill radius 0 in smoke). Version must derive from
+        # filemtime of style.css + scripts, theme Version only fallback.
+        php = (T/"functions.php").read_text(); css = (T/"style.css").read_text()
+        self.assertIn("function chilly_lean_asset_version(): string", php)
+        self.assertIn("filemtime( $path )", php)
+        self.assertIn("get_theme_file_path( $relative )", php)
+        for asset in ["'style.css'", "'assets/theme-toggle.js'", "'assets/chatbot.js'",
+                      "'assets/search-header.js'", "'assets/destination.js'"]:
+            self.assertIn(asset, php)
+        self.assertIn("$version = chilly_lean_asset_version();", php)
+        self.assertNotIn("$version = (string) wp_get_theme()->get( 'Version' );", php)
+        self.assertIn("wp_get_theme()->get( 'Version' )", php)  # fallback kept
+        self.assertIn(".chilly-search-pill{display:flex", css)
+        self.assertIn("border-radius:999px", css)
     def test_qa_types_and_asserts(self):
         qa = (R/"qa-uiux/run.mjs").read_text()
         for marker in ["search-dropdown-least-price","currency-switch","language-switch","get-esim-aligned"]:
