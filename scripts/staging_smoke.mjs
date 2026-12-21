@@ -249,9 +249,14 @@ try {
   const dash = await fetch(new URL("/factory-dashboard/", target),
     { signal: AbortSignal.timeout(15000) });
   const dashBody = await dash.text();
-  if (/data-factory-dashboard="1"|Factory staging dashboard|data-factory-panel="approval"|Awaiting approval/.test(dashBody))
+  if (/data-factory-dashboard="1"|Factory staging dashboard|data-factory-panel="approval"|Awaiting approval|data-gates-acdsp/.test(dashBody))
     throw new Error("Smoke dashboard page leaks pipeline data to anonymous");
-  console.log(`Dashboard page anonymous: status=${dash.status} no pipeline data`);
+  // Story 72 (DEF-032): ready private page answers anonymous
+  // visitors 200 locked/login, never a console-error 404.
+  if (dash.status !== 200 || !/data-factory-dashboard="locked"/.test(dashBody)
+      || !/wp-login\.php/.test(dashBody))
+    throw new Error(`Smoke dashboard anonymous not 200 locked: status=${dash.status}`);
+  console.log(`Dashboard page anonymous: status=${dash.status} locked, no pipeline data`);
 writeFileSync("test-results/computed-styles.json", JSON.stringify(computedStyles, null, 2));
 } finally {
   await browser.close();
