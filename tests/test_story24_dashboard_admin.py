@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PHP = ROOT / "wp-content/plugins/example-hello-v2/src/FactoryDashboard.php"
 HARNESS = r"""<?php
-define('ABSPATH', '/tmp/');
+define('ABSPATH', '/tmp/'); define('OBJECT', 'OBJECT');
 $cfg = json_decode(file_get_contents($argv[2]), true);
 $_SERVER['HTTP_HOST'] = $cfg['host'];
 $GLOBALS['can'] = $cfg['can']; $GLOBALS['calls'] = []; $GLOBALS['nodes'] = [];
@@ -18,7 +18,7 @@ function plugins_url($p,$f){return '/plugins/'.$p;}
 function wp_enqueue_style(...$a){} function wp_enqueue_script(...$a){}
 function add_shortcode($n,$f){$GLOBALS['calls'][]=['shortcode',$n];}
 function add_action(...$a){$GLOBALS['calls'][]=['action',$a[0],$a[1] ?? ''];}
-function get_page_by_path($s){return $GLOBALS['page'];}
+function get_page_by_path($s,$o=null,$t=null){$GLOBALS['calls'][]=['lookup',$s,$t];return $GLOBALS['page'];}
 function wp_insert_post($a){$GLOBALS['calls'][]=['insert',$a];return 99;}
 function wp_update_post($a){$GLOBALS['calls'][]=['update',$a];return $a['ID'];}
 class WP_Admin_Bar { public function add_node($n){$GLOBALS['nodes'][]=$n;} }
@@ -34,11 +34,13 @@ elseif ($mode === 'adminbar') {
 }
 echo json_encode(['calls'=>$GLOBALS['calls'],'nodes'=>$GLOBALS['nodes'],'out'=>$out]);
 """
-PAGE = {"ID": 7, "post_status": "private", "post_content": "[chilly_factory_dashboard]"}
+PAGE = {"ID": 7, "post_type": "page", "post_name": "factory-dashboard",
+        "post_status": "private", "post_content": "[chilly_factory_dashboard]"}
 
 def snap(stages=5, generated="2026-12-21T04:30:00+00:00", status="ok"):
     return {"generated_at": generated, "source_head": "abc1234", "source": "test",
-            "source_status": {"prs": status, "runs": "ok"},
+            "source_status": {k: "ok" for k in ("stories","metrics","defects","prs",
+            "issues","runs","guardrails","source_head")} | {"prs": status},
             "stages": [{"id": f"s{i}", "name": f"Stage {i}", "rule": "r",
                         "activities": [], "blockers": [], "trace": ["t"]}
                        for i in range(stages)],
@@ -69,7 +71,7 @@ class Story24(unittest.TestCase):
         self.assertIn("[chilly_factory_dashboard]", w[0][1]["post_content"])
 
     def test_ensure_repairs_public_page_preserving_content(self):
-        bad = {"ID": 7, "post_status": "publish", "post_content": "keep me"}
+        bad = {**PAGE, "post_status": "publish", "post_content": "keep me"}
         w = self.writes(self.run_php("ensure", page=bad))
         self.assertEqual(len(w), 1); self.assertEqual(w[0][0], "update")
         self.assertEqual(w[0][1]["post_status"], "private")
@@ -97,7 +99,7 @@ class Story24(unittest.TestCase):
         self.assertNotIn("abc1234", out); self.assertNotIn("Stage", out)
         self.assertIn('data-factory-dashboard-page="missing"',
                       self.run_php("marker", page=None)["out"])
-        bad = {"ID": 7, "post_status": "publish", "post_content": "x"}
+        bad = {**PAGE, "post_status": "publish", "post_content": "x"}
         self.assertIn('data-factory-dashboard-page="invalid"',
                       self.run_php("marker", page=bad)["out"])
         self.assertEqual(self.run_php("marker", page=PAGE, host="chilly.red")["out"], "")
@@ -123,6 +125,60 @@ class Story24(unittest.TestCase):
         self.assertIn('data-stale="1"', html)
         html = self.render(snap(generated="2026-12-20T00:00:00+00:00"))
         self.assertIn('data-stale="1"', html); self.assertIn("STALE", html)
+
+    def test_missing_source_keys_never_fresh(self):
+        # DEF-019: a snapshot missing expected source keys is unknown.
+        for missing in ("stories", "metrics", "defects", "issues",
+                        "guardrails", "source_head"):
+            s = snap(); del s["source_status"][missing]
+            html = self.render(s)
+            self.assertIn('data-stale="1"', html, missing)
+            self.assertIn('data-source-status="unknown"', html, missing)
+            self.assertIn(missing, html, missing)
+        s = snap(); s["source_status"] = {"prs": "ok", "runs": "ok"}
+        self.assertIn('data-stale="1"', self.render(s))
+
+    def test_empty_source_head_and_future_time_never_fresh(self):
+        s = snap(); s["source_head"] = ""
+        html = self.render(s)
+        self.assertIn('data-stale="1"', html); self.assertIn("unknown", html.lower())
+        s = snap(); s["source_head"] = "unknown"
+        self.assertIn('data-stale="1"', self.render(s))
+        # One minute in the future is still future, never fresh.
+        html = self.render(snap(generated="2026-12-21T05:01:00+00:00"))
+        self.assertIn('data-stale="1"', html); self.assertIn("future", html.lower())
+
+    def test_wrong_type_or_trash_slug_never_ready_or_updated(self):
+        # DEF-020: attachment/post/trash/wrong-slug objects with the
+        # dashboard slug are not the private dashboard page.
+        for bad in ({**PAGE, "post_type": "attachment"},
+                    {**PAGE, "post_type": "post"},
+                    {**PAGE, "post_status": "trash"},
+                    {**PAGE, "post_name": "other-slug"},
+                    {k: v for k, v in PAGE.items() if k != "post_type"}):
+            out = self.run_php("marker", page=bad)["out"]
+            self.assertIn('data-factory-dashboard-page="invalid"', out, bad)
+            self.assertNotIn('data-factory-dashboard-page="ready"', out, bad)
+            res = self.run_php("ensure", page=bad)
+            w = self.writes(res)
+            self.assertFalse([c for c in w if c[0] == "update"], (bad, w))
+            self.assertEqual(len(w), 1, (bad, w))
+            self.assertEqual(w[0][0], "insert")
+            self.assertEqual(w[0][1]["post_type"], "page")
+            self.assertEqual(w[0][1]["post_status"], "private")
+            self.assertEqual(w[0][1]["post_name"], "factory-dashboard")
+            lookups = [c for c in res["calls"] if c[0] == "lookup"]
+            self.assertTrue(lookups and all(c[2] == "page" for c in lookups), res)
+
+    def test_defects_registered_in_policy(self):
+        reg = json.loads((ROOT / "policy/defects.json").read_text())
+        by_id = {d["id"]: d for d in reg["defects"]}
+        for did in ("DEF-019", "DEF-020"):
+            self.assertIn(did, by_id)
+            self.assertEqual(by_id[did]["test"],
+                             "tests/test_story24_dashboard_admin.py")
+            self.assertTrue(by_id[did]["clause"].strip())
+            self.assertTrue(by_id[did]["marker"].strip())
 
     def test_smoke_and_qa_clauses_wired(self):
         smoke = (ROOT / "scripts/staging_smoke.mjs").read_text()
