@@ -1175,7 +1175,7 @@ function chilly_dashboard_shortcode(): string {
 			. '<label>Markup percent <input type="number" name="markup_percent" min="0" max="200" value="' . esc_attr( (string) $markup ) . '" /></label>'
 			. '<button type="submit">Save markup</button></form></div>';
 	}
-	return $html . '</section>';
+	return $html . chilly_delete_account_section() . '</section>';
 }
 add_shortcode( 'chilly_dashboard', 'chilly_dashboard_shortcode' );
 
@@ -1192,6 +1192,101 @@ function chilly_markup_save(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
+
+/** Story 64: delete own account. Pure decision, executed in tests. */
+function chilly_delete_account_decision( array $s ): string {
+	if ( empty( $s['logged_in'] ) ) { return 'login'; }
+	if ( ! empty( $s['can_manage'] ) || ! empty( $s['is_admin'] ) ) { return 'admin'; }
+	if ( empty( $s['eligible_role'] ) ) { return 'role'; }
+	if ( 'DELETE' !== ( $s['confirm'] ?? '' ) || empty( $s['understand'] ) ) { return 'confirm'; }
+	if ( ! empty( $s['unknown'] ) || null === ( $s['balance_cents'] ?? null ) || null === ( $s['records'] ?? null ) ) { return 'unknown'; }
+	if ( 0 !== (int) $s['balance_cents'] || (int) $s['records'] > 0 ) { return 'blocked'; }
+	return 'ok';
+}
+/** Audited storage only; any query doubt is unknown, never zero. */
+function chilly_delete_account_state( int $user_id ): array {
+	global $wpdb;
+	$unknown = is_multisite();
+	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user_id ) ); // phpcs:ignore
+	if ( '' !== (string) $wpdb->last_error ) { $unknown = true; }
+	$records = 0;
+	foreach ( array( 'chilly_orders', 'chilly_ledger' ) as $table ) {
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}{$table} WHERE user_id = %d", $user_id ) ); // phpcs:ignore
+		if ( '' !== (string) $wpdb->last_error || null === $count ) { $unknown = true; } else { $records += (int) $count; }
+	}
+	if ( function_exists( 'wc_get_orders' ) ) {
+		$woo = wc_get_orders( array( 'customer_id' => $user_id, 'limit' => 1, 'return' => 'ids' ) );
+		if ( is_wp_error( $woo ) || ! is_array( $woo ) ) { $unknown = true; } else { $records += count( $woo ); }
+	} elseif ( class_exists( 'WooCommerce' ) ) { $unknown = true; }
+	$markup = get_user_meta( $user_id, 'chilly_markup_percent', true );
+	if ( ! is_scalar( $markup ) ) { $unknown = true; } elseif ( '' !== (string) $markup && '0' !== (string) $markup ) { $records++; }
+	$posts = get_posts( array( 'author' => $user_id, 'post_type' => 'any', 'post_status' => 'any', 'fields' => 'ids', 'posts_per_page' => 1 ) );
+	if ( ! is_array( $posts ) ) { $unknown = true; } else { $records += count( $posts ); }
+	return array( 'balance_cents' => $unknown ? null : (int) $balance, 'records' => $unknown ? null : $records, 'unknown' => $unknown );
+}
+function chilly_delete_account_eligible( WP_User $user ): bool {
+	return array() !== array_intersect( $user->roles, array( 'customer', 'chilly_reseller', 'chilly_affiliate' ) );
+}
+/** Dashboard and My Account section; logged-out sees login, no form. */
+function chilly_delete_account_section(): string {
+	if ( ! chilly_catalogue_host_ok() ) { return ''; }
+	$card = '<div class="chilly-card chilly-delete-account" data-delete-account="%s"><h2>Delete account</h2>%s</div>';
+	if ( ! is_user_logged_in() ) {
+		return sprintf( $card, 'login-required', '<p><a href="' . esc_url( home_url( '/login/' ) ) . '">Login or register</a> to manage your account.</p>' );
+	}
+	$user = wp_get_current_user();
+	if ( current_user_can( 'manage_options' ) || is_super_admin( $user->ID ) || in_array( 'administrator', $user->roles, true ) || ! chilly_delete_account_eligible( $user ) ) {
+		return sprintf( $card, 'blocked-role', '<p>This account cannot be deleted here. Please <a href="' . esc_url( home_url( '/support/' ) ) . '">contact support</a>.</p>' );
+	}
+	$state = chilly_delete_account_state( $user->ID );
+	$pre = chilly_delete_account_decision( array( 'logged_in' => true, 'can_manage' => false, 'is_admin' => false, 'eligible_role' => true, 'confirm' => 'DELETE', 'understand' => true ) + $state );
+	$warn = '<p>Deleting is permanent. Your wallet balance and ledger, orders, and affiliate or reseller records are checked first: if your wallet balance is not zero or active records exist, deletion is blocked here and you must <a href="' . esc_url( home_url( '/support/' ) ) . '">contact support</a>. No payment or payout is made. You are signed in with an email code, so no password is asked for.</p>';
+	$status = isset( $_GET['delete-account'] ) && is_string( $_GET['delete-account'] ) ? sanitize_text_field( wp_unslash( $_GET['delete-account'] ) ) : ''; // phpcs:ignore
+	$messages = array( 'confirm' => 'Type DELETE exactly and tick the box to continue.', 'blocked' => 'Deletion is blocked because records need support review. Please contact support.', 'unknown' => 'We could not check your records, so nothing was deleted. Please contact support.', 'failed' => 'Your account was not deleted. Please contact support.' );
+	if ( isset( $messages[ $status ] ) ) { $warn .= '<p role="alert">' . esc_html( $messages[ $status ] ) . '</p>'; }
+	if ( 'blocked' === $pre || 'unknown' === $pre ) {
+		return sprintf( $card, $pre, $warn . '<p role="alert">' . esc_html( $messages[ $pre ] ) . '</p>' );
+	}
+	$form = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" data-delete-account-form="1">'
+		. wp_nonce_field( 'chilly_delete_account', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_delete_account" />'
+		. '<label>Type DELETE to confirm <input type="text" name="delete_confirm" required maxlength="6" autocomplete="off" /></label>'
+		. '<label><input type="checkbox" name="delete_understand" value="1" required /> I understand this permanently deletes my account.</label>'
+		. '<button type="submit">Delete my account</button></form>';
+	return sprintf( $card, 'live', $warn . $form );
+}
+add_action( 'woocommerce_account_dashboard', function (): void { echo chilly_delete_account_section(); } ); // phpcs:ignore
+/** POST only, nonce, own account only; any user_id input is never read. */
+function chilly_delete_account_handle(): void {
+	check_admin_referer( 'chilly_delete_account' );
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+	if ( ! chilly_catalogue_host_ok() || 'POST' !== $method || ! is_user_logged_in() ) { wp_safe_redirect( home_url( '/wallet/' ) ); exit; }
+	$user = wp_get_current_user();
+	$state = chilly_delete_account_state( $user->ID );
+	$decision = chilly_delete_account_decision( array(
+		'logged_in' => true, 'can_manage' => current_user_can( 'manage_options' ),
+		'is_admin' => is_super_admin( $user->ID ) || in_array( 'administrator', $user->roles, true ),
+		'eligible_role' => chilly_delete_account_eligible( $user ),
+		'confirm' => isset( $_POST['delete_confirm'] ) && is_string( $_POST['delete_confirm'] ) ? sanitize_text_field( wp_unslash( $_POST['delete_confirm'] ) ) : '',
+		'understand' => isset( $_POST['delete_understand'] ) && is_string( $_POST['delete_understand'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['delete_understand'] ) ),
+	) + $state );
+	if ( 'ok' !== $decision ) { wp_safe_redirect( home_url( '/wallet/?delete-account=' . $decision ) ); exit; }
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	if ( true !== wp_delete_user( $user->ID ) ) { wp_safe_redirect( home_url( '/wallet/?delete-account=failed' ) ); exit; }
+	wp_destroy_current_session();
+	wp_clear_auth_cookie();
+	setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+	wp_safe_redirect( home_url( '/?account-deleted=1' ) );
+	exit;
+}
+add_action( 'admin_post_chilly_delete_account', 'chilly_delete_account_handle' );
+/** Plain home message after deletion; no personal data in the URL. */
+function chilly_account_deleted_notice(): void {
+	if ( chilly_catalogue_host_ok() && ! is_user_logged_in() && isset( $_GET['account-deleted'] ) && is_string( $_GET['account-deleted'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['account-deleted'] ) ) ) { // phpcs:ignore
+		echo '<p class="chilly-card" role="status" data-account-deleted="1">Your account has been deleted.</p>';
+	}
+}
+add_action( 'wp_footer', 'chilly_account_deleted_notice', 33 );
 
 /** Login/dashboard marker for smoke/QA. */
 function chilly_login_marker(): void {
