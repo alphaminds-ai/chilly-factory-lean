@@ -15,24 +15,60 @@ const views = [
   { name: "mobile-light", width: 390, height: 844, scheme: "light" },
   { name: "mobile-dark", width: 390, height: 844, scheme: "dark" },
 ];
+// Story 69: bounded smoke; deadline fails named before job timeout can
+// cancel into unknown. Retry transient 429/5xx/timeout only, bounded
+// backoff, never assertions. Console/page errors fail, no exceptions.
+const SMOKE_DEADLINE_MS = 7 * 60_000;
+const CATALOGUE_WAIT_MS = 120_000;
+const TRANSIENT = new Set([429, 500, 502, 503, 504]);
+const started = Date.now();
+const elapsed = () => Math.round((Date.now() - started) / 1000);
+const checkDeadline = (where) => {
+  if (Date.now() - started > SMOKE_DEADLINE_MS)
+    throw new Error(`Smoke deadline exceeded at ${where} after ${elapsed()}s`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Errors from a transient host error page are discarded with that
+// retried response; errors on asserted pages always fail the view.
+const navRetry = async (label, errors, navigate) => {
+  for (let attempt = 1; ; attempt++) {
+    checkDeadline(label);
+    const mark = errors.length;
+    try {
+      const response = await navigate();
+      if (!TRANSIENT.has(response?.status())) return response;
+      if (attempt >= 3) return response;  // status assertion fails it
+      console.log(`Smoke transient ${label} status=${response.status()} attempt=${attempt} elapsed=${elapsed()}s`);
+    } catch (e) {
+      if (attempt >= 3 || !/timeout|net::|ECONN|socket/i.test(e.message)) throw e;
+      console.log(`Smoke transient ${label} ${e.message.split("\n")[0]} attempt=${attempt} elapsed=${elapsed()}s`);
+    }
+    errors.length = mark;
+    await sleep(attempt === 1 ? 5000 : 15000);
+  }
+};
 const { chromium } = await import("playwright");
 const browser = await chromium.launch();
 mkdirSync("test-results", { recursive: true });
+let catalogueWaited = false;
 try {
   for (const view of views) {
+    checkDeadline(view.name);
+    console.log(`Staging smoke start: ${view.name} elapsed=${elapsed()}s`);
     const context = await browser.newContext({
       viewport: { width: view.width, height: view.height },
       colorScheme: view.scheme,
       bypassCSP: false,
     });
     const page = await context.newPage();
-    let response = await page.goto(target, {
-      waitUntil: "domcontentloaded", timeout: 30000,
-    });
+    const errors = [];
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("pageerror", (e) => errors.push(String(e)));
+    let response = await navRetry(`${view.name} goto`, errors, () =>
+      page.goto(target, { waitUntil: "domcontentloaded", timeout: 30000 }));
     // Hard refresh: bypass cache so a stale page cannot pass.
-    response = await page.reload({
-      waitUntil: "domcontentloaded", timeout: 30000,
-    });
+    response = await navRetry(`${view.name} reload`, errors, () =>
+      page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }));
     if (!response || response.status() >= 400) {
       throw new Error(`Smoke ${view.name}: status ${response?.status()}`);
     }
@@ -72,10 +108,20 @@ try {
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     let catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
-    for (let i = 0; catalogue?.state !== "complete" && i < 240; i++) {
-      await page.waitForTimeout(5000);
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
-      catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+    if (!catalogueWaited) {
+      catalogueWaited = true;
+      const waitStart = Date.now();
+      let backoff = 5000;
+      while (catalogue?.state !== "complete"
+             && Date.now() - waitStart < CATALOGUE_WAIT_MS) {
+        checkDeadline(`${view.name} catalogue`);
+        console.log(`Smoke catalogue poll state=${catalogue?.state} elapsed=${elapsed()}s`);
+        await sleep(backoff);
+        backoff = Math.min(backoff * 2, 30000);
+        await navRetry(`${view.name} catalogue reload`, errors, () =>
+          page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }));
+        catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
+      }
     }
     if (!catalogue || catalogue.state !== "complete" || Number(catalogue.total) < 3000 || Number(catalogue.published) !== Number(catalogue.total) || Number(catalogue.destinations) < 200 || Number(catalogue.categories) < Number(catalogue.destinations) || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
@@ -135,6 +181,7 @@ try {
     if (cs.bodyBg !== wantBody) throw new Error(`Smoke ${view.name}: body bg ${cs.bodyBg} want ${wantBody}`);
     const wantCard = wantTheme === "dark" ? "rgb(23, 28, 36)" : "rgb(255, 255, 255)";
     if (cs.cardBg !== wantCard) throw new Error(`Smoke ${view.name}: hero card bg ${cs.cardBg} want ${wantCard}`);
+    await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     // Toggle flips, persists in localStorage, survives reload.
     await page.click(".chilly-theme-toggle");
     const flipped = await page.evaluate(() => ({
@@ -145,24 +192,26 @@ try {
     const other = wantTheme === "dark" ? "light" : "dark";
     if (flipped.theme !== other || flipped.stored !== other)
       throw new Error(`Smoke ${view.name}: toggle flip ${JSON.stringify(flipped)}`);
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+    await navRetry(`${view.name} toggle reload`, errors, () =>
+      page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }));
     const persisted = await page.evaluate(() =>
       document.documentElement.getAttribute("data-theme"));
     if (persisted !== other) throw new Error(`Smoke ${view.name}: toggle not persisted ${persisted}`);
     await page.evaluate(() => localStorage.removeItem("chilly-theme"));
     console.log(`Theme smoke: ${theme} overflow=${overflow}`);
     console.log(`Schema smoke: code=${schema.code} stored=${schema.stored} marker=${schema.marker}`);
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
-    await page.screenshot({ path: `test-results/staging-${view.name}.png` });
+    if (errors.length)
+      throw new Error(`Smoke ${view.name}: console/page errors ${errors.slice(0, 3).join(" | ")}`);
     await context.close();
-    console.log(`Staging smoke passed: ${view.name}`);
+    console.log(`Staging smoke passed: ${view.name} elapsed=${elapsed()}s`);
   }
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",
                       "/wp-content/plugins/example-hello-v2/data/deployed-head.txt",
                       "/wp-content/plugins/example-hello-v2/data/deploy-ensure-token.txt"]) {
-    const r = await fetch(new URL(path, target));
+    const r = await fetch(new URL(path, target),
+      { signal: AbortSignal.timeout(15000) });
     const body = await r.text();
     if (r.status < 400 || /generated_at|source_head/.test(body))
       throw new Error(`Smoke dashboard data leak ${path}: status ${r.status}`);
@@ -170,12 +219,26 @@ try {
   }
   // Story 24: marker proves private page + shortcode exist (ready),
   // without pipeline data; missing/invalid fails, never passes on 404.
-  const home = await (await fetch(target)).text();
+  let home = "";
+  for (let attempt = 1; ; attempt++) {
+    checkDeadline("dashboard marker fetch");
+    try {
+      const r = await fetch(target, { signal: AbortSignal.timeout(15000) });
+      home = await r.text();
+      if (!TRANSIENT.has(r.status) || attempt >= 3) break;
+      console.log(`Smoke transient marker fetch status=${r.status} attempt=${attempt}`);
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.log(`Smoke transient marker fetch ${e.message} attempt=${attempt}`);
+    }
+    await sleep(attempt === 1 ? 5000 : 15000);
+  }
   if (!/data-factory-dashboard-page="ready"/.test(home)
       || !/data-factory-dashboard-shortcode="1"/.test(home))
     throw new Error("Smoke factory dashboard page not ready (missing/invalid/unknown)");
   console.log("Dashboard page ready: private + shortcode marker");
-  const dash = await fetch(new URL("/factory-dashboard/", target));
+  const dash = await fetch(new URL("/factory-dashboard/", target),
+    { signal: AbortSignal.timeout(15000) });
   const dashBody = await dash.text();
   if (/data-factory-dashboard="1"|Factory staging dashboard|data-factory-panel="approval"|Awaiting approval/.test(dashBody))
     throw new Error("Smoke dashboard page leaks pipeline data to anonymous");
