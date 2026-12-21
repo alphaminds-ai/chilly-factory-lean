@@ -7,14 +7,14 @@
   var SYMBOLS = { USD: "USD ", AED: "AED ", EUR: "EUR ", GBP: "GBP ", INR: "INR " };
   var I18N = {
     en: {}, // source strings
-    ar: { "Destinations": "الوجهات", "How it works": "كيف يعمل", "Help centre": "مركز المساعدة", "Get eSIM": "احصل على eSIM", "Land connected. Skip the roaming bill.": "ابقَ متصلاً وتجنب فاتورة التجوال.", "Where are you travelling?": "إلى أين تسافر؟", "Search": "بحث", "from": "من", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "ابحث عن وجهتك واختر خطة وثبّت برمز QR.", "Instant QR delivery": "تسليم QR فوري", "Keep your number": "احتفظ برقمك", "Fine print before checkout": "الشروط قبل الدفع" },
-    hi: { "Destinations": "गंतव्य", "How it works": "यह कैसे काम करता है", "Help centre": "सहायता केंद्र", "Get eSIM": "eSIM लें", "Land connected. Skip the roaming bill.": "जुड़े हुए उतरें। रोमिंग बिल छोड़ें।", "Where are you travelling?": "आप कहाँ यात्रा कर रहे हैं?", "Search": "खोजें", "from": "से", "Instant QR delivery": "तुरंत QR डिलीवरी", "Keep your number": "अपना नंबर रखें", "Fine print before checkout": "चेकआउट से पहले शर्तें" },
-    es: { "Destinations": "Destinos", "How it works": "Cómo funciona", "Help centre": "Ayuda", "Get eSIM": "Obtener eSIM", "Land connected. Skip the roaming bill.": "Aterriza conectado. Evita el roaming.", "Where are you travelling?": "¿A dónde viajas?", "Search": "Buscar", "from": "desde", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "Busca tu destino, elige un plan e instala por QR.", "Instant QR delivery": "Entrega QR instantánea", "Keep your number": "Mantén tu número", "Fine print before checkout": "Letra pequeña antes de pagar" }
+    ar: { "Destinations": "الوجهات", "How it works": "كيف يعمل", "Help centre": "مركز المساعدة", "Get eSIM": "احصل على eSIM", "Land connected. Skip the roaming bill.": "ابقَ متصلاً وتجنب فاتورة التجوال.", "Where are you travelling?": "إلى أين تسافر؟", "Search": "بحث", "from": "من", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "ابحث عن وجهتك واختر خطة وثبّت برمز QR.", "Travel eSIM, ready before you fly": "eSIM للسفر، جاهز قبل الطيران", "Instant QR delivery": "تسليم QR فوري", "Keep your number": "احتفظ برقمك", "Fine print before checkout": "الشروط قبل الدفع" },
+    hi: { "Destinations": "गंतव्य", "How it works": "यह कैसे काम करता है", "Help centre": "सहायता केंद्र", "Get eSIM": "eSIM लें", "Land connected. Skip the roaming bill.": "जुड़े हुए उतरें। रोमिंग बिल छोड़ें।", "Where are you travelling?": "आप कहाँ यात्रा कर रहे हैं?", "Search": "खोजें", "from": "से", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "अपना गंतव्य खोजें, प्लान चुनें, QR कोड से इंस्टॉल करें।", "Travel eSIM, ready before you fly": "यात्रा eSIM, उड़ान से पहले तैयार", "Instant QR delivery": "तुरंत QR डिलीवरी", "Keep your number": "अपना नंबर रखें", "Fine print before checkout": "चेकआउट से पहले शर्तें" },
+    es: { "Destinations": "Destinos", "How it works": "Cómo funciona", "Help centre": "Ayuda", "Get eSIM": "Obtener eSIM", "Land connected. Skip the roaming bill.": "Aterriza conectado. Evita el roaming.", "Where are you travelling?": "¿A dónde viajas?", "Search": "Buscar", "from": "desde", "Search your destination, pick a plan, install by QR code, and turn on data when you arrive.": "Busca tu destino, elige un plan e instala por QR.", "Travel eSIM, ready before you fly": "eSIM de viaje, listo antes de volar", "Instant QR delivery": "Entrega QR instantánea", "Keep your number": "Mantén tu número", "Fine print before checkout": "Letra pequeña antes de pagar" }
   };
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   var currency = store("chilly-currency"); if (!RATES[currency]) currency = "USD";
   var language = store("chilly-language"); if (!I18N[language]) language = "en";
-  function fmt(usd) { return SYMBOLS[currency] + (usd * RATES[currency]).toFixed(2); }
+  window.chillyFormatPrice = fmt; function fmt(usd) { return SYMBOLS[currency] + (usd * RATES[currency]).toFixed(2); }
   function fromLabel() { return (I18N[language]["from"] || "from") + " "; }
 
   function applyCurrency() {
@@ -29,10 +29,10 @@
     var dict = I18N[language] || {};
     document.documentElement.lang = language;
     document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.querySelectorAll(".chilly-header a, .chilly-hero h1, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
+    document.querySelectorAll(".chilly-header a, .chilly-hero h1, .chilly-eyebrow, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
       if (!el.dataset.chillySource) el.dataset.chillySource = el.textContent.trim();
       var src = el.dataset.chillySource;
-      if (dict[src]) el.textContent = dict[src]; else if (language === "en") el.textContent = src;
+      el.textContent = dict[src] || src;
     });
     document.querySelectorAll(".chilly-search-input").forEach(function (i) {
       i.placeholder = dict["Where are you travelling?"] || "Where are you travelling?";
