@@ -11,7 +11,7 @@ class Theme(unittest.TestCase):
   self.assertEqual(d["version"],3)
  def test_native_blocks_only(self):
   s="".join(p.read_text() for p in T.rglob("*") if p.is_file())
-  for b in ["wp:group","wp:heading","wp:paragraph","wp:buttons","wp:search","wp:columns","wp:details","wp:navigation","wp:html"]:
+  for b in ["wp:group","wp:heading","wp:paragraph","wp:buttons","wp:shortcode","wp:columns","wp:details","wp:navigation","wp:html"]:
    self.assertIn(b,s)
   self.assertNotIn("elementor",s.lower()); self.assertNotIn("saily",s.lower())
  def test_activation_guard(self):
