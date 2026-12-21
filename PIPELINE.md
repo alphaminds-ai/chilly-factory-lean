@@ -7,4 +7,6 @@ Deleted legacy: dispatcher, watchdog, risk_score, dashboard, bootstrap
 mirror, duplicate verdict lanes, spec/doc archive (in archive tag).
 Green auto-approve: green CI + reviewer + security PASS exact head
 = policy label/merge/deploy, no asking; red = repair/dead-letter.
+Exception: money, live, secrets or big decisions are never
+auto-approved; they come to Sohail.
 Metrics: Story 26 recording/reporting only, blocking parked.
