@@ -82,48 +82,102 @@ def check(reg, root, base=None, policy_approved=False):
 
 
 def _marker_live(marker, test_path):
-    """Marker must sit inside a real executing assertion.
+    """Marker inside a live assertion in an unskipped test function.
 
-    Counts: string constant inside an assert statement or assert*
-    call; constant in a for-loop iterable whose body asserts; test
-    function/class name whose body contains assertions. Comments,
-    docstrings, dead/bare/print strings and empty tests never count
-    (reviewer 7902510865, 7902654059).
+    Prunes constant-False If/While bodies and code after return/raise;
+    never-called helpers, skip-decorated tests, assert messages and
+    constant-true asserts never count (reviewer 7903132579).
     """
     try:
         tree = ast.parse(test_path.read_text(errors="ignore"))
     except SyntaxError:
         return False
 
-    def has_assert(node):
+    def const(node):
+        return node.value if isinstance(node, ast.Constant) else None
+
+    def live_nodes(node):
+        """Yield reachable nodes, pruning dead branches/blocks."""
+        if isinstance(node, (ast.If, ast.While)):
+            yield node
+            if const(node.test) is False:
+                for child in node.orelse:
+                    yield from live_nodes(child)
+            else:
+                for child in node.body + node.orelse:
+                    yield from live_nodes(child)
+            return
+        yield node
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if isinstance(block, list):
+                for stmt in block:
+                    yield from live_nodes(stmt)
+                    if isinstance(stmt, (ast.Return, ast.Raise)):
+                        break
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, (ast.stmt,)):
+                yield from live_nodes(child)
+
+    def skipped(fn):
+        for dec in fn.decorator_list:
+            name = (dec.attr if isinstance(dec, ast.Attribute)
+                    else dec.id if isinstance(dec, ast.Name)
+                    else dec.func.attr if isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute) else "")
+            if "skip" in name.lower():
+                return True
+        return False
+
+    def marker_const(node):
+        return any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   and marker in n.value for n in ast.walk(node))
+
+    def any_assert(fn):
         return any(isinstance(n, ast.Assert) or
                    (isinstance(n, ast.Call) and
                     ((isinstance(n.func, ast.Attribute)
                       and n.func.attr.startswith("assert")) or
                      (isinstance(n.func, ast.Name)
                       and n.func.id.startswith("assert"))))
-                   for n in ast.walk(node))
+                   for n in live_nodes(fn))
+
+    def assert_live(fn):
+        for node in live_nodes(fn):
+            if isinstance(node, ast.Assert):
+                if const(node.test) is True:
+                    continue
+                if isinstance(node.test, ast.BoolOp) and isinstance(
+                        node.test.op, ast.Or) and any(
+                        isinstance(v, ast.Constant) and v.value
+                        for v in node.test.values):
+                    continue
+                if marker_const(node.test):
+                    return True
+            if isinstance(node, ast.Call):
+                fname = (node.func.attr if isinstance(node.func, ast.Attribute)
+                         else node.func.id if isinstance(node.func, ast.Name)
+                         else "")
+                if fname.startswith("assert") and any(
+                        marker_const(arg) for arg in node.args):
+                    return True
+            if isinstance(node, ast.For) and marker_const(node.iter):
+                if any(isinstance(n, (ast.Assert, ast.Call))
+                       for n in live_nodes(node)):
+                    return True
+        return False
 
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)):
-            if marker in node.name and has_assert(node):
-                return True
-        if isinstance(node, ast.Assert):
-            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
-                   and marker in n.value for n in ast.walk(node)):
-                return True
-        if isinstance(node, ast.Call):
-            fname = (node.func.attr if isinstance(node.func, ast.Attribute)
-                     else node.func.id if isinstance(node.func, ast.Name)
-                     else "")
-            if fname.startswith("assert") and any(
-                    isinstance(n, ast.Constant) and isinstance(n.value, str)
-                    and marker in n.value for n in ast.walk(node)):
-                return True
-        if isinstance(node, ast.For) and has_assert(node):
-            if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
-                   and marker in n.value for n in ast.walk(node.iter)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test") and not skipped(node):
+                if marker in node.name and any_assert(node):
+                    return True
+                if assert_live(node):
+                    return True
+        if isinstance(node, ast.ClassDef) and marker in node.name:
+            if any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and n.name.startswith("test") and not skipped(n)
+                   and any_assert(n) for n in node.body):
                 return True
     return False
 
