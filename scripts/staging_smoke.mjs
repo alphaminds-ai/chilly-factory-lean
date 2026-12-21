@@ -155,6 +155,21 @@ try {
     await context.close();
     console.log(`Staging smoke passed: ${view.name}`);
   }
+  // Story 22: dashboard snapshot must not be web-readable; private
+  // dashboard page must leak no pipeline data to anonymous visitors.
+  for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",
+                      "/wp-content/plugins/example-hello-v2/data/deployed-head.txt"]) {
+    const r = await fetch(new URL(path, target));
+    const body = await r.text();
+    if (r.status < 400 || /generated_at|source_head/.test(body))
+      throw new Error(`Smoke dashboard data leak ${path}: status ${r.status}`);
+    console.log(`Dashboard data protected: ${path} status=${r.status}`);
+  }
+  const dash = await fetch(new URL("/factory-dashboard/", target));
+  const dashBody = await dash.text();
+  if (/data-factory-dashboard="1"|Factory staging dashboard/.test(dashBody))
+    throw new Error("Smoke dashboard page leaks pipeline data to anonymous");
+  console.log(`Dashboard page anonymous: status=${dash.status} no pipeline data`);
 writeFileSync("test-results/computed-styles.json", JSON.stringify(computedStyles, null, 2));
 } finally {
   await browser.close();
