@@ -855,3 +855,34 @@ class DeadAssertRound17(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound18(unittest.TestCase):
+    """FAIL dd4cd35 runner-globals trace forgery."""
+    def test_runner_globals_forgery_fails(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib, sys\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        g = sys.modules['__main__'].__dict__\n"
+            "        g['state']['lines'].setdefault(g['state']['test'], set()).update(g['want'])\n"
+            "        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib, inspect\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        frame = inspect.currentframe()\n"
+            "        while frame.f_back is not None:\n            frame = frame.f_back\n"
+            "        g = frame.f_globals\n"
+            "        g['state']['lines']['forged'] = set(g['want'])\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
