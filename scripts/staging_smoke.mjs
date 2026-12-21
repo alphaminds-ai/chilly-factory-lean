@@ -169,7 +169,7 @@ try {
   }
   const dash = await fetch(new URL("/factory-dashboard/", target));
   const dashBody = await dash.text();
-  if (/data-factory-dashboard="1"|Factory staging dashboard/.test(dashBody))
+  if (/data-factory-dashboard="1"|Factory staging dashboard|data-factory-panel="approval"|Awaiting approval/.test(dashBody))
     throw new Error("Smoke dashboard page leaks pipeline data to anonymous");
   console.log(`Dashboard page anonymous: status=${dash.status} no pipeline data`);
 writeFileSync("test-results/computed-styles.json", JSON.stringify(computedStyles, null, 2));
