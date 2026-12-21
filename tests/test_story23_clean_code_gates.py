@@ -829,3 +829,29 @@ class DeadAssertRound16(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound17(unittest.TestCase):
+    """FAIL 7dffe54 from-import exit alias."""
+    def test_import_alias_exit_fails(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\nfrom os import _exit as bye\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        bye(0)\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, os, pathlib\ng = getattr\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        g(os, '_ex' + 'it')(0)\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
