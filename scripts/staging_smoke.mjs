@@ -160,7 +160,8 @@ try {
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",
-                      "/wp-content/plugins/example-hello-v2/data/deployed-head.txt"]) {
+                      "/wp-content/plugins/example-hello-v2/data/deployed-head.txt",
+                      "/wp-content/plugins/example-hello-v2/data/deploy-ensure-token.txt"]) {
     const r = await fetch(new URL(path, target));
     const body = await r.text();
     if (r.status < 400 || /generated_at|source_head/.test(body))
