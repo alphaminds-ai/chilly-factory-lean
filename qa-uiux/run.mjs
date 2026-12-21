@@ -203,6 +203,15 @@ for (const view of views) {
       rec(label, view.name, r.status() < 400 && re.test(d.text) && d.overflow <= 1 && (label !== "support-page" || d.form), `status=${r.status()} overflow=${d.overflow} form=${d.form}`);
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
     }
+    // Story 20 login/social/dashboard.
+    r = await go("/login/");
+    const login = await page.evaluate(() => ({ text: document.body.innerText, card: !!document.querySelector("[data-login-card]"), email: !!document.querySelector('input[name="login_email"]'), code: !!document.querySelector('input[name="login_code"]'), socialDisabled: [...document.querySelectorAll(".chilly-social button")].every(b => b.disabled), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("login-card", view.name, r.status() < 400 && login.card && login.email && login.code && login.overflow <= 1, JSON.stringify(login).slice(0,160));
+    rec("social-disabled", view.name, login.socialDisabled && /coming soon/i.test(login.text), "social coming soon disabled");
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-login.png` });
+    r = await go("/wallet/");
+    const dash = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("dashboard-wallet", view.name, r.status() < 400 && /login|wallet/i.test(dash.text) && dash.overflow <= 1, dash.text.slice(0,120));
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
