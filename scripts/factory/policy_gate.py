@@ -117,7 +117,7 @@ def _executed_lines(test_path):
     out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-trace-out-{token}"
     runner = (
         "import sys,unittest,importlib.util\n"
-        "path,out=sys.argv[1],sys.argv[2]\n"
+        "path=sys.argv[1]; out=sys.stdin.readline().strip()\n"
         "spec=importlib.util.spec_from_file_location('traced_test',path)\n"
         "mod=importlib.util.module_from_spec(spec)\n"
         "state={'test':None,'lines':{}}\n"
@@ -137,23 +137,33 @@ def _executed_lines(test_path):
         "    result=unittest.TextTestRunner(verbosity=0,resultclass=R).run(suite)\n"
         "    bad={t.id() for t,_ in result.failures+result.errors}\n"
         "    bad|={t.id() for t,_ in result.skipped}\n"
+        "    bad|={t.id() for t,_ in result.expectedFailures}\n"
         "    lines=sorted({ln for tid,ls in state['lines'].items() if tid not in bad for ln in ls})\n"
         "    ok=result.testsRun>0\n"
         "except Exception:\n"
         "    lines=[]; ok=False\n"
         "finally:\n"
         "    sys.settrace(None)\n"
-        "open(out,'w').write(('1' if ok else '0')+'\\n'+','.join(map(str,lines)))\n")
+        "open(out,'w').write(('1' if ok else '0')+'\\n'+','.join(map(str,lines)))\n"
+        "import os; os._exit(0)\n")
     env = dict(os.environ, CHILLY_POLICY_TRACING=f"{key}:{token}")
     try:
-        proc = subprocess.run([sys.executable, "-c", runner, key,
-                               str(out_file)], capture_output=True,
+        proc = subprocess.run([sys.executable, "-c", runner, key],
+                              input=str(out_file) + "\n",
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL,
                               text=True, timeout=120, env=env,
                               cwd=str(test_path.resolve().parents[1]))
         if proc.returncode != 0 or not out_file.is_file():
             result = set()
         else:
-            head, _, rest = out_file.read_text().partition("\n")
+            with out_file.open("rb") as fh:
+                raw_out = fh.read(1024 * 1024 + 1)
+            if len(raw_out) > 1024 * 1024:
+                result = set()
+                _TRACE_CACHE[cache_key] = result
+                return result
+            head, _, rest = raw_out.decode(errors="ignore").partition("\n")
             result = ({int(x) for x in rest.split(",") if x}
                       if head == "1" else set())
     except Exception:
@@ -291,6 +301,20 @@ def _marker_live(marker, test_path):
                     return True
             if isinstance(t, ast.Call) and getattr(t.func, "id", "") in ("all", "any"):
                 return True
+            if isinstance(t, (ast.List, ast.Tuple, ast.Set, ast.Dict,
+                              ast.Lambda)):
+                return True
+            if isinstance(t, ast.Compare) and any(
+                    isinstance(c, ast.BinOp) and any(
+                        isinstance(n, ast.Constant)
+                        and isinstance(n.value, str) and marker in n.value
+                        for n in ast.walk(c))
+                    for c in t.comparators):
+                return True
+        if isinstance(node, ast.Call) and node.args and isinstance(
+                node.args[0], (ast.List, ast.Tuple, ast.Set, ast.Dict,
+                               ast.Lambda)):
+            return True
         if isinstance(node, ast.Call) and len(node.args) >= 2:
             if ast.dump(node.args[0]) == ast.dump(node.args[1]):
                 return True
@@ -314,8 +338,49 @@ def _marker_live(marker, test_path):
         return False
     executed = _executed_lines(test_path)
     if executed is None:
-        return True  # recursion fallback; outer trace verifies
-    return bool(candidates & executed)
+        return True
+    if not (candidates & executed):
+        return False
+    if not test_path.name.startswith("test_"):
+        return False
+    if marker in text and not any(
+            isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and marker in n.name for n in ast.walk(tree)):
+        return _mutation_breaks(marker, test_path, text)
+    return True
+
+
+def _mutation_breaks(marker, test_path, text):
+    mutated = text.replace(marker, marker + "-mutated-xyz")
+    if mutated == text:
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = pathlib.Path(tmp) / test_path.name
+        copy.write_text(mutated)
+        runner = (
+            "import sys,unittest,importlib.util\n"
+            "path=sys.argv[1]\n"
+            "spec=importlib.util.spec_from_file_location('mutated_test',path)\n"
+            "mod=importlib.util.module_from_spec(spec)\n"
+            "try:\n"
+            "    spec.loader.exec_module(mod)\n"
+            "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
+            "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
+            "    bad=len(result.failures)+len(result.errors)\n"
+            "except Exception:\n"
+            "    bad=1\n"
+            "import os; os._exit(3 if bad else 0)\n")
+        env = dict(os.environ)
+        env.pop("CHILLY_POLICY_TRACING", None)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", runner, str(copy)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=120, env=env,
+                cwd=str(test_path.resolve().parents[1]))
+        except Exception:
+            return False
+        return proc.returncode == 3
 
 
 def _negated(base_text, new_text, policy_approved=False):
