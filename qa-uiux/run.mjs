@@ -110,6 +110,34 @@ for (const view of views) {
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
     rec("destination-page", view.name, r.status() < 400 && cat.products > 0 && cat.priced && cat.overflow <= 1, `${catPath} status=${r.status()} links=${cat.products} priced=${cat.priced}`);
+    // Story 18 destination clauses
+    const dest = await page.evaluate(() => ({
+      marker: document.querySelector("[data-destination-page]")?.dataset || null,
+      crumb: !!document.querySelector(".chilly-breadcrumb"),
+      h1: document.querySelector("h1")?.textContent || "",
+      rows: document.querySelectorAll(".chilly-plan-row").length,
+      checked: document.querySelectorAll(".chilly-plan-row input:checked").length,
+      fine: /not provided by supplier|Fair use|Network/.test(document.body.innerText),
+      selPrice: document.querySelector(".chilly-selected-price")?.textContent || "",
+      btn: (() => { const b=document.querySelector(".chilly-checkout-btn"); return b ? {disabled:b.disabled, dry:b.dataset.dryRun, h:b.getBoundingClientRect().height} : null; })(),
+      rowH: document.querySelector(".chilly-plan-row")?.getBoundingClientRect().height || 0,
+      loginWall: !!document.querySelector('input[name="password"]'),
+    }));
+    rec("destination-breadcrumb-heading", view.name, dest.crumb && /eSIM plans/.test(dest.h1), `crumb=${dest.crumb} h1=${dest.h1}`);
+    rec("destination-plan-rows", view.name, dest.marker?.destinationPage === "live" && dest.rows >= 1 && dest.checked === 1, JSON.stringify(dest.marker)+` rows=${dest.rows} checked=${dest.checked}`);
+    rec("destination-fineprint", view.name, dest.fine, "fine print or plain silent state");
+    let selChanged = dest.rows < 2;
+    if (dest.rows >= 2) {
+      const before = dest.selPrice;
+      await page.click(".chilly-plan-row:nth-of-type(2) input, .chilly-plan-form .chilly-plan-row:nth-child(2)");
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => document.querySelector(".chilly-selected-price")?.textContent || "");
+      const expected = await page.evaluate(() => document.querySelector(".chilly-plan-row input:checked")?.dataset.priceLabel || "");
+      selChanged = !!after && after === expected;
+      rec("destination-selection-price", view.name, selChanged, `before=${before} after=${after}`);
+    } else rec("destination-selection-price", view.name, !!dest.selPrice, `single row price=${dest.selPrice}`);
+    rec("destination-checkout-dryrun", view.name, dest.btn && dest.btn.disabled && dest.btn.dry === "1" && !dest.loginWall, JSON.stringify(dest.btn)+` loginWall=${dest.loginWall}`);
+    rec("destination-tap-targets", view.name, dest.rowH >= 48 && dest.btn && dest.btn.h >= 48, `rowH=${dest.rowH} btnH=${dest.btn?.h}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination.png` });
 
     // PRODUCT + plan selection / dry-run purchasable state
