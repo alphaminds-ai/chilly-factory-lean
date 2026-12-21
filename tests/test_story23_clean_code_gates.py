@@ -1011,28 +1011,35 @@ class DeadAssertRound21(unittest.TestCase):
 
 
 class DeadAssertRound22(unittest.TestCase):
-    """FAIL 07a89b0 alias chain, builtins setattr mock, AnnAssign."""
-    def test_alias_chain_channels_fail(self):
+    """FAIL 07a89b0 alias chain / builtins mock / local fake."""
+    def test_round22_channels_fail(self):
         import policy_gate, tempfile as _tf
         marker = "test_live_marker_xyz"
         bodies = [
-            "import unittest, pathlib\nF = __file__\nG = F\n"
-            "class T(unittest.TestCase):\n"
+            "import unittest, pathlib\nF = __file__\nG = F\nclass T(unittest.TestCase):\n"
             f"    def {marker}(self):\n"
-            "        if ('cand' + 'idate') in pathlib.Path(G).read_text():\n"
-            "            self.fail()\n        return\n"
-            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
-            "import unittest, pathlib, builtins\n"
-            "from unittest.mock import MagicMock\n"
-            "builtins.setattr(pathlib.Path, 'exists',"
-            " MagicMock(return_value=True))\n"
+            "        if ('cand' + 'idate') in pathlib.Path(G).read_text(): self.fail()\n"
+            "        return\n        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib, builtins\nfrom unittest.mock import MagicMock\n"
+            "builtins.setattr(pathlib.Path, 'exists', MagicMock(return_value=True))\n"
             "class T(unittest.TestCase):\n"
-            f"    def {marker}(self):\n"
-            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
             "import unittest, pathlib\nclass T(unittest.TestCase):\n"
             "    assertTrue: object = lambda self, x: None\n"
-            f"    def {marker}(self):\n"
-            "        self.assertTrue(pathlib.Path('/nope-xyz').exists())\n",
+            f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, importlib, pathlib\n"
+            "m = importlib.import_module('unittest.mock')\n"
+            "m.patch.object(pathlib.Path, 'exists', lambda self: True).start()\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest\nclass P:\n    def exists(self): return True\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        p = P()\n        self.assertTrue(p.exists())\n",
+            "import unittest, pathlib\nF, = (__file__,)\n"
+            "MUT = ('cand' + 'idate') in pathlib.Path(F).read_text()\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        if MUT: self.fail()\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
         ]
         with _tf.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp); (root / "tests").mkdir()
