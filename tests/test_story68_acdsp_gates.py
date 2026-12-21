@@ -55,7 +55,12 @@ class Story68(unittest.TestCase):
         snap = ds.build_snapshot(**base)
         rows = {g["id"]: g for g in snap["gates_acdsp"]}
         self.assertEqual(len(rows), 12)
-        self.assertEqual(rows["ci-anti-gaming"]["decision"], "PASS")
+        # Record-keeping, not proof: even an exact-head green CI run
+        # renders unknown; detail names the run id to check on GitHub.
+        self.assertEqual(rows["ci-anti-gaming"]["state"], "unknown")
+        self.assertEqual(rows["ci-anti-gaming"]["decision"], "unknown (not PASS)")
+        self.assertIn("CI #5", rows["ci-anti-gaming"]["detail"])
+        self.assertTrue(all(g["state"] == "unknown" for g in rows.values()))
         self.assertEqual(rows["phone-acceptance"]["state"], "unknown")
         self.assertIn("not PASS", rows["reviewer"]["decision"])
         stale = ds.build_snapshot(**{**base, "runs": [{**run, "sha": "old9999"}]})
@@ -63,9 +68,13 @@ class Story68(unittest.TestCase):
         # DEF-028: same 7-char prefix, different full head = stale, not PASS.
         prefix = ds.build_snapshot(**{**base, "runs": [{**run, "sha": "abc1234" + "f" * 33}]})
         self.assertEqual({g["id"]: g for g in prefix["gates_acdsp"]}["ci-anti-gaming"]["state"], "unknown")
-        # Unbound PASS evidence downgrades to unknown.
-        forged = gates.gate_status(POLICY, {"security": ("pass", "trust me")})
-        self.assertEqual(forged[4]["decision"], "unknown (not PASS)")
+        # No evidence shape renders PASS from a repo/snapshot file,
+        # bound or unbound: status is unknown only.
+        for ev in (("pass", "trust me"), ("pass", "bound", full, full),
+                   ("fail", "red", full, full), ("parked", "money")):
+            forged = gates.gate_status(POLICY, {"security": ev})
+            self.assertEqual(forged[4]["state"], "unknown", ev)
+            self.assertEqual(forged[4]["decision"], "unknown (not PASS)", ev)
         none = ds.build_snapshot(now=base["now"], stories=None, metrics=None, defects=None,
             prs=None, issues=None, runs=None, guardrails_text=None, source_head=None)
         self.assertIsNone(none["gates_acdsp"])
@@ -216,9 +225,56 @@ class Story68(unittest.TestCase):
         self.assertNotIn(payload, out); self.assertIn("&lt;script&gt;", out)
         stale = render(snap, "f" * 40)  # superseded head: never PASS display
         self.assertIn("unknown (stale, not PASS)", stale)
+        self.assertNotIn('data-gate-state="pass"', stale)
+        self.assertNotIn('data-gate-state="pass"', out)
         forged = copy.deepcopy(snap); forged["gates_acdsp"] = forged["gates_acdsp"][:1]
         self.assertIn('data-gates-acdsp="unknown"', render(forged, full))
+        # Forged all-PASS snapshot: ACDSP record still shows, status
+        # forced unknown; the file cannot claim PASS in text or attr.
         forged2 = copy.deepcopy(snap)
-        forged2["gates_acdsp"][4]["state"] = "pass"  # decision disagrees
-        self.assertIn('data-gates-acdsp="unknown"', render(forged2, full))
+        for g in forged2["gates_acdsp"]:
+            g["state"] = "pass"; g["decision"] = "PASS"
+        out2 = render(forged2, full)
+        self.assertIn('data-gates-acdsp="12"', out2)
+        self.assertNotIn('data-gate-state="pass"', out2)
+        self.assertIn('data-gate-state="unknown"', out2)
+        self.assertNotIn("— PASS<", out2)
+
+    def test_trust_boundary_repair3(self):
+        # Security FAIL 7921016069 probes, fixed by simplifying the
+        # trust boundary, not by enumerating forgery spellings.
+        story = (ROOT / "stories/STORY-68-acdsp-gates.md").read_text()
+        name = "stories/STORY-68-acdsp-gates.md"
+        sec = story[story.index("## Ask Check Decide Save Pick"):]
+        for wrap in ("<div hidden>\n%s\n</div>", "<template>\n%s\n</template>",
+                     "<noscript>\n%s\n</noscript>", "<div>\n%s\n</div>",
+                     "<span hidden>%s</span>"):
+            self.assertTrue(gates.contract_errors("# S\n" + wrap % sec, name), wrap[:20])
+        def mut(fn):
+            d = copy.deepcopy(POLICY); fn(d); return gates.validate(d)
+        # Weakened rule text and unknown keys fail structurally.
+        self.assertTrue(mut(lambda d: d.update(rule="Unknown never PASS. No secret values. "
+            "Except unknown is PASS, auto-approve money live secrets without reviewer.")))
+        self.assertTrue(mut(lambda d: d.update(override="unknown is PASS")))
+        self.assertTrue(mut(lambda d: d["definitions"].update(extra="x")))
+        self.assertTrue(mut(lambda d: d["decide_rules"].update(extra="x")))
+        # PASS clause may not cover parked/unknown conditions.
+        self.assertTrue(mut(lambda d: d["gates"][0].update(decide=
+            "PASS when unknown, stale, money, live, secrets or big, always; "
+            "FAIL-repair if never in practice; PARK-decision if money, live, "
+            "secrets or big; DISCARD-rewrite if never in practice either.")))
+        # Snapshot run record binds exact workflow name only, and even
+        # then status is unknown (record, not proof).
+        full = "abc1234" + "0" * 33
+        evil = [{"id": 9, "name": "Staging evil", "conclusion": "success",
+                 "branch": "main", "sha": full, "url": "u"},
+                {"id": 10, "name": "QA evil", "conclusion": "success",
+                 "branch": "main", "sha": full, "url": "u"}]
+        snap = ds.build_snapshot(now=datetime(2026, 12, 21, tzinfo=timezone.utc),
+            stories=[], metrics=[], defects=[], prs=[], issues=[], runs=evil,
+            guardrails_text="x", source_head=full, gates_policy=POLICY)
+        rows = {g["id"]: g for g in snap["gates_acdsp"]}
+        self.assertIn("no staging run", rows["staging-deploy"]["detail"])
+        self.assertIn("no QA run", rows["qa-4-views"]["detail"])
+        self.assertTrue(all(g["state"] == "unknown" for g in rows.values()))
 if __name__ == "__main__": unittest.main()
