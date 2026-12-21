@@ -72,25 +72,29 @@ for (const view of views) {
       return { visible: !!box && !box.hidden, text: box?.innerText || "", href: first?.getAttribute("href") || "",
         lang: !!document.querySelector(".chilly-language-select"), cur: !!document.querySelector(".chilly-currency-select"),
         getIn: !!get && get.left >= 0 && get.right <= innerWidth && get.height >= 44,
-        getCentred: !!get && !!header && Math.abs((get.top + get.height / 2) - (header.top + Math.min(header.height, 90) / 2)) < 60,
+        getCentred: !!get && !!header && Math.abs((get.top + get.height / 2) - (header.top + 36)) < 24,
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
     rec("get-esim-aligned", view.name, dd.getIn && dd.getCentred && dd.overflow <= 1 && dd.lang && dd.cur, JSON.stringify(dd).slice(0,300));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
+    await page.click(".chilly-search-link");
+    await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
+    rec("search-dropdown-clickthrough", view.name, /product-category/.test(page.url()), page.url());
+    await go("/");
     await page.selectOption(".chilly-currency-select", "AED");
     await page.waitForTimeout(300);
     const cur1 = await page.evaluate(() => ({ c: document.documentElement.getAttribute("data-chilly-currency"), saved: localStorage.getItem("chilly-currency"), price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" }));
     await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
-    const cur2 = await page.evaluate(() => document.querySelector(".chilly-currency-select")?.value);
-    rec("currency-switch", view.name, cur1.c === "AED" && cur1.saved === "AED" && /AED/.test(cur1.price) && cur2 === "AED", JSON.stringify({cur1, cur2}));
+    const cur2 = await page.evaluate(() => document.querySelector(".chilly-currency-select")?.value + "|" + (document.querySelector("[data-chilly-price-usd]")?.textContent || ""));
+    rec("currency-switch", view.name, cur1.c === "AED" && cur1.saved === "AED" && /AED/.test(cur1.price) && /^AED\|AED/.test(cur2), JSON.stringify({cur1, cur2}));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
     await page.selectOption(".chilly-language-select", "es");
     await page.waitForTimeout(300);
     const lang1 = await page.evaluate(() => ({ lang: document.documentElement.lang, saved: localStorage.getItem("chilly-language"), text: document.querySelector(".chilly-header")?.innerText || "" }));
     await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
-    const lang2 = await page.evaluate(() => document.querySelector(".chilly-language-select")?.value);
-    rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos|Obtener/.test(lang1.text) && lang2 === "es", JSON.stringify({lang1, lang2}).slice(0,300));
+    const lang2 = await page.evaluate(() => document.querySelector(".chilly-language-select")?.value + "|" + document.documentElement.lang + "|" + (document.querySelector(".chilly-header")?.innerText || ""));
+    rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos|Obtener/.test(lang1.text) && /^es\|es\|/.test(lang2) && /Destinos|Obtener/.test(lang2), JSON.stringify({lang1, lang2}).slice(0,300));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
     // toggle flip+persist
