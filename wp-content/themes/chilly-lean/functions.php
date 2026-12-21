@@ -297,7 +297,9 @@ function chilly_lean_destination(): string {
 		. '<button type="button" class="chilly-days-plus" aria-label="' . esc_attr__( 'Add one day', 'chilly-lean' ) . '">+</button></span>';
 	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
 		. esc_attr( (string) count( $products ) ) . '">' . $crumb . $head
-		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' ) . '</p>'
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' )
+		. ' <a class="chilly-compat-link" href="' . esc_url( home_url( '/compatibility/' ) ) . '">'
+		. esc_html__( 'Check phone compatibility', 'chilly-lean' ) . '</a></p>'
 		. $toggle
 		. '<form class="chilly-plan-form">' . $rows
 		. '<p class="chilly-no-matching-plans" hidden>' . esc_html__( 'No plans of this type for this destination yet. Choose All plans to see every published plan.', 'chilly-lean' ) . '</p>'
@@ -455,3 +457,53 @@ function chilly_lean_dryrun_checkout_no_redirect( bool $redirect ): bool {
 	return isset( $_GET['chilly-dry-run'] ) ? false : $redirect;
 }
 add_filter( 'woocommerce_checkout_redirect_empty_cart', 'chilly_lean_dryrun_checkout_no_redirect' );
+
+/**
+ * Story 57: phone compatibility check. Guidance only: no form,
+ * no input, no lookup, no personal data collected, and no fake
+ * verdict — an unclear check stays honestly unknown. Brand/model
+ * notes are general public knowledge, labelled check manufacturer.
+ */
+function chilly_lean_compatibility(): string {
+	$cards = array(
+		array( __( '1. Is your phone carrier-unlocked?', 'chilly-lean' ),
+			__( 'An eSIM from Chilly only works in a carrier-unlocked phone. If your phone is locked to one carrier, another carrier eSIM will not activate. Ask your carrier whether your phone is unlocked, or test with a SIM from a different carrier. Paying off the phone does not always unlock it automatically.', 'chilly-lean' ) ),
+		array( __( '2. Does your phone support eSIM?', 'chilly-lean' ),
+			__( 'Open Settings and search for eSIM. On iPhone, look under Mobile Data or Cellular for Add eSIM. On Android, look under Network, Connections or SIMs for Add eSIM; the exact menu varies by brand. If there is no Add eSIM option anywhere, your phone probably does not support eSIM.', 'chilly-lean' ) ),
+		array( __( '3. Dial *#06# and look for an EID', 'chilly-lean' ),
+			__( 'Open the phone dialler and dial *#06#. If the screen lists an EID number as well as the IMEI, that is a strong sign the phone has eSIM hardware. If no EID is listed, go back to the settings check in step 2. Do not share your EID or IMEI with anyone — Chilly never asks for them.', 'chilly-lean' ) ),
+		array( __( 'General brand and model guidance', 'chilly-lean' ),
+			__( 'As general guidance only: many iPhone models from the XS and XR generation onwards, many Google Pixel models from the Pixel 3 generation onwards, and many recent Samsung Galaxy S, Note and Z models include eSIM. This is not a complete device list and not a guarantee: region and carrier variants differ, and some models sold in some countries have no eSIM. Always check the manufacturer or your carrier for your exact model before buying.', 'chilly-lean' ) ),
+	);
+	$html = '<section class="chilly-compat" data-compatibility-check="live">'
+		. '<h1>' . esc_html__( 'Check your phone before you buy', 'chilly-lean' ) . '</h1>'
+		. '<p class="chilly-compat-sub">' . esc_html__( 'Two things decide whether a Chilly eSIM can work on your phone: it must be carrier-unlocked, and it must support eSIM. These three checks take a minute and need no account.', 'chilly-lean' ) . '</p><div class="chilly-compat-grid">';
+	foreach ( $cards as $card ) {
+		$code = str_contains( $card[0], '*#06#' ) ? '<p class="chilly-compat-code" aria-label="Dial star, hash, zero, six, hash">*#06#</p>' : '';
+		$html .= '<article class="chilly-compat-card"><h2>' . esc_html( $card[0] ) . '</h2>' . $code . '<p>' . esc_html( $card[1] ) . '</p></article>';
+	}
+	$html .= '</div><div class="chilly-compat-unknown"><h2>' . esc_html__( 'Still not sure? The honest answer is unknown.', 'chilly-lean' ) . '</h2><p>'
+		. esc_html__( 'We cannot check your exact phone from this website, and this page collects nothing from you: there is no form and nothing is sent or stored. If any check above is unclear, treat compatibility as unknown and ask the manufacturer or your carrier before buying, rather than guessing.', 'chilly-lean' )
+		. '</p><p><a class="chilly-compat-cta" href="' . esc_url( home_url( '/shop/' ) ) . '">' . esc_html__( 'Browse destinations', 'chilly-lean' ) . '</a></p></div></section>';
+	return $html;
+}
+add_shortcode( 'chilly_compatibility', 'chilly_lean_compatibility' );
+/** Story 57: serve /compatibility/ from the theme, no DB page needed. */
+function chilly_lean_compatibility_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'compatibility' !== $path ) { return; }
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Phone compatibility check', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>';
+	echo do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' ); // phpcs:ignore WordPress.Security.EscapeOutput
+	echo '<main class="chilly-section">' . chilly_lean_compatibility() . '</main>'; // phpcs:ignore WordPress.Security.EscapeOutput
+	echo do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' ); // phpcs:ignore WordPress.Security.EscapeOutput
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_compatibility_page' );
