@@ -53,7 +53,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	$source_status = $missing || ! $status ? 'unknown' : 'ok';
 	if ( null === $deployed_head || '' === $deployed_head ) {
 		$stale_reasons[] = 'deployed head unknown';
-	} elseif ( 'unknown' === $source_head || ! str_starts_with( $deployed_head, $source_head ) ) {
+	} elseif ( 'unknown' === $source_head || strlen( $source_head ) < 7 || ! ctype_xdigit( $source_head ) || ! str_starts_with( $deployed_head, $source_head ) ) {
 		$stale_reasons[] = 'snapshot superseded by deployed head ' . $deployed_head;
 	}
 	$stale = array() !== $stale_reasons;
@@ -196,6 +196,25 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	$h .= '</div><div data-factory-panel="gates" hidden><h3>Ask Check Decide Save Pick gates'
 		. ( $stale ? ' (STALE)' : '' ) . '</h3>';
 	$gate_rows = is_array( $snap['gates_acdsp'] ?? null ) ? $snap['gates_acdsp'] : null;
+	// DEF-028: a forged/stale snapshot cannot invent gates or PASS.
+	// Rows must be exactly the 12 policy gates in order, state and
+	// decision must agree, every field a scalar; stale never PASS.
+	$gate_ids = array( 'contract', 'build-local-verify', 'ci-anti-gaming', 'reviewer', 'security', 'policy-label', 'merge', 'staging-deploy', 'smoke', 'qa-4-views', 'phone-acceptance', 'metrics-policy-update' );
+	$gate_decisions = array( 'pass' => 'PASS', 'fail' => 'FAIL-repair', 'parked' => 'PARK-decision', 'unknown' => 'unknown (not PASS)' );
+	if ( null !== $gate_rows ) {
+		if ( count( $gate_rows ) !== count( $gate_ids ) ) { $gate_rows = null; }
+		else {
+			foreach ( array_values( $gate_rows ) as $i => $g ) {
+				$ok = is_array( $g ) && ( $g['id'] ?? null ) === $gate_ids[ $i ]
+					&& isset( $gate_decisions[ (string) ( $g['state'] ?? '' ) ] )
+					&& ( $g['decision'] ?? null ) === $gate_decisions[ (string) $g['state'] ];
+				foreach ( array( 'ask', 'check', 'decide', 'save', 'pick', 'detail' ) as $k ) {
+					$ok = $ok && isset( $g[ $k ] ) && is_scalar( $g[ $k ] );
+				}
+				if ( ! $ok ) { $gate_rows = null; break; }
+			}
+		}
+	}
 	if ( null === $gate_rows ) {
 		$h .= '<p data-gates-acdsp="unknown">Gates unknown: policy/gates.json snapshot source unavailable.</p>';
 	} else {
@@ -205,7 +224,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 			$g = is_array( $g ) ? $g : array();
 			$h .= '<li data-gate="' . esc_attr( (string) ( $g['id'] ?? 'unknown' ) ) . '" data-gate-state="'
 				. esc_attr( (string) ( $g['state'] ?? 'unknown' ) ) . '"><h4>' . esc_html( (string) ( $g['id'] ?? 'unknown' ) )
-				. ' — ' . esc_html( (string) ( $g['decision'] ?? 'unknown (not PASS)' ) ) . '</h4><ul>';
+				. ' — ' . esc_html( $stale ? 'unknown (stale, not PASS)' : (string) $g['decision'] ) . '</h4><ul>';
 			foreach ( array( 'ask' => 'ASK', 'check' => 'CHECK', 'decide' => 'DECIDE', 'save' => 'SAVE', 'pick' => 'PICK' ) as $k => $label ) {
 				$h .= '<li>' . $label . ': ' . esc_html( (string) ( $g[ $k ] ?? 'unknown' ) ) . '</li>';
 			}
