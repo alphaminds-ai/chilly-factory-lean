@@ -3,7 +3,14 @@
 class WooCommerce {}
 class WC_Product {
 	public function get_meta( string $key ): mixed { return ''; }
+	public function get_id(): int { return 0; }
+	public function get_name(): string { return ''; }
+	public function get_price(): string { return ''; }
+	public function get_status(): string { return ''; }
+	public function is_purchasable(): bool { return false; }
+	public function is_in_stock(): bool { return false; }
 }
+function get_woocommerce_currency(): string { return 'USD'; }
 class WC_Product_Simple extends WC_Product {
 	public function __construct( int $id = 0 ) {}
 	public function set_name( string $name ): void {}
