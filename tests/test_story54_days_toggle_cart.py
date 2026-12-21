@@ -11,8 +11,14 @@ class Story54(unittest.TestCase):
         self.assertIn("_chilly_validity", php)
         self.assertIn("chilly-days-minus", php); self.assertIn("chilly-days-plus", php)
         self.assertIn("chilly-price-breakdown", php)
-        self.assertIn("Math.min(30", js); self.assertIn("Math.max(1", js)  # clamp 1-30
-        self.assertIn("unit * d", js)            # total maths
+        # Shared stepper contract (Story 61): days bound 30, travellers bound 10,
+        # one clamp Math.max(1, Math.min(max, n)). Changing a bound or removing
+        # the clamp must fail here; no dead Math.min(30 marker in destination.js.
+        self.assertRegex(js, r'stepper\("days",\s*30\)')
+        self.assertRegex(js, r'stepper\("travellers",\s*10\)')
+        self.assertIn("Math.max(1, Math.min(max, n))", js)
+        self.assertIn("lineTotal(unit, d, t)", js)  # total = unit x days x travellers
+        self.assertIn("unitUsd * days * clampTravellers(travellers)", js)
     def test_unlimited_fixed_toggle_live_counts(self):
         php = (T/"functions.php").read_text(); js = (T/"assets/destination.js").read_text()
         self.assertIn("chilly-data-toggle", php)
@@ -38,5 +44,9 @@ class Story54(unittest.TestCase):
             self.assertIn(m, qa)
         reg = json.loads((R/"policy/defects.json").read_text())
         ids = {d["id"] for d in reg["defects"]}
-        self.assertTrue({"DEF-016","DEF-017","DEF-018"} <= ids)
+        self.assertTrue({"DEF-016","DEF-017","DEF-018","DEF-025"} <= ids)
+        # DEF-025: QA must not mask a correct null choice as "missing".
+        self.assertIn('typeof window.chillyConsent === "function" ? window.chillyConsent() : "missing"', qa)
+        self.assertNotIn('window.chillyConsent?.() ?? "missing"', qa)
+        self.assertIn("consent0.choice === null", qa)
 if __name__ == "__main__": unittest.main()
