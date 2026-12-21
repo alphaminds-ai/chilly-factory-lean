@@ -84,9 +84,9 @@ class Story65(unittest.TestCase):
         self.assertLess(RENDER.index("already requested account deletion"),
                         RENDER.index('<form method="post"'))
     def test_rate_limit_and_fail_closed(self):
-        # Same counter name as the existing support handler.
-        self.assertIn("'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) )", P.split("function chilly_support_ticket")[1])
-        self.assertIn("'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) )", BLOCK)
+        # Same shared counter as the support handler (Story 66 name format).
+        self.assertIn("$count = chilly_support_rate_count( $ip )", P.split("function chilly_support_ticket")[1])
+        self.assertIn("return chilly_support_rate_count( $ip )", BLOCK)
         self.assertIn("chilly_delete_request_rate_count( $ip ) <= 5", HANDLER)
         self.assertIn("chilly_catalogue_host_ok()", HANDLER)
         self.assertIn("null === $already", HANDLER)  # unknown storage fails closed
