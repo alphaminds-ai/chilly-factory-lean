@@ -672,3 +672,16 @@ function chilly_catalogue_marker(): void {
 		. '" data-dry-run="1" hidden>catalogue</p>';
 }
 add_action( 'wp_footer', 'chilly_catalogue_marker' );
+
+/** Story 18 QA defect: WooCommerce coming-soon hid store pages on test2.
+ * Test2 host only; live untouched. Dry-run purchasable filter still applies. */
+function chilly_disable_coming_soon_test2(): void {
+	if ( ! chilly_catalogue_host_ok() ) { return; }
+	if ( 'no' !== get_option( 'woocommerce_coming_soon' ) ) {
+		update_option( 'woocommerce_coming_soon', 'no' );
+	}
+	if ( 'no' !== get_option( 'woocommerce_store_pages_only' ) ) {
+		update_option( 'woocommerce_store_pages_only', 'no' );
+	}
+}
+add_action( 'init', 'chilly_disable_coming_soon_test2', 6 );
