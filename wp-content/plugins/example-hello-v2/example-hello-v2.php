@@ -1207,11 +1207,11 @@ function chilly_delete_account_decision( array $s ): string {
 function chilly_delete_account_state( int $user_id ): array {
 	global $wpdb;
 	$unknown = is_multisite();
-	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user_id ) ); // phpcs:ignore
+	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user_id ) );
 	if ( '' !== (string) $wpdb->last_error ) { $unknown = true; }
 	$records = 0;
 	foreach ( array( 'chilly_orders', 'chilly_ledger' ) as $table ) {
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}{$table} WHERE user_id = %d", $user_id ) ); // phpcs:ignore
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}{$table} WHERE user_id = %d", $user_id ) );
 		if ( '' !== (string) $wpdb->last_error || null === $count ) { $unknown = true; } else { $records += (int) $count; }
 	}
 	if ( function_exists( 'wc_get_orders' ) ) {
@@ -1241,7 +1241,7 @@ function chilly_delete_account_section(): string {
 	$state = chilly_delete_account_state( $user->ID );
 	$pre = chilly_delete_account_decision( array( 'logged_in' => true, 'can_manage' => false, 'is_admin' => false, 'eligible_role' => true, 'confirm' => 'DELETE', 'understand' => true ) + $state );
 	$warn = '<p>Deleting is permanent. Your wallet balance and ledger, orders, and affiliate or reseller records are checked first: if your wallet balance is not zero or active records exist, deletion is blocked here and you must <a href="' . esc_url( home_url( '/support/' ) ) . '">contact support</a>. No payment or payout is made. You are signed in with an email code, so no password is asked for.</p>';
-	$status = isset( $_GET['delete-account'] ) && is_string( $_GET['delete-account'] ) ? sanitize_text_field( wp_unslash( $_GET['delete-account'] ) ) : ''; // phpcs:ignore
+	$status = isset( $_GET['delete-account'] ) && is_string( $_GET['delete-account'] ) ? sanitize_text_field( wp_unslash( $_GET['delete-account'] ) ) : '';
 	$messages = array( 'confirm' => 'Type DELETE exactly and tick the box to continue.', 'blocked' => 'Deletion is blocked because records need support review. Please contact support.', 'unknown' => 'We could not check your records, so nothing was deleted. Please contact support.', 'failed' => 'Your account was not deleted. Please contact support.' );
 	if ( isset( $messages[ $status ] ) ) { $warn .= '<p role="alert">' . esc_html( $messages[ $status ] ) . '</p>'; }
 	if ( 'blocked' === $pre || 'unknown' === $pre ) {
@@ -1255,7 +1255,7 @@ function chilly_delete_account_section(): string {
 		. '<button type="submit">Delete my account</button></form>';
 	return sprintf( $card, 'live', $warn . $form );
 }
-add_action( 'woocommerce_account_dashboard', function (): void { echo chilly_delete_account_section(); } ); // phpcs:ignore
+add_action( 'woocommerce_account_dashboard', function (): void { echo chilly_delete_account_section(); } );
 /** POST only, nonce, own account only; any user_id input is never read. */
 function chilly_delete_account_handle(): void {
 	check_admin_referer( 'chilly_delete_account' );
@@ -1282,7 +1282,7 @@ function chilly_delete_account_handle(): void {
 add_action( 'admin_post_chilly_delete_account', 'chilly_delete_account_handle' );
 /** Plain home message after deletion; no personal data in the URL. */
 function chilly_account_deleted_notice(): void {
-	if ( chilly_catalogue_host_ok() && ! is_user_logged_in() && isset( $_GET['account-deleted'] ) && is_string( $_GET['account-deleted'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['account-deleted'] ) ) ) { // phpcs:ignore
+	if ( chilly_catalogue_host_ok() && ! is_user_logged_in() && isset( $_GET['account-deleted'] ) && is_string( $_GET['account-deleted'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['account-deleted'] ) ) ) {
 		echo '<p class="chilly-card" role="status" data-account-deleted="1">Your account has been deleted.</p>';
 	}
 }
