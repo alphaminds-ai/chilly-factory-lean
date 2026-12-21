@@ -135,6 +135,14 @@ console.log(ok&&ok2?'TOGGLE-OK':'TOGGLE-FAIL');"""
         out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
         self.assertIn("TOGGLE-OK", out.stdout, out.stderr)
 
+    def test_data_dir_not_web_readable_and_page_gated(self):
+        ht = (ROOT/"wp-content/plugins/example-hello-v2/data/.htaccess").read_text()
+        self.assertIn("Require all denied", ht)
+        php = (ROOT/"wp-content/plugins/example-hello-v2/src/FactoryDashboard.php").read_text()
+        self.assertIn("test2.blackbyte.net", php)
+        page_fn = php.split("chilly_factory_dashboard_page")[1]
+        self.assertIn("manage_options", page_fn)
+
     def test_admin_page_and_contract(self):
         php = (ROOT/"wp-content/plugins/example-hello-v2/src/FactoryDashboard.php").read_text()
         self.assertIn("factory-dashboard", php)
