@@ -153,6 +153,13 @@
    "clause": "hand-rolled routes render template parts before wp_head so block script modules enqueue before import map; QA console/page errors name their page; zero console errors, no whitelist",
    "test": "tests/test_story59_compatibility_console.py",
    "marker": "qa console-errors data-compatibility-check-live"
+  },
+  {
+   "id": "DEF-024",
+   "name": "cart maths printed x 1 day for fixed multi-day plans because the stored days multiplier is 1, inventing a one-day validity",
+   "clause": "new cart items record one-day or fixed; fixed cart and checkout maths makes no day claim and validity stays in fine print; travellers 1-10 multiply the total and legacy items default to 1 traveller",
+   "test": "tests/test_story61_travellers_quantity.py",
+   "marker": "qa travellers-quantity travellers-legacy-cart"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
