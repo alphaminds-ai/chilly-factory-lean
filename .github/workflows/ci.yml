@@ -72,9 +72,9 @@ jobs:
             python3 scripts/factory/first_pass.py metrics.csv --base /tmp/base-metrics.csv --stories-dir stories --min-rate 0.5
             # Screenshot baseline manifest/images: builder cannot move
             # goalposts; change or deletion needs policy-approved.
-            if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^(wp-content/themes/|.*\.(css|js)$)'; then
+            if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^(wp-content/themes/|.*\.(css|js|mjs|scss|tsx|html)$|.*(Dashboard|render)[^/]*\.php$)'; then
               if [ ! -e design/screenshot-manifest.json ]; then
-                case ",$PR_LABELS," in *,policy-approved,*) echo "UI diff without screenshot manifest policy-approved";; *) echo "::error::UI diff needs design/screenshot-manifest.json or policy-approved"; exit 1;; esac
+                echo "::error::UI diff needs design/screenshot-manifest.json (omission not waivable; policy-approved covers baseline change only)"; exit 1
               fi
             fi
             if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^design/(screenshot-manifest\.json|screenshots/)'; then
