@@ -19,3 +19,15 @@
 - Metering segment measured: contract+build+local CI 0.8 min wall-clock (start epoch 1797789686); full ready->smoke lead and tokens unknown until smoke, not invented.
 - Independent reviewer FAIL head 2ce3ccd comment 7891919568 (verdict gate unknown builder, meter persistence, checkout transaction, draft/replay smoke, import guard); security PASS same head comment 7891932596. Bounded revision fixes all five; fresh verdicts required new head. Rework 1, gate catches 1.
 - Stories 12-15 Done: issue #32 PR #33 merge 982ac6c, main CI 50662275873 success, staging deploy+smoke 50662275829 success (supplier draft import + checkout dry-run markers asserted mobile/desktop light/dark). Independent reviewer PASS head 7c73e1c comment 7892008773, independent security PASS same head comment 7892000716, verdict_gate check True. First-pass no (PHPStan + reviewer FAIL), rework 1 bounded revision, gate catches 2, escapes 0 known, tokens/human unknown.
+
+- Story16 eSIMAccess catalogue Done: 3288 published, 226 destinations, dry-run, PR #37 merge 304a647, CI 50668943518, staging 50670424878. Daily live refresh unproven (supplier constants not configured test2).
+- Story17 UIUX gate Done then: 88/88 PASS, QA 50677156246, PR #39 merge 107e539. Later QA expansion found coming-soon defect.
+- Story18 destination page Done: PR #41 merge 6e6a69e, fix PR #42 merge 8a45f39, staging 50726837860. Frontend provisional pending Sohail phone check.
+- Story19 parity footer/support/legal/SEO/chatbot Done after hotfix: PR #45 merge 7e05bb1, DEF-007 contamination hotfix PR #50 merge 3a1199b, staging smoke 50730738106 success.
+- Story20 email-code/social-disabled/reseller/affiliate/wallet Done: PR #53 merge 54b85bd, reviewer PASS 7902265818, security PASS 7902270175 exact head 5a0dac9, main CI 50733275335, staging re-dispatch 50733555822 deploy+smoke success (first smoke login marker null from stale cache).
+- Story21 QA run 50733958483: TOTAL 156 PASS 112 FAIL 44. Root causes DEF-008 draft privacy page 404, DEF-009 stale LiteSpeed coming-soon cache on shop/destination. Fix in this story; unknown never PASS.
+- Remaining parity gaps plainly: social provider credentials/OAuth, AI chatbot key (guided links only now), payment/provisioning dry-run, multisite reseller storefronts, daily catalogue live refresh, analytics IDs, controlled paid order. Tokens/human minutes unknown, never invented.
+
+- Story21 PR #54 policy-approved label applied; CI rerun after label.
+
+- Story21 Done blocked until merged staging smoke plus full QA rerun pass; DEF-009 not closed on header emission alone. Reviewer FAIL 7902583414 bounded fixes: chatbot-close, affiliate/reseller QA clauses, repeatable purge, metrics escapes=1.

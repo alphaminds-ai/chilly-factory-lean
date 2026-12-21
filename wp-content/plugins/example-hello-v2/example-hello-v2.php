@@ -706,7 +706,7 @@ add_action( 'init', 'chilly_parity_fix_coming_soon', 1 );
 
 /** Create parity pages idempotently; never overwrite an existing page. */
 function chilly_parity_pages(): void {
-	if ( ! chilly_catalogue_host_ok() || get_option( 'chilly_parity_pages_v1' ) ) { return; }
+	if ( ! chilly_catalogue_host_ok() || get_option( 'chilly_parity_pages_v2' ) ) { return; }
 	$pages = array(
 		'support'        => array( 'Support', '[chilly_support]' ),
 		'privacy-policy' => array( 'Privacy policy', '<p>Staging privacy notice. We collect only the account and order details needed to provide eSIM plans. Supplier access is restricted to the operator. No personal email address is displayed on this site. This staging site takes no payment and provisions no eSIM.</p>' ),
@@ -716,11 +716,22 @@ function chilly_parity_pages(): void {
 	$ids = array();
 	foreach ( $pages as $slug => $page ) {
 		$existing = get_page_by_path( $slug );
-		if ( $existing instanceof WP_Post ) { $ids[ $slug ] = $existing->ID; continue; }
+		if ( $existing instanceof WP_Post ) {
+			// DEF-008: WordPress ships a draft privacy page; recording its ID
+			// without publishing left /privacy-policy/ at 404. Publish the
+			// existing page, never overwrite non-empty edited content.
+			if ( 'publish' !== $existing->post_status ) {
+				$repair = array( 'ID' => $existing->ID, 'post_status' => 'publish' );
+				if ( '' === trim( $existing->post_content ) ) { $repair['post_content'] = $page[1]; }
+				wp_update_post( $repair );
+			}
+			if ( 'publish' === get_post_status( $existing->ID ) ) { $ids[ $slug ] = $existing->ID; }
+			continue;
+		}
 		$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => $slug, 'post_title' => $page[0], 'post_content' => $page[1] ) );
 		if ( $id > 0 ) { $ids[ $slug ] = $id; }
 	}
-	if ( count( $ids ) === count( $pages ) ) { update_option( 'chilly_parity_pages_v1', $ids ); }
+	if ( count( $ids ) === count( $pages ) ) { update_option( 'chilly_parity_pages_v2', $ids ); }
 }
 add_action( 'init', 'chilly_parity_pages', 60 );
 
@@ -823,9 +834,15 @@ add_action( 'wp_head', 'chilly_seo_meta', 2 );
 /** Parity marker for smoke/QA; unknown never PASS. */
 function chilly_parity_marker(): void {
 	$coming = (string) get_option( 'woocommerce_coming_soon', 'unknown' );
-	$pages = get_option( 'chilly_parity_pages_v1', array() );
+	$published = 0;
+	foreach ( array( 'support', 'privacy-policy', 'terms', 'refund-policy' ) as $slug ) {
+		$page = get_page_by_path( $slug );
+		if ( $page instanceof WP_Post && 'publish' === $page->post_status ) { $published++; }
+	}
+	$privacy = get_page_by_path( 'privacy-policy' );
+	$privacy_status = $privacy instanceof WP_Post ? $privacy->post_status : 'missing';
 	echo '<p data-parity="1" data-coming-soon="' . esc_attr( 'yes' === $coming ? 'on' : 'off' )
-		. '" data-pages="' . esc_attr( (string) ( is_array( $pages ) ? count( $pages ) : 0 ) )
+		. '" data-pages="' . esc_attr( (string) $published ) . '" data-privacy="' . esc_attr( $privacy_status ) . '"'
 		. '" data-chatbot="1" data-seo="1" hidden>parity</p>';
 }
 add_action( 'wp_footer', 'chilly_parity_marker', 31 );
@@ -837,6 +854,20 @@ function chilly_coming_soon_exclude_test2( bool $excluded ): bool {
 	return chilly_catalogue_host_ok() ? true : $excluded;
 }
 add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2' );
+
+/** DEF-009: stale LiteSpeed cache served the old coming-soon shop page
+ * after the option fix. Staging responses are never cached, and the
+ * every uncached staging response purges stale entries. */
+function chilly_staging_no_cache(): void {
+	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
+	nocache_headers();
+	header( 'X-LiteSpeed-Cache-Control: no-cache' );
+	// Repeatable purge: staging only, no-cache anyway. A stale cached
+	// shop page never runs PHP, so any uncached page must purge it;
+	// DEF-009 closes only when post-deploy QA proves shop renders.
+	header( 'X-LiteSpeed-Purge: *' );
+}
+add_action( 'template_redirect', 'chilly_staging_no_cache', 0 );
 
 /**
  * Story 20: email-code + social login, reseller/affiliate/wallet dashboard.

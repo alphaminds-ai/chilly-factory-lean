@@ -104,7 +104,7 @@ try {
     const parity = await page.evaluate(() => document.querySelector("[data-parity]")?.dataset || null);
     const loginMarker = await page.evaluate(() => document.querySelector("[data-login]")?.dataset || null);
     if (!loginMarker || loginMarker.social !== "coming-soon") throw new Error(`Smoke ${view.name}: login ${JSON.stringify(loginMarker)}`);
-    if (!parity || parity.comingSoon !== "off" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
+    if (!parity || parity.comingSoon !== "off" || parity.privacy !== "publish" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
       throw new Error(`Smoke ${view.name}: parity ${JSON.stringify(parity)}`);
     if (/Sample Page|V2 Hello/.test(text)) throw new Error(`Smoke ${view.name}: auto page nav present`);
     const cs = await page.evaluate(() => {
