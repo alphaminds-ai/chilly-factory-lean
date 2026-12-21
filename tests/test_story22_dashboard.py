@@ -89,7 +89,8 @@ class RenderBehaviour(unittest.TestCase):
     def base(self, generated="2026-12-21T04:30:00+00:00", head="abc1234"):
         s = snap(stories=[], metrics=[], defects=[], prs=[], issues=[], runs=[],
                  guardrails_text="Auto-approve OFF. Dry-run ON. Version 1 paused. Live parked.",
-                 source_head=head)
+                 source_head=head,
+                 gates_policy=json.loads((ROOT / "policy/gates.json").read_text()))
         s["generated_at"] = generated
         return s
 
