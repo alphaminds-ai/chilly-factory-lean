@@ -36,9 +36,10 @@ class Story68(unittest.TestCase):
         self.assertEqual(gates.decide("FAIL"), "FAIL-repair")
     def test_contract_checker(self):
         story = (ROOT / "stories/STORY-68-acdsp-gates.md").read_text()
-        self.assertEqual(gates.contract_errors(story), [])
-        self.assertTrue(gates.contract_errors(story.replace("- PICK:", "- NEXT:")))
-        self.assertTrue(gates.contract_errors("# Story 69\nno section\n"))
+        name = "stories/STORY-68-acdsp-gates.md"
+        self.assertEqual(gates.contract_errors(story, name), [])
+        self.assertTrue(gates.contract_errors(story.replace("- PICK:", "- NEXT:"), name))
+        self.assertTrue(gates.contract_errors("# Story 69\nno section\n", name))
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("gates.py changed", ci)  # changed contracts, NUL-delimited
         self.assertIn("policy_gate.py", ci)  # validator wired in CI, not only local
@@ -122,6 +123,24 @@ class Story68(unittest.TestCase):
             "\nStory ask: story 69 plausible words here ok\n"
             "## Ask Check Decide Save Pick\npolicy/gates.json nothing\n")
         self.assertTrue(gates.contract_errors(outside, "stories/STORY-69-x.md"))
+        # Hidden fake sections never count: comment, fences, pre,
+        # unterminated regions, real heading with hidden lines.
+        sec = story[story.index("## Ask Check Decide Save Pick"):]
+        name = "stories/STORY-68-acdsp-gates.md"
+        for hidden in (f"# S\n<!--\n{sec}\n-->\n", f"# S\n```\n{sec}\n```\n",
+                f"# S\n~~~\n{sec}\n~~~\n", f"# S\n````md\n```\n{sec}\n````\n",
+                f"# S\n<pre>\n{sec}\n</pre>\n", f"# S\n<!--\n{sec}\n",
+                f"# S\n```\n{sec}\n",
+                "## Ask Check Decide Save Pick\n<!--\n" + sec.split("\n", 1)[1] + "\n-->\n"):
+            self.assertTrue(gates.contract_errors(hidden, name), hidden[:40])
+        # A real section beside a hidden example still passes.
+        self.assertEqual(gates.contract_errors(story + "\n```\nexample\n```\n", name), [])
+        # SPEC files are story-bound too; unnumbered/absent name fails.
+        self.assertTrue(gates.contract_errors(story, "specs/SPEC-69-x.md"))
+        self.assertEqual(gates.contract_errors(
+            story.replace("Story 68", "Story 69"), "specs/SPEC-69-x.md"), [])
+        self.assertTrue(gates.contract_errors(story))
+        self.assertTrue(gates.contract_errors(story, "stories/notes.md"))
     def test_changed_contracts_def028(self):
         # Scratch repo: rename-away, delete masked by a valid contract,
         # spaces in filename and non-canonical path must all fail.
@@ -147,13 +166,24 @@ class Story68(unittest.TestCase):
             (root / "stories/STORY-68-acdsp-gates.md").write_text(story + "\nNote.\n")
             git("add", "-A"); git("commit", "-qm", "valid")
             self.assertEqual(changed().returncode, 0, changed().stdout)
-            # Rename away to non-canonical, masked by another valid change.
+            # Deleting the contract fails (D entry: path in new, old None).
+            git("rm", "-q", "stories/STORY-68-acdsp-gates.md")
+            git("add", "-A"); git("commit", "-qm", "delete")
+            r = changed(); self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("deleted", r.stdout)
+            git("checkout", base, "--", "stories/STORY-68-acdsp-gates.md")
+            git("commit", "-qm", "restore")
+            # Rename away to non-canonical, plus a space in a filename:
+            # both fail, neither is word-split or skipped.
             git("mv", "stories/STORY-68-acdsp-gates.md", "stories/story68.md")
             (root / "stories/STORY-69-next.md").write_text(
                 story.replace("Story 68", "Story 69").replace("STORY-68", "STORY-69"))
+            (root / "stories/STORY-70 with space.md").write_text(
+                story.replace("Story 68", "Story 70").replace("STORY-68", "STORY-70"))
             git("add", "-A"); git("commit", "-qm", "rename-away")
             r = changed(); self.assertNotEqual(r.returncode, 0, r.stdout)
             self.assertIn("renamed away", r.stdout)
+            self.assertIn("STORY-70 with space.md", r.stdout)
     def test_dashboard_forged_xss_stale_def028(self):
         php = shutil.which("php") or str(Path.home() / "workspace/tools/bin/php")
         full = "abc1234" + "0" * 33

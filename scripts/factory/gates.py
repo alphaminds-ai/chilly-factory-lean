@@ -117,12 +117,51 @@ CONTRACT_ANCHORS = {
     "SAVE": [("no secret",), ("record", "comment", "snapshot", "metrics", "defects", "ids", "links")],
     "PICK": [("owner", "lane"), ("next", "merge", "repair", "park", "discard", "deploy")],
 }
+def _visible(text):
+    """Strip non-rendered regions in document order: HTML comments,
+    fenced code, pre/script/style/textarea. A fake ACDSP section
+    hidden in any of them must not count; unterminated fails closed."""
+    out, errors, i, n = [], [], 0, len(text)
+    fence = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)")  # at line start
+    raw = re.compile(r"<(pre|script|style|textarea)\b[^>]*>", re.I)
+    while i < n:
+        end, label = None, None
+        if i == 0 or text[i - 1] == "\n":
+            m = fence.match(text, i)
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                ch, ln = m.group(1)[0], len(m.group(1))
+                close = re.search(rf"(?m)^ {{0,3}}{re.escape(ch)}{{{ln},}}[ \t\r]*(?:\n|$)",
+                                  text[m.end():])
+                end = m.end() + close.end() if close else n
+                label = None if close else "unterminated code fence"
+        if end is None and text.startswith("<!--", i):
+            if text.startswith("<!-->", i): end = i + 5
+            elif text.startswith("<!--->", i): end = i + 6
+            else:
+                stops = [j for j in (text.find("-->", i + 4),
+                                     text.find("--!>", i + 4)) if j >= 0]
+                if stops:
+                    j = min(stops); end = j + (4 if text.startswith("--!>", j) else 3)
+                else: end, label = n, "unterminated HTML comment"
+        if end is None and text[i] == "<":
+            m = raw.match(text, i)
+            if m:
+                close = re.search(rf"</{m.group(1)}\s*>", text[m.end():], re.I)
+                end = m.end() + close.end() if close else n
+                label = None if close else f"unterminated <{m.group(1).lower()}>"
+        if end is None:
+            out.append(text[i]); i += 1
+        else:
+            if label: errors.append(label + ": hidden text cannot carry the ACDSP section")
+            out.append("\n" if "\n" in text[i:end] else " "); i = end
+    return "".join(out), errors
 def contract_errors(text, filename=None):
     """Changed story contract: ACDSP section bound to its own story.
-    Lines outside the section, gibberish, duplicates and a section
-    copied from another story all fail. Old contracts are not
-    rechecked (CI passes changed files only)."""
-    errors, text = [], str(text or "")
+    Lines outside the section, hidden (comment/fence/pre) sections,
+    gibberish, duplicates and a section copied from another story
+    all fail. Old contracts are not rechecked (changed files only)."""
+    text, errors = _visible(str(text or ""))
+    if errors: return errors
     heads = list(re.finditer(r"(?im)^#{1,3}\s*ask check decide save pick\s*:?\s*$", text))
     if len(heads) != 1:
         return ["missing or duplicate Ask Check Decide Save Pick section"]
@@ -131,9 +170,10 @@ def contract_errors(text, filename=None):
     section = rest[:nxt.start()] if nxt else rest
     if "policy/gates.json" not in section:
         errors.append("ACDSP section must reference policy/gates.json")
-    story_no = None
-    m = re.search(r"STORY-(\d+)-", str(filename or ""))
-    if m: story_no = m.group(1)
+    m = re.search(r"(?:STORY|SPEC)-(\d+)-", str(filename or ""))
+    if not m:
+        return ["contract filename must name its story: stories/STORY-N-slug.md or specs/SPEC-N-slug.md"]
+    story_no = m.group(1)
     asks = [" ".join(a.split()) for a in re.findall(r"(?ims)^story ask:\s*(.+?)(?=^-\s|\Z)", section)]
     if len(asks) != 1:
         errors.append("missing or duplicate story-specific 'Story ask:' line in section")
@@ -195,14 +235,18 @@ def changed_contract_errors(base, head, root="."):
             if path in ("policy/gates.json", "scripts/factory/gates.py") \
                     and status[0] in "DR":
                 errors.append(f"{path} deleted/renamed: gate validator/policy must stay")
-        if old and _contract_like(old):
-            same_story = new and CANONICAL.match(new) and \
-                re.search(r"-(\d+)-", old).group(1) == re.search(r"-(\d+)-", new).group(1) \
-                if re.search(r"-(\d+)-", old) and new and re.search(r"-(\d+)-", new) else False
-            if status[0] == "D" or not same_story:
-                errors.append(f"contract {old} deleted/renamed away ({status} -> {new})")
+        if status[0] == "D":  # D entries carry the path in `new`, old=None
+            if new and _contract_like(new):
+                errors.append(f"contract {new} deleted: contracts cannot be removed")
+            continue
+        if old and status[0] == "R" and _contract_like(old):
+            same_story = bool(new and CANONICAL.match(new)
+                and re.search(r"-(\d+)-", old) and re.search(r"-(\d+)-", new)
+                and re.search(r"-(\d+)-", old).group(1) == re.search(r"-(\d+)-", new).group(1))
+            if not same_story:
+                errors.append(f"contract {old} renamed away ({status} -> {new})")
                 continue
-        if not new or status[0] == "D" or not _contract_like(new):
+        if not new or not _contract_like(new):
             continue
         if not CANONICAL.match(new):
             errors.append(f"non-canonical contract path {new}: use stories/STORY-N-slug.md or specs/SPEC-N-slug.md")

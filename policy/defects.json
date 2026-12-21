@@ -184,8 +184,8 @@
   },
   {
    "id": "DEF-028",
-   "name": "ACDSP gate forgery: weakened decide rules, gibberish or copied contract sections, renamed/deleted contracts masked by another changed file, short-prefix stale run PASS and unbound dashboard PASS all passed Story 68 first build (security FAIL PR 100)",
-   "clause": "validator anchors every decide rule and gate field, money/live/secrets/big always parks, contract section is story-bound and section-scoped, changed-contract check is NUL-delimited and fails deleted/renamed/non-canonical contracts, PASS evidence binds full exact head only, dashboard rows are exactly 12 known gates with agreeing state/decision and stale never PASS, policy_gate and changed contracts wired in CI",
+   "name": "ACDSP gate forgery: weakened decide rules, gibberish, copied or hidden (HTML comment/code fence/pre) contract sections, SPEC sections not story-bound, renamed/deleted contracts masked by another changed file, short-prefix stale run PASS and unbound dashboard PASS passed Story 68 builds (security and reviewer FAIL PR 100)",
+   "clause": "validator anchors every decide rule and gate field, money/live/secrets/big always parks, contract section is story-bound (STORY and SPEC), section-scoped and rendered (comments, fences and pre/script/style/textarea stripped, unterminated fails closed), changed-contract check is NUL-delimited and fails deleted/renamed/non-canonical contracts, PASS evidence binds full exact head only, dashboard rows are exactly 12 known gates with agreeing state/decision and stale never PASS, policy_gate and changed contracts wired in CI",
    "test": "tests/test_story68_acdsp_gates.py",
    "marker": "unit + CI gates changed; qa gates-acdsp unchanged"
   }
