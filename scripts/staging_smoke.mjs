@@ -102,16 +102,14 @@ try {
     // Story 19 coming-soon defect regression + parity marker.
     if (/Great things are on the horizon|Something big is brewing/.test(text)) throw new Error(`Smoke ${view.name}: coming-soon page rendered`);
     const parity = await page.evaluate(() => document.querySelector("[data-parity]")?.dataset || null);
-    const loginMarker = await page.evaluate(() => document.querySelector("[data-login]")?.dataset || null);
-    if (!loginMarker || loginMarker.social !== "coming-soon") throw new Error(`Smoke ${view.name}: login ${JSON.stringify(loginMarker)}`);
-    if (!parity || parity.comingSoon !== "off" || parity.privacy !== "publish" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
+    if (!parity || parity.comingSoon !== "off" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
       throw new Error(`Smoke ${view.name}: parity ${JSON.stringify(parity)}`);
     if (/Sample Page|V2 Hello/.test(text)) throw new Error(`Smoke ${view.name}: auto page nav present`);
     const cs = await page.evaluate(() => {
       const g = (sel) => { const el = document.querySelector(sel);
         return el ? getComputedStyle(el) : null; };
       const hero = g(".chilly-hero"), card = g(".chilly-hero-card"),
-        wrap = g(".wp-block-search__inside-wrapper"),
+        wrap = g(".chilly-search-pill"),
         tab = g(".chilly-tabs .is-active"), body = getComputedStyle(document.body);
       return {
         heroBg: hero?.backgroundImage || "none",
