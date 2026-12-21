@@ -21,7 +21,9 @@ Risk: high (gates). Policy: green auto-approve (below).
   unknown as pass, secrets, live, Version 1 changes.
 - Green auto-approve: green CI + reviewer PASS + security PASS on
   exact head = policy label/merge/deploy without asking Sohail;
-  red/failed = repair or dead-letter, never merge.
+  red/failed = repair or dead-letter, never merge. Exception:
+  money, live, secrets or big decisions are never auto-approved;
+  they come to Sohail.
 ## Evidence
 Red tests incl. gaming traps, local CI, PR CI, reviewer + security
 exact head, merge, deploy smoke. Report-only: exit 0 on bad data.
