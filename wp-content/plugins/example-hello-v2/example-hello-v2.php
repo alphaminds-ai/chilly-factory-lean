@@ -857,15 +857,15 @@ add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2
 
 /** DEF-009: stale LiteSpeed cache served the old coming-soon shop page
  * after the option fix. Staging responses are never cached, and the
- * first uncached response purges the stale entries once. */
+ * every uncached staging response purges stale entries. */
 function chilly_staging_no_cache(): void {
 	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
 	nocache_headers();
 	header( 'X-LiteSpeed-Cache-Control: no-cache' );
-	if ( ! get_option( 'chilly_litespeed_purge_v21' ) ) {
-		header( 'X-LiteSpeed-Purge: *' );
-		update_option( 'chilly_litespeed_purge_v21', 1 );
-	}
+	// Repeatable purge: staging only, no-cache anyway. A stale cached
+	// shop page never runs PHP, so any uncached page must purge it;
+	// DEF-009 closes only when post-deploy QA proves shop renders.
+	header( 'X-LiteSpeed-Purge: *' );
 }
 add_action( 'template_redirect', 'chilly_staging_no_cache', 0 );
 
