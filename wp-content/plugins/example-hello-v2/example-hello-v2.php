@@ -895,6 +895,7 @@ function chilly_login_shortcode(): string {
 	$html = '<section class="chilly-card chilly-login-card" data-login-card="1"><h2>Login or register</h2>';
 	if ( 'sent' === $state ) { $html .= '<p role="status">If that email can receive a code, it is on its way. Enter it below within 10 minutes.</p>'; }
 	if ( 'rejected' === $state ) { $html .= '<p role="alert">That code was not accepted. Request a new code.</p>'; }
+	if ( 'mail-failed' === $state ) { $html .= '<p role="alert">We could not send a code just now. Try again later.</p>'; }
 	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
 		. wp_nonce_field( 'chilly_email_code', '_wpnonce', true, false )
 		. '<input type="hidden" name="action" value="chilly_email_code" />'
@@ -929,7 +930,12 @@ function chilly_email_code_request(): void {
 		$code = (string) wp_rand( 100000, 999999 );
 		$key = 'chilly_code_' . md5( strtolower( $email ) );
 		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
-		wp_mail( $email, 'Your Chilly login code', 'Your login code is ' . $code . '. It expires in 10 minutes. If you did not request it, ignore this email.' );
+		$mailed = wp_mail( $email, 'Your Chilly login code', 'Your login code is ' . $code . '. It expires in 10 minutes. If you did not request it, ignore this email.' );
+		if ( ! $mailed ) {
+			delete_transient( $key );
+			wp_safe_redirect( home_url( '/login/?login=mail-failed' ) );
+			exit;
+		}
 	}
 	wp_safe_redirect( home_url( '/login/?login=sent' ) );
 	exit;
@@ -990,10 +996,21 @@ add_action( 'admin_post_chilly_email_verify', 'chilly_email_code_verify' );
 
 /** Affiliate attribution: 30 days, existing affiliate only, no self-referral. */
 function chilly_affiliate_attribution(): void {
-	if ( ! chilly_catalogue_host_ok() || ! isset( $_GET['ref'] ) || isset( $_COOKIE['chilly_ref'] ) ) { return; }
+	if ( ! chilly_catalogue_host_ok() ) { return; }
+	// Self-referral rejected at consumption/login time too.
+	if ( is_user_logged_in() && isset( $_COOKIE['chilly_ref'] ) ) {
+		$raw = sanitize_text_field( wp_unslash( $_COOKIE['chilly_ref'] ) );
+		$parts = explode( '.', $raw, 2 );
+		if ( wp_get_current_user()->user_login === ( $parts[0] ?? '' ) ) {
+			setcookie( 'chilly_ref', '', array( 'expires' => time() - HOUR_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+			return;
+		}
+	}
+	if ( ! isset( $_GET['ref'] ) || isset( $_COOKIE['chilly_ref'] ) ) { return; }
 	$ref = sanitize_user( wp_unslash( $_GET['ref'] ), true );
-	if ( '' === $ref || strlen( $ref ) > 60 ) { return; }
-	if ( is_user_logged_in() && wp_get_current_user()->user_login === $ref ) { return; }
+	$affiliate = '' !== $ref ? get_user_by( 'login', $ref ) : false;
+	if ( ! $affiliate instanceof WP_User || ! in_array( 'chilly_affiliate', $affiliate->roles, true ) ) { return; }
+	if ( is_user_logged_in() && get_current_user_id() === $affiliate->ID ) { return; }
 	$value = $ref . '.' . hash_hmac( 'sha256', $ref, wp_salt() );
 	setcookie( 'chilly_ref', $value, array( 'expires' => time() + 30 * DAY_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
 }
