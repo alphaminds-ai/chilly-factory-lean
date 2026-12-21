@@ -230,6 +230,13 @@
    "clause": "defect-register tests assert presence, uniqueness, sorted append order and anchored neighbours of their own defect only, never the exact last defect or exact register total, so later defects may always be appended; a guard test scans every test file for exact-tail and exact-total register assertions and fails if one returns",
    "test": "tests/test_story73_login_rate_expiry.py",
    "marker": "unit only; CI 50887909593 story71/72 exact-tail failures"
+  },
+  {
+   "id": "DEF-035",
+   "name": "guided chatbot (labelled not AI) only linked to the support page, so creating a ticket meant leaving the chat and retyping topic and message, and no consent to create a ticket was captured on either form (verified on main ead5a9b)",
+   "clause": "chatbot panel embeds a handoff form posting to the existing chilly_support_ticket handler with nonce and honeypot, topic and message prefilled in the browser from the user's own last question into editable fields and never in a URL or storage; explicit unchecked consent required server-side on chatbot and support forms, recorded with allowlisted source on the private ticket only; existing chilly_support_rate_count 5-per-hour IP limit shared unchanged with no duplicate endpoint, counter or store; no AI claim and no IP, account, order, URL or chat log attached; mobile and dark via theme tokens with no overflow",
+   "test": "tests/test_story74_chatbot_handoff.py",
+   "marker": "qa chatbot-handoff topic=Refund prefilled consent unchecked not-AI overflow, all 4 views, never submits"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
