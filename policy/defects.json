@@ -237,6 +237,13 @@
    "clause": "chatbot panel embeds a handoff form posting to the existing chilly_support_ticket handler with nonce and honeypot, topic and message prefilled in the browser from the user's own last question into editable fields and never in a URL or storage; explicit unchecked consent required server-side on chatbot and support forms, recorded with allowlisted source on the private ticket only; existing chilly_support_rate_count 5-per-hour IP limit shared unchanged with no duplicate endpoint, counter or store; no AI claim and no IP, account, order, URL or chat log attached; mobile and dark via theme tokens with no overflow",
    "test": "tests/test_story74_chatbot_handoff.py",
    "marker": "qa chatbot-handoff topic=Refund prefilled consent unchecked not-AI overflow, all 4 views, never submits"
+  },
+  {
+   "id": "DEF-036",
+   "name": "support tickets had no admin inbox, status or category (except delete-account meta), and the chilly_delete_request claim row was never cleared, so support could not list, filter or resolve tickets and one delete-account request blocked that user from requesting again forever (verified on main 3237647)",
+   "clause": "admin-only (manage_options, test2 host, re-checked on render and resolve) support inbox lists private tickets bounded to 50 with pending/resolved/all filter, legacy no-status tickets count as pending and new tickets record status pending and category general; resolve is POST with per-ticket nonce, marks resolved, appends an audit note (admin id, UTC time, claim outcome) as ticket meta, sends no email, deletes no account, and clears a delete-request claim only by compare-and-delete when its value is exactly that ticket id, keeping mismatch or unknown claims with a resolved-claim-kept state; list shows no contact details and no personal data reaches any public surface or URL",
+   "test": "tests/test_story75_support_ops.py",
+   "marker": "qa support-ops-locked logged-out admin inbox URL lands on login, no inbox marker, resolve input, ticket or contact line, overflow, all 4 views, never logs in or resolves"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

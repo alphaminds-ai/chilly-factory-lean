@@ -763,6 +763,21 @@ for (const view of views) {
       && help3.overflow <= 1,
       JSON.stringify({ help0, help1, help2, help3 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
+    // STORY 75: support ops inbox is admin-only. Logged out, the admin
+    // URL must land on login with no inbox marker and no ticket data.
+    // QA never logs in, never resolves, never creates a ticket.
+    r = await go("/wp-admin/admin.php?page=chilly-support-inbox");
+    const supportOps = await page.evaluate(() => ({
+      text: document.body.innerText.slice(0, 4000),
+      inbox: !!document.querySelector("[data-support-ops]"),
+      resolve: document.querySelectorAll('input[name="ticket_id"]').length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("support-ops-locked", view.name, r.status() < 400 && /log in|login/i.test(supportOps.text)
+      && !supportOps.inbox && supportOps.resolve === 0
+      && !/Support ticket:|Contact:/.test(supportOps.text)
+      && supportOps.overflow <= 1,
+      JSON.stringify({ ...supportOps, text: supportOps.text.slice(0, 120) }).slice(0, 380));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
