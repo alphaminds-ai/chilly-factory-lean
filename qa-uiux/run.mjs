@@ -587,6 +587,36 @@ for (const view of views) {
       && accepted.choice === "accepted" && /accepted/.test(accepted.status) && reopened,
       JSON.stringify({ cookiePage, accepted, reopened }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-cookies.png` });
+    // STORY 63: install guides page + footer/help links.
+    r = await go("/install/");
+    const install = await page.evaluate(() => ({
+      text: document.body.innerText,
+      marker: document.querySelector("[data-install-guides]")?.dataset || null,
+      h1: document.querySelectorAll("[data-install-guides] h1").length,
+      h2: document.querySelectorAll("[data-install-guides] h2").length,
+      lists: document.querySelectorAll("[data-install-guides] ol, [data-install-guides] ul").length,
+      inputs: document.querySelectorAll("[data-install-guides] form, [data-install-guides] input").length,
+      footerLink: [...document.querySelectorAll(".chilly-footer a")].some(a => (a.getAttribute("href") || "").includes("/install/")),
+      compatLink: [...document.querySelectorAll("[data-install-guides] a")].some(a => (a.getAttribute("href") || "").includes("/compatibility/")),
+      linkH: Math.min(...[...document.querySelectorAll(".chilly-install-link")].map(a => a.getBoundingClientRect().height)),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    await go("/support/");
+    await page.fill(".chilly-help-input", "install"); await page.waitForTimeout(300);
+    const installHelp = await page.evaluate(() => [...document.querySelectorAll("[data-help-topic]")]
+      .filter(li => !li.hidden).map(li => li.querySelector("a")?.getAttribute("href") || ""));
+    rec("install-guides", view.name, r.status() < 400 && install.marker?.installGuides === "live"
+      && install.h1 === 1 && install.h2 >= 5 && install.lists >= 5 && install.inputs === 0
+      && /Before you start/.test(install.text) && /Install on iPhone/.test(install.text)
+      && /Install on Android/.test(install.text) && /No signal/.test(install.text)
+      && /no QR code is delivered yet/.test(install.text)
+      && /only if the fine print/.test(install.text)
+      && install.footerLink && install.compatLink && install.linkH >= 44
+      && installHelp.some(h => h.includes("/install/"))
+      && install.overflow <= 1 && install.theme === view.scheme,
+      JSON.stringify({ install: { ...install, text: install.text.slice(0, 120) }, installHelp }).slice(0, 380));
+    await go("/install/");
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-install.png` });
     // STORY 62: help search on existing /support/ page.
     r = await go("/support/");
     const help0 = await page.evaluate(() => ({
