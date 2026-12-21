@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T04:32:59+00:00",
+ "generated_at": "2026-12-21T04:38:10+00:00",
  "source": "stories + metrics.csv + policy/defects.json + GitHub CLI helper",
  "stages": [
   {
@@ -8,6 +8,7 @@
    "rule": "Story is contract: clauses, forbidden, evidence per clause. Sohail approves story or named batch.",
    "activities": [
     "22 story contracts in repo",
+    "Open issue #46: Story 22 staging factory dashboard",
     "Open issue #43: Feature parity batch Stories 19-21: defect policy, login/social, footer/chatbot/support/legal/SEO, reseller/affiliate/wallet"
    ],
    "blockers": []
@@ -17,7 +18,8 @@
    "name": "2 Build + local verify",
    "rule": "Red test first, local CI identical to CI. Red local = no pull request.",
    "activities": [
-    "Open PR #45: Story 19 parity defect footer support legal SEO chatbot #43 @ b50ca2a"
+    "Open PR #48: Story 22 staging factory dashboard #46 @ 98a83f5",
+    "Open PR #47: Story 18 coming-soon exclude @ f9f307a"
    ],
    "blockers": []
   },
@@ -26,12 +28,12 @@
    "name": "3 Deterministic CI + anti-gaming",
    "rule": "Contract, sabotage, secret scan, PHPStan, unit. Catastrophic guards unconditional.",
    "activities": [
-    "CI #50728475631 success (agent/story19-parity-defect-footer)"
+    "CI #50729448963 in_progress (agent/story22-factory-dashboard)"
    ],
    "blockers": [
-    "CI #50728466138 cancelled (agent/story19-parity-defect-footer)",
-    "CI #50728312205 failure (agent/story19-parity-defect-footer)",
-    "CI #50727849357 failure (agent/story19-parity-defect-footer)"
+    "CI #50729184636 failure (agent/story22-factory-dashboard)",
+    "CI #50729020317 failure (agent/story22-factory-dashboard)",
+    "CI #50728950858 failure (agent/story18-coming-soon-exclude)"
    ]
   },
   {
@@ -40,7 +42,8 @@
    "rule": "Standard one reviewer; high risk security verdict + policy approval, exact head.",
    "activities": [
     "Verdicts bound to exact head; fresh verdict on new head",
-    "PR #45 awaiting verdict at b50ca2a"
+    "PR #48 awaiting verdict at 98a83f5",
+    "PR #47 awaiting verdict at f9f307a"
    ],
    "blockers": [
     "Sohail policy approval required before high-risk merge"
@@ -51,7 +54,7 @@
    "name": "5 Serialized staging",
    "rule": "Single deploy lock, test2 only, smoke asserts state, rollback redeploys previous code.",
    "activities": [
-    "Staging Deploy (test2 only) #50727873291 success (main)",
+    "Staging Deploy (test2 only) #50729343269 in_progress (main)",
     "test2.blackbyte.net only; live parked; dry-run on"
    ],
    "blockers": [
@@ -65,10 +68,10 @@
   "activities": [
    "QA UIUX functional (test2 only) #50728493061 failure (main)",
    "QA UIUX functional (test2 only) #50728102316 failure (main)",
-   "QA UIUX functional (test2 only) #50727167266 failure (main)",
-   "QA UIUX functional (test2 only) #50677156246 success (main)"
+   "QA UIUX functional (test2 only) #50727167266 failure (main)"
   ],
   "blocker_queue": [
+   "Issue #46: Story 22 staging factory dashboard",
    "Issue #43: Feature parity batch Stories 19-21: defect policy, login/social, footer/chatbot/support/legal/SEO, reseller/affiliate/wallet"
   ],
   "metrics_rows": 16,
@@ -121,6 +124,30 @@
  "remediation": {
   "dead_letter": [
    {
+    "item": "CI #50729184636 failure (agent/story22-factory-dashboard)",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729184636",
+    "classification": "validation",
+    "action": "escalate",
+    "reason": "no-bounded-fix",
+    "auto_merge": false
+   },
+   {
+    "item": "CI #50729020317 failure (agent/story22-factory-dashboard)",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50729020317",
+    "classification": "validation",
+    "action": "escalate",
+    "reason": "no-bounded-fix",
+    "auto_merge": false
+   },
+   {
+    "item": "CI #50728950858 failure (agent/story18-coming-soon-exclude)",
+    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50728950858",
+    "classification": "validation",
+    "action": "escalate",
+    "reason": "no-bounded-fix",
+    "auto_merge": false
+   },
+   {
     "item": "QA UIUX functional (test2 only) #50728493061 failure (main)",
     "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50728493061",
     "classification": "validation",
@@ -163,14 +190,6 @@
    {
     "item": "QA UIUX functional (test2 only) #50727167266 failure (main)",
     "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50727167266",
-    "classification": "validation",
-    "action": "escalate",
-    "reason": "no-bounded-fix",
-    "auto_merge": false
-   },
-   {
-    "item": "Staging Deploy (test2 only) #50726025651 failure (main)",
-    "url": "https://github.com/alphaminds-ai/chilly-factory-lean/actions/runs/50726025651",
     "classification": "validation",
     "action": "escalate",
     "reason": "no-bounded-fix",
