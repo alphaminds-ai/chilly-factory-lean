@@ -1293,8 +1293,8 @@ function chilly_delete_request_submit(): void {
 	if ( 'create' !== $decision ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
 	global $wpdb;
 	$claim_name = chilly_delete_request_claim_name( $user->ID );
-	$token = wp_generate_password( 32, false );
-	$claimed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $claim_name, $token ) );
+	$claim_value = wp_unique_id( 'claim-' );
+	$claimed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $claim_name, $claim_value ) );
 	if ( false === $claimed || '' !== (string) $wpdb->last_error ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
 	if ( 1 !== (int) $claimed ) { wp_safe_redirect( home_url( '/my-account/?delete_request=already' ) ); exit; }
 	$ticket_id = wp_insert_post( array(
@@ -1303,13 +1303,13 @@ function chilly_delete_request_submit(): void {
 		'post_content' => "Delete account request. Support to verify identity, records, wallet and orders, then delete or explain the block.\n\nCategory: delete-account\nUser ID: " . $user->ID . "\nContact: " . $user->user_email,
 	), true );
 	if ( is_wp_error( $ticket_id ) || (int) $ticket_id <= 0 ) {
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $claim_name, $token ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $claim_name, $claim_value ) );
 		wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit;
 	}
 	add_post_meta( (int) $ticket_id, '_chilly_ticket_category', 'delete-account', true );
 	add_post_meta( (int) $ticket_id, '_chilly_ticket_status', 'pending', true );
 	add_post_meta( (int) $ticket_id, '_chilly_ticket_user_id', $user->ID, true );
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", (string) $ticket_id, $claim_name, $token ) );
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", (string) $ticket_id, $claim_name, $claim_value ) );
 	wp_safe_redirect( home_url( '/my-account/?delete_request=received' ) );
 	exit;
 }
