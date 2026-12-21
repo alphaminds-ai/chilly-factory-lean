@@ -19,13 +19,38 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	}
 	$generated = isset( $snap['generated_at'] ) ? (string) $snap['generated_at'] : '';
 	$generated_ts = '' !== $generated ? strtotime( $generated ) : false;
-	$source_head = isset( $snap['source_head'] ) ? (string) $snap['source_head'] : 'unknown';
+	$source_head = isset( $snap['source_head'] ) ? trim( (string) $snap['source_head'] ) : '';
+	if ( '' === $source_head ) { $source_head = 'unknown'; }
 	$stale_reasons = array();
 	if ( false === $generated_ts ) {
 		$stale_reasons[] = 'snapshot time unknown';
 	} elseif ( $generated_ts < $now - 3600 ) {
 		$stale_reasons[] = 'snapshot older than 60 minutes';
+	} elseif ( $generated_ts > $now ) {
+		$stale_reasons[] = 'snapshot time in future unknown';
 	}
+	$stage_count = count( $snap['stages'] );
+	if ( 5 !== $stage_count ) {
+		$stale_reasons[] = 'stage count unknown: snapshot has ' . $stage_count . ' of five stages';
+	}
+	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
+	$missing = array();
+	// DEF-020: every expected source key must be present and ok; a
+	// missing key is unknown, never fresh (keys mirror snapshot builder).
+	foreach ( array( 'stories', 'metrics', 'defects', 'prs', 'issues', 'runs', 'guardrails', 'source_head' ) as $name ) {
+		if ( ! array_key_exists( $name, $status ) || 'ok' !== (string) $status[ $name ] ) {
+			$missing[] = $name;
+		}
+	}
+	foreach ( $status as $name => $value ) {
+		if ( 'ok' !== (string) $value && ! in_array( (string) $name, $missing, true ) ) {
+			$missing[] = (string) $name;
+		}
+	}
+	if ( ! $status || $missing ) {
+		$stale_reasons[] = 'missing source unknown: ' . ( $missing ? implode( ', ', $missing ) : 'source_status' );
+	}
+	$source_status = $missing || ! $status ? 'unknown' : 'ok';
 	if ( null === $deployed_head || '' === $deployed_head ) {
 		$stale_reasons[] = 'deployed head unknown';
 	} elseif ( 'unknown' === $source_head || ! str_starts_with( $deployed_head, $source_head ) ) {
@@ -46,15 +71,16 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 			. esc_html( is_array( $items ) && $items ? implode( '; ', array_map( 'strval', $items ) ) : 'unknown' )
 			. '</p>';
 	};
-	$h = '<section class="chilly-factory" data-factory-dashboard="1" data-stages="5" data-stale="'
-		. ( $stale ? '1' : '0' ) . '">';
+	$h = '<section class="chilly-factory" data-factory-dashboard="1" data-stages="'
+		. esc_attr( (string) $stage_count ) . '" data-stale="'
+		. ( $stale ? '1' : '0' ) . '" data-source-status="' . esc_attr( $source_status )
+		. '" data-generated-at="' . esc_attr( '' !== $generated ? $generated : 'unknown' ) . '">';
 	$h .= '<h2>Factory staging dashboard</h2><p>Snapshot '
 		. esc_html( '' !== $generated ? $generated : 'unknown' )
 		. ' · Source head ' . esc_html( $source_head )
 		. ' · Deployed head ' . esc_html( $deployed_head ?? 'unknown' )
 		. ( $stale ? ' (STALE: ' . esc_html( implode( '; ', $stale_reasons ) ) . ')' : '' )
 		. ' · Source: ' . esc_html( (string) ( $snap['source'] ?? 'unknown' ) ) . '</p>';
-	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
 	if ( $status ) {
 		$parts = array();
 		foreach ( $status as $name => $value ) {
@@ -144,26 +170,156 @@ function chilly_factory_dashboard(): string {
 }
 add_shortcode( 'chilly_factory_dashboard', 'chilly_factory_dashboard' );
 
-/** Ensure private admin page exists on test2 (idempotent, slug-checked). */
-function chilly_factory_dashboard_page(): void {
+/** Story 24: test2 host gate shared by page ensure, link and marker. */
+function chilly_factory_dashboard_host_ok(): bool {
 	$host = isset( $_SERVER['HTTP_HOST'] ) ? (string) $_SERVER['HTTP_HOST'] : '';
-	if ( 'test2.blackbyte.net' !== $host || ! current_user_can( 'manage_options' ) ) {
-		return;
+	return 'test2.blackbyte.net' === $host;
+}
+
+
+/** DEF-021: exact dashboard page identity, nothing else counts. */
+function chilly_factory_dashboard_is_page( mixed $page ): bool {
+	return is_object( $page )
+		&& 'page' === ( $page->post_type ?? '' )
+		&& 'factory-dashboard' === ( $page->post_name ?? '' );
+}
+
+/**
+ * DEF-021 slug occupancy: exact slug across page+attachment, every
+ * status including trash/inherit/auto-draft and custom statuses.
+ * That is the namespace WordPress wp_unique_post_slug() checks for a
+ * hierarchical page (no status filter), so an occupant there makes
+ * wp_insert_post() suffix the new page to factory-dashboard-2, -3...
+ * A plain post slug is a separate namespace and does not block.
+ * Returns null when occupancy cannot be verified: fail closed.
+ */
+function chilly_factory_dashboard_slug_occupied(): ?bool {
+	if ( ! function_exists( 'get_posts' ) ) { return null; }
+	$statuses = array( 'publish', 'private', 'draft', 'pending', 'future',
+		'trash', 'inherit', 'auto-draft' );
+	if ( function_exists( 'get_post_stati' ) ) {
+		$statuses = array_values( array_unique( array_merge(
+			$statuses, array_keys( (array) get_post_stati() ) ) ) );
 	}
-	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' ) ) {
-		return;
-	}
-	if ( get_page_by_path( 'factory-dashboard' ) ) {
-		return;
-	}
-	wp_insert_post(
+	$found = get_posts(
 		array(
-			'post_type'    => 'page',
+			'post_type'           => array( 'page', 'attachment' ),
+			'name'                => 'factory-dashboard',
+			'post_status'         => $statuses,
+			'posts_per_page'      => 5,
+			'no_found_rows'       => true,
+			'ignore_sticky_posts' => true,
+			'suppress_filters'    => true,
+		)
+	);
+	foreach ( $found as $occupant ) {
+		if ( in_array( $occupant->post_type, array( 'page', 'attachment' ), true )
+			&& 'factory-dashboard' === $occupant->post_name ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Ensure private admin page exists on test2 (idempotent, slug-checked).
+ * Repairs a public/draft/shortcode-missing page, preserving content.
+ * Admin-triggered only (manage_options, as Story 22): no anonymous
+ * write. The page stays private, shortcode admin-only; the marker and
+ * smoke prove state truthfully and fail if the page is missing.
+ * DEF-021: if the exact slug is occupied by a non-exact object
+ * (attachment, trash, auto-draft or custom-status page/attachment),
+ * insert nothing: no insert loop, no suffixed-page write amplification
+ * on every admin init. A human must clear the occupant first.
+ */
+function chilly_factory_dashboard_page(): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) { return; }
+	if ( ! function_exists( 'get_page_by_path' ) || ! function_exists( 'wp_insert_post' )
+		|| ! function_exists( 'get_posts' ) || ! function_exists( 'get_post' ) ) {
+		return;
+	}
+	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
+	// DEF-021: only an exact page/slug object in a repairable status
+	// may be repaired in place. An attachment/post/trash/wrong-slug
+	// object is never updated and never counts as the dashboard.
+	$repairable = chilly_factory_dashboard_is_page( $page )
+		&& in_array( $page->post_status ?? '', array( 'private', 'publish', 'draft', 'pending', 'future' ), true );
+	if ( ! $repairable ) {
+		// Insert only into a verified-empty slug namespace. Occupied
+		// or unverifiable means insert nothing, however often admin
+		// init runs; the marker stays invalid/missing and smoke fails.
+		if ( false !== chilly_factory_dashboard_slug_occupied() ) { return; }
+		$inserted = wp_insert_post(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'private',
+				'post_name'    => 'factory-dashboard',
+				'post_title'   => 'Factory Dashboard',
+				'post_content' => '[chilly_factory_dashboard]',
+			)
+		);
+		if ( $inserted <= 0 ) { return; }
+		// Verify the inserted post really got the exact slug. If an
+		// occupant raced in and WordPress suffixed it (-2, -3...),
+		// remove only that stray page just created here; the occupant
+		// then blocks every later insert, so nothing accumulates.
+		$created = get_post( $inserted );
+		if ( is_object( $created ) && ! chilly_factory_dashboard_is_page( $created )
+			&& 'page' === $created->post_type
+			&& str_starts_with( $created->post_name, 'factory-dashboard-' )
+			&& function_exists( 'wp_delete_post' ) ) {
+			wp_delete_post( $inserted, true );
+		}
+		return;
+	}
+	$content = (string) $page->post_content;
+	$has_shortcode = str_contains( $content, '[chilly_factory_dashboard]' );
+	if ( 'private' === $page->post_status && $has_shortcode ) { return; }
+	wp_update_post(
+		array(
+			'ID'           => $page->ID,
 			'post_status'  => 'private',
-			'post_name'    => 'factory-dashboard',
-			'post_title'   => 'Factory Dashboard',
-			'post_content' => '[chilly_factory_dashboard]',
+			'post_content' => $has_shortcode ? $content
+				: trim( $content . "\n[chilly_factory_dashboard]" ),
 		)
 	);
 }
 add_action( 'init', 'chilly_factory_dashboard_page', 65 );
+
+/** Story 24: one admin link to the dashboard, admins on test2 only. */
+function chilly_factory_dashboard_admin_bar( WP_Admin_Bar $bar ): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$bar->add_node(
+		array(
+			'id'    => 'chilly-factory-dashboard',
+			'title' => 'Factory Dashboard',
+			'href'  => home_url( '/factory-dashboard/' ),
+		)
+	);
+}
+add_action( 'admin_bar_menu', 'chilly_factory_dashboard_admin_bar', 90 );
+
+/** Story 24 proof marker: page state only, no pipeline data/secrets. */
+function chilly_factory_dashboard_marker(): void {
+	if ( ! chilly_factory_dashboard_host_ok() || ! function_exists( 'get_page_by_path' ) ) {
+		return;
+	}
+	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
+	$is_page = chilly_factory_dashboard_is_page( $page );
+	$shortcode = $is_page && str_contains( (string) $page->post_content, '[chilly_factory_dashboard]' );
+	if ( $is_page && 'private' === $page->post_status && $shortcode ) {
+		$state = 'ready';
+	} elseif ( $page ) {
+		$state = 'invalid';
+	} else {
+		// DEF-021: no exact page but the slug is occupied (attachment/
+		// trash) or occupancy is unverifiable: invalid, never ready.
+		// Verified-empty namespace is honestly missing.
+		$state = false === chilly_factory_dashboard_slug_occupied() ? 'missing' : 'invalid';
+	}
+	echo '<p data-factory-dashboard-page="' . esc_attr( $state )
+		. '" data-factory-dashboard-shortcode="' . ( $shortcode ? '1' : '0' ) . '" hidden>factory dashboard</p>';
+}
+add_action( 'wp_footer', 'chilly_factory_dashboard_marker', 33 );

@@ -125,6 +125,20 @@
    "clause": "unlimited = title says Unlimited or one-day validity with non-empty fair-use meta; one classification drives counts and rows; plain fair-use note near toggle",
    "test": "tests/test_story55_unlimited_toggle.py",
    "marker": "qa data-type-toggle-daily-fup-live data-type-toggle-unlimited-live"
+  },
+  {
+   "id": "DEF-020",
+   "name": "missing snapshot source keys could render fresh; empty source head and near-future time passed",
+   "clause": "all expected source keys present and ok, non-empty source head, future snapshot time stale/unknown never fresh",
+   "test": "tests/test_story24_dashboard_admin.py",
+   "marker": "data-stale data-source-status"
+  },
+  {
+   "id": "DEF-021",
+   "name": "attachment/trash slug occupancy could be treated as dashboard page or trigger suffixed-page insert loop on every admin init",
+   "clause": "exact page type, slug, private status and shortcode required; slug occupancy checked across page+attachment including trash before inserting, occupied or unverifiable slug means insert nothing, inserted slug verified exact, no insert loop or suffixed-page write amplification; plain post slug separate namespace does not block; wrong-type/trash slug never ready and never updated",
+   "test": "tests/test_story24_dashboard_admin.py",
+   "marker": "data-factory-dashboard-page"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

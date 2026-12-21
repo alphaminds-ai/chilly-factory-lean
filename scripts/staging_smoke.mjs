@@ -167,6 +167,13 @@ try {
       throw new Error(`Smoke dashboard data leak ${path}: status ${r.status}`);
     console.log(`Dashboard data protected: ${path} status=${r.status}`);
   }
+  // Story 24: marker proves private page + shortcode exist (ready),
+  // without pipeline data; missing/invalid fails, never passes on 404.
+  const home = await (await fetch(target)).text();
+  if (!/data-factory-dashboard-page="ready"/.test(home)
+      || !/data-factory-dashboard-shortcode="1"/.test(home))
+    throw new Error("Smoke factory dashboard page not ready (missing/invalid/unknown)");
+  console.log("Dashboard page ready: private + shortcode marker");
   const dash = await fetch(new URL("/factory-dashboard/", target));
   const dashBody = await dash.text();
   if (/data-factory-dashboard="1"|Factory staging dashboard/.test(dashBody))

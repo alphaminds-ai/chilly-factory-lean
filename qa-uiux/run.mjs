@@ -48,6 +48,7 @@ for (const view of views) {
       search: !!document.querySelector(".wp-block-search input, form[role=search] input, input[type=search]"),
       productLinks: [...document.querySelectorAll('a[href*="/product/"]')].map(a => a.getAttribute("href")).slice(0, 5),
       catLinks: [...document.querySelectorAll('a[href*="/product-category/"]')].map(a => a.getAttribute("href")).slice(0, 5),
+      factoryPage: document.querySelector("[data-factory-dashboard-page]")?.dataset || null,
     }));
     const c = home.catalogue;
     rec("catalogue-complete", view.name, c && c.state === "complete" && Number(c.published) === Number(c.total) && Number(c.total) >= 3000 && Number(c.destinations) >= 200, JSON.stringify(c));
@@ -56,6 +57,7 @@ for (const view of views) {
     rec("home-priced-fineprint", view.name, /USD \d+\.\d{2}/.test(home.text) && /validity/i.test(home.text), "price+validity in text");
     rec("home-no-invented", view.name, !/190\+|SoftBank|KDDI|5G Ready|Sample Page|V2 Hello/.test(home.text), "no invented/nav leak");
     rec("home-overflow-theme", view.name, home.overflow <= 1 && home.theme === view.scheme && home.toggle, `overflow=${home.overflow} theme=${home.theme} toggle=${home.toggle}`);
+    rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
     rec("checkout-dryrun-marker", view.name, home.checkout && home.checkout.state === "dry_run_complete" && home.checkout.balance === home.checkout.ledger, JSON.stringify(home.checkout));
     if (!firstProduct && home.productLinks.length) firstProduct = home.productLinks[0];
     if (!firstCategory && home.catLinks.length) firstCategory = home.catLinks[0];
