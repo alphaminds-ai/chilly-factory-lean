@@ -508,3 +508,19 @@ class MetricsSlugRename(unittest.TestCase):
         self.assertTrue(first_pass.validate(now, base=base, story_slugs=slugs))
         self.assertEqual(first_pass.validate(
             now, base=base, story_slugs=slugs, policy_approved=True), [])
+
+
+class SecurityFailRound6(unittest.TestCase):
+    """Security 7902900914: capped read, case-insensitive UI grep."""
+    def test_oversized_screenshot_rejected_without_full_load(self):
+        import screenshot_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); files = {}
+            for v in screenshot_gate.VIEWS:
+                (root / f"{v}.png").write_bytes(b"\x89PNG" + b"0" * (11 * 1024 * 1024))
+                files[v] = {"file": f"{v}.png", "width": 1280, "height": 800,
+                            "sha256": "0" * 64}
+            errs = screenshot_gate.check({"views": files}, root)
+            self.assertTrue(any("cap" in e for e in errs), errs)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("grep -qiE", ci)
