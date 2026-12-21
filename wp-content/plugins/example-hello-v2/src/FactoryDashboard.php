@@ -407,6 +407,69 @@ function chilly_factory_dashboard_page_state(): array {
 }
 
 /**
+ * Story 72 (DEF-032): locked-page decision, pure for tests.
+ * WordPress answers a private page with 404 to anonymous and
+ * non-admin visitors before the shortcode can render its locked
+ * message, so QA truthfully failed console-errors and
+ * failed-requests in all 4 views (run 50876350380). Intercept
+ * only the exact dashboard path on test2, only for GET/HEAD,
+ * only for visitors without manage_options, and only when the
+ * exact private shortcode page is ready. Missing, invalid or
+ * occupied (DEF-021), off-host, other paths and other methods
+ * keep the truthful WordPress 404; admins keep the dashboard.
+ */
+function chilly_factory_dashboard_locked_decision( bool $host_ok, string $method, string $path, string $home_path, bool $can_manage, string $state ): bool {
+	if ( ! $host_ok || $can_manage || 'ready' !== $state ) { return false; }
+	if ( 'GET' !== $method && 'HEAD' !== $method ) { return false; }
+	$expected = rtrim( $home_path, '/' ) . '/factory-dashboard';
+	return $path === $expected || $path === $expected . '/';
+}
+
+/** Story 72: locked page markup. No pipeline, snapshot or gates
+ * data, no external assets (nothing to 404 in the console). */
+function chilly_factory_dashboard_locked_html( string $login_url, string $home_url ): string {
+	return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+		. '<meta name="viewport" content="width=device-width, initial-scale=1">'
+		. '<meta name="robots" content="noindex, nofollow">'
+		. '<title>Factory Dashboard</title>'
+		. '<style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;'
+		. 'margin:0;min-height:100vh;display:grid;place-items:center;padding:1rem;box-sizing:border-box}'
+		. 'main{max-width:28rem}h1{font-size:1.5rem}a{display:inline-block;padding:.75rem 1rem;min-height:48px;box-sizing:border-box}</style>'
+		. '</head><body><main><h1>Factory Dashboard</h1>'
+		. '<p data-factory-dashboard="locked">Factory dashboard is admin-only. '
+		. '<a href="' . esc_url( $login_url ) . '">Log in</a></p>'
+		. '<p><a href="' . esc_url( $home_url ) . '">Back to home</a></p>'
+		. '</main></body></html>';
+}
+
+/** Story 72 hook: 200 locked/login page for anonymous/non-admin
+ * visitors when the private dashboard page is ready; otherwise
+ * no interception and WordPress answers truthfully. */
+function chilly_factory_dashboard_locked_page(): void {
+	if ( ! chilly_factory_dashboard_host_ok() ) { return; }
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? (string) $_SERVER['REQUEST_METHOD'] : '';
+	$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '';
+	$path = parse_url( $uri, PHP_URL_PATH );
+	$home_path = parse_url( home_url( '/' ), PHP_URL_PATH );
+	if ( ! is_string( $path ) || ! is_string( $home_path ) ) { return; }
+	// Cheap exact-path/method gate before any page-state query,
+	// so ordinary pages never pay for this check.
+	if ( ! chilly_factory_dashboard_locked_decision( true, $method, $path, $home_path, false, 'ready' ) ) { return; }
+	$state = chilly_factory_dashboard_page_state()[0];
+	if ( ! chilly_factory_dashboard_locked_decision(
+		true, $method, $path, $home_path,
+		current_user_can( 'manage_options' ), $state ) ) { return; }
+	status_header( 200 );
+	header( 'Content-Type: text/html; charset=UTF-8' );
+	header( 'Cache-Control: no-store' );
+	header( 'X-Robots-Tag: noindex, nofollow' );
+	echo chilly_factory_dashboard_locked_html( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup built with esc_url() above.
+		wp_login_url( home_url( '/factory-dashboard/' ) ), home_url( '/' ) );
+	exit;
+}
+add_action( 'template_redirect', 'chilly_factory_dashboard_locked_page', 1 );
+
+/**
  * Story 58 deploy-ensure: one-time token uploaded by FTPS to the
  * protected data dir, presented once by HTTPS header. Consumed
  * (deleted) before the existing Story 24 ensure runs; wrong/absent/
