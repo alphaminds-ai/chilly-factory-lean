@@ -18,6 +18,12 @@ const views = [
   { name: "mobile-light", width: 390, height: 844, scheme: "light" },
   { name: "mobile-dark", width: 390, height: 844, scheme: "dark" },
 ];
+// Story 69: retry transient 429/5xx/timeout navigation only, bounded
+// backoff; assertions never retry, console errors no exceptions.
+// Deadline inside job timeout: remaining views FAIL, never cancelled.
+const TRANSIENT = new Set([429, 500, 502, 503, 504]);
+const QA_DEADLINE_MS = 17 * 60_000;
+const qaStarted = Date.now();
 const browser = await chromium.launch();
 let firstProduct = null, firstCategory = null;
 for (const view of views) {
@@ -27,11 +33,32 @@ for (const view of views) {
   page.on("console", m => { if (m.type() === "error") errors.push(`${page.url()} :: ${m.text()}`); });
   page.on("pageerror", e => errors.push(`${page.url()} :: ${String(e)}`));
   page.on("response", r => { if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
+  const navRetry = async (navigate) => {
+    for (let attempt = 1; ; attempt++) {
+      if (Date.now() - qaStarted > QA_DEADLINE_MS)
+        throw new Error("QA deadline exceeded");
+      const eMark = errors.length, fMark = failed.length;
+      try {
+        const r = await navigate();
+        if (!TRANSIENT.has(r?.status()) || attempt >= 3) return r;
+        console.log(`QA transient [${view.name}] status=${r.status()} attempt=${attempt}`);
+      } catch (e) {
+        if (attempt >= 3 || !/timeout|net::|ECONN|socket/i.test(e.message)) throw e;
+        console.log(`QA transient [${view.name}] ${e.message.split("\n")[0]} attempt=${attempt}`);
+      }
+      // Discard records of the retried transient page; asserted count.
+      errors.length = eMark; failed.length = fMark;
+      await page.waitForTimeout(attempt === 1 ? 5000 : 15000);
+    }
+  };
   const go = async (path) => {
-    const r = await page.goto(BASE + path, { waitUntil: "domcontentloaded", timeout: 45000 });
+    const r = await navRetry(() =>
+      page.goto(BASE + path, { waitUntil: "domcontentloaded", timeout: 45000 }));
     await page.waitForTimeout(1200);
     return r;
   };
+  const reloadRetry = () => navRetry(() =>
+    page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }));
   try {
     // HOME + catalogue state
     let r = await go("/");
@@ -65,7 +92,7 @@ for (const view of views) {
         ref: document.cookie.includes("chilly_ref="), choice: typeof window.chillyConsent === "function" ? window.chillyConsent() : "missing",
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
     await page.click('[data-cookie-consent] [data-cookie-choice="rejected"]');
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
+    await reloadRetry(); await page.waitForTimeout(800);
     const consent1 = await page.evaluate(() => ({ hidden: document.querySelector("[data-cookie-consent]")?.hidden,
       choice: window.chillyConsent?.(), ref: document.cookie.includes("chilly_ref="),
       theme: document.documentElement.getAttribute("data-theme") }));
@@ -145,26 +172,26 @@ for (const view of views) {
     await page.selectOption(".chilly-currency-select", "AED");
     await page.waitForTimeout(300);
     const cur1 = await page.evaluate(() => ({ c: document.documentElement.getAttribute("data-chilly-currency"), saved: localStorage.getItem("chilly-currency"), price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" }));
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
+    await reloadRetry(); await page.waitForTimeout(800);
     const cur2 = await page.evaluate(() => document.querySelector(".chilly-currency-select")?.value + "|" + (document.querySelector("[data-chilly-price-usd]")?.textContent || ""));
     rec("currency-switch", view.name, cur1.c === "AED" && cur1.saved === "AED" && /AED/.test(cur1.price) && /^AED\|AED/.test(cur2), JSON.stringify({cur1, cur2}));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
     await page.selectOption(".chilly-language-select", "es");
     await page.waitForTimeout(300);
     const lang1 = await page.evaluate(() => ({ lang: document.documentElement.lang, saved: localStorage.getItem("chilly-language"), text: document.querySelector(".chilly-header")?.innerText || "" }));
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
+    await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await page.evaluate(() => document.querySelector(".chilly-language-select")?.value + "|" + document.documentElement.lang + "|" + (document.querySelector(".chilly-header")?.innerText || ""));
     rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos|Obtener/.test(lang1.text) && /^es\|es\|/.test(lang2) && /Destinos|Obtener/.test(lang2), JSON.stringify({lang1, lang2}).slice(0,300));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }); await page.waitForTimeout(800);
+    await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
     await page.click(".chilly-theme-toggle");
     const flipped = await page.evaluate(() => ({ t: document.documentElement.getAttribute("data-theme"), s: localStorage.getItem("chilly-theme") }));
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
+    await reloadRetry();
     const persisted = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
     rec("toggle-flip-persist", view.name, flipped.t !== view.scheme && flipped.s === flipped.t && persisted === flipped.t, JSON.stringify({ ...flipped, persisted }));
     await page.evaluate(() => localStorage.removeItem("chilly-theme"));
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 45000 });
+    await reloadRetry();
 
     // PLAN SELECTION: first plan card link is selectable and navigates
     const planHref = await page.evaluate(() => document.querySelector(".chilly-plan-grid li a")?.getAttribute("href") || "");
