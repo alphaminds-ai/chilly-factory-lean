@@ -348,21 +348,37 @@ for (const view of views) {
         `${destName} unlimited visible=${st.visible} rows=${st.rows} fixed=${st.fixed} nameUnlimited=${st.nameUnlimited} btns=${st.btnCounts.join("/")} checked=${st.checkedType}`);
       await go(catPath);
     }
-    // Add selected one-day plan, 2 days, to dry-run cart.
-    await page.evaluate(() => {
+    // Story 61: travellers 1-10 multiplies the total before cart.
+    const travState = await page.evaluate(() => {
       const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
       one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
-      const input = document.querySelector(".chilly-days-input");
-      input.value = "2"; input.dispatchEvent(new Event("change", { bubbles: true }));
+      const days = document.querySelector(".chilly-days-input");
+      days.value = "2"; days.dispatchEvent(new Event("change", { bubbles: true }));
+      const trav = document.querySelector(".chilly-travellers-input");
+      const setTrav = v => { trav.value = v;
+        trav.dispatchEvent(new Event("change", { bubbles: true })); return trav.value; };
+      const hi = setTrav("99"), lo = setTrav("0"); setTrav("3"); // bounds clamp 10/1
+      return { hi, lo, value: trav.value, label: trav.getAttribute("aria-label"),
+        btnH: document.querySelector(".chilly-travellers-plus")?.getBoundingClientRect().height || 0,
+        total: document.querySelector(".chilly-selected-price")?.textContent || "",
+        breakdown: document.querySelector(".chilly-price-breakdown")?.textContent || "",
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
+    const travExpected = "USD " + (s54.unit * 2 * 3).toFixed(2);
+    rec("travellers-quantity", view.name, travState.hi === "10" && travState.lo === "1" &&
+      travState.value === "3" && travState.label === "Number of travellers" && travState.btnH >= 44 &&
+      travState.total === travExpected && travState.breakdown.includes("× 2 days × 3 travellers") &&
+      travState.breakdown.includes(travExpected) && travState.overflow <= 1,
+      `hi=${travState.hi} lo=${travState.lo} total=${travState.total} expected=${travExpected} breakdown=${travState.breakdown}`);
     await page.click(".chilly-add-to-cart"); await page.waitForTimeout(200);
     const added = await page.evaluate(() => ({
       note: document.querySelector(".chilly-added-note")?.textContent || "",
       badge: document.querySelector(".chilly-cart-count")?.textContent || "",
       stored: JSON.parse(localStorage.getItem("chilly-dryrun-cart") || "[]") }));
-    const cartExpected = "USD " + (s54.unit * 2).toFixed(2);
-    rec("add-to-cart-dryrun", view.name, /Added to cart/.test(added.note) && added.badge === "1" &&
-      added.stored.length === 1 && added.stored[0].days === 2,
+    const cartExpected = travExpected;
+    rec("add-to-cart-dryrun", view.name, /Added to cart/.test(added.note) && added.badge === "3" &&
+      added.stored.length === 1 && added.stored[0].days === 2 &&
+      added.stored[0].travellers === 3 && added.stored[0].oneDay === true,
       `note=${added.note} badge=${added.badge} stored=${JSON.stringify(added.stored).slice(0, 200)}`);
     await page.click(".chilly-view-cart"); await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
     const cartState = await page.evaluate(() => ({
@@ -371,9 +387,18 @@ for (const view of views) {
       text: document.querySelector('[data-dryrun-panel="cart"]')?.innerText || "",
       total: document.querySelector(".chilly-cart-total")?.textContent || "",
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    await page.click(".chilly-cart-qty-plus"); await page.waitForTimeout(200);
+    const qtyUp = await page.evaluate(() => ({
+      total: document.querySelector(".chilly-cart-total")?.textContent || "",
+      text: document.querySelector('[data-dryrun-panel="cart"]')?.innerText || "" }));
+    await page.click(".chilly-cart-qty-minus"); await page.waitForTimeout(200);
+    const qtyBack = await page.evaluate(() => document.querySelector(".chilly-cart-total")?.textContent || "");
     rec("cart-clear-total", view.name, cartState.panel && cartState.items === 1 &&
-      cartState.total === cartExpected && cartState.text.includes("× 2 days") && cartState.overflow <= 1,
-      `items=${cartState.items} total=${cartState.total} expected=${cartExpected}`);
+      cartState.total === cartExpected && cartState.text.includes("× 2 days × 3 travellers") &&
+      qtyUp.total === "USD " + (s54.unit * 2 * 4).toFixed(2) &&
+      qtyUp.text.includes("× 4 travellers") && qtyBack === cartExpected &&
+      cartState.overflow <= 1,
+      `items=${cartState.items} total=${cartState.total} qtyUp=${qtyUp.total} qtyBack=${qtyBack} expected=${cartExpected}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-cart.png` });
     await page.click(".chilly-go-checkout"); await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
     const coState = await page.evaluate(() => ({
@@ -392,7 +417,8 @@ for (const view of views) {
       fineState.overflow <= 1,
       `checkoutFine=${fineState.cartFine.slice(0, 220)}`);
     rec("checkout-dryrun-summary", view.name, coState.panel && coState.items === 1 &&
-      coState.total === cartExpected && coState.pay && coState.pay.disabled && coState.pay.dry === "1" &&
+      coState.total === cartExpected && coState.text.includes("× 2 days × 3 travellers") &&
+      coState.pay && coState.pay.disabled && coState.pay.dry === "1" &&
       /no payment is taken/.test(coState.text) && coState.overflow <= 1,
       `items=${coState.items} total=${coState.total} pay=${JSON.stringify(coState.pay)}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-checkout-dryrun.png` });
@@ -402,6 +428,19 @@ for (const view of views) {
       items: document.querySelectorAll(".chilly-cart-item").length,
       emptyVisible: !document.querySelector(".chilly-cart-empty")?.hidden }));
     rec("cart-clear-empties", view.name, cleared.items === 0 && cleared.emptyVisible, JSON.stringify(cleared));
+    // Story 61: legacy item without travellers defaults to 1, labelled.
+    await page.evaluate(() => localStorage.setItem("chilly-dryrun-cart", JSON.stringify(
+      [{ id: "legacy", title: "Legacy plan", destination: "Test", unitUsd: 5, days: 2 }])));
+    await go("/cart/");
+    const legacy = await page.evaluate(() => ({
+      text: document.querySelector('[data-dryrun-panel="cart"]')?.innerText || "",
+      total: document.querySelector(".chilly-cart-total")?.textContent || "",
+      badge: document.querySelector(".chilly-cart-count")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("travellers-legacy-cart", view.name, legacy.total === "USD 10.00" && legacy.badge === "1" &&
+      legacy.text.includes("× 2 days × 1 traveller") && legacy.overflow <= 1,
+      `total=${legacy.total} badge=${legacy.badge} text=${legacy.text.slice(0, 160)}`);
+    await page.click(".chilly-clear-cart"); await page.waitForTimeout(200);
     await go(catPath);
     await page.evaluate(() => {
       const one = document.querySelector('.chilly-plan-row input[data-one-day="1"]');
