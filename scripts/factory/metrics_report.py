@@ -16,8 +16,10 @@ HEADER = ("story,lead_min,active_min,wait_min,tokens,human_min,"
           "first_pass,rework_rounds,gate_catches,escapes")
 FIELDS = ("lead_min", "tokens", "human_min")
 # Slug is written raw into CSV: strict shape blocks comma/newline
-# injection that could forge extra rows/columns.
-SLUG_RE = re.compile(r"^story-[0-9]+-[a-z0-9-]+$")
+# injection that could forge extra rows/columns. fullmatch (not
+# match with $) so a trailing newline/CR cannot slip past: Python
+# $ also matches just before a trailing newline.
+SLUG_RE = re.compile(r"story-[0-9]+-[a-z0-9-]+")
 
 def _num(v):
     try:
@@ -69,9 +71,9 @@ def record_row(path, story, start=None, end=None, tokens=None,
                human_min=None, first_pass="unknown", rework=0,
                gate_catches=0, escapes=0):
     """Append one story row; unmeasured stays unknown, never invented."""
-    if not isinstance(story, str) or not SLUG_RE.match(story):
+    if not isinstance(story, str) or not SLUG_RE.fullmatch(story):
         raise ValueError(
-            "story slug must match ^story-[0-9]+-[a-z0-9-]+$")
+            "story slug must match story-[0-9]+-[a-z0-9-]+")
     for label, v in (("rework", rework), ("gate_catches", gate_catches),
                      ("escapes", escapes)):
         # bool is an int subclass; str/float counts are not measured
@@ -83,8 +85,18 @@ def record_row(path, story, start=None, end=None, tokens=None,
     for label, v in (("tokens", tokens), ("human_min", human_min)):
         if v is not None and _num(v) is None:
             raise ValueError(f"{label} must be measured >= 0 or None")
+    for label, v in (("start", start), ("end", end)):
+        # bool is an int subclass; str/None-pair/nan/inf are not
+        # measured timestamps. Reject before any write so lead_min
+        # can never be recorded as nan/inf.
+        if v is not None and (isinstance(v, bool)
+                              or not isinstance(v, (int, float))
+                              or not math.isfinite(v)):
+            raise ValueError(f"{label} must be a finite timestamp or None")
     lead = (meter.lead_min(start, end)
             if start is not None and end is not None else "unknown")
+    if lead != "unknown" and not math.isfinite(lead):
+        raise ValueError("lead must be finite")
     p = Path(path)
     existing = p.read_text().splitlines() if p.exists() else []
     if any(ln.split(",", 1)[0].strip().lower() == story.lower()
