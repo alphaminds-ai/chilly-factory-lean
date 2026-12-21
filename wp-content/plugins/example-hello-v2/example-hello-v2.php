@@ -604,6 +604,140 @@ function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
 }
 
 /**
+ * Story 70: live catalogue counts, derived from the database on
+ * every read. Destinations are supplier destination categories
+ * (term meta location code) holding at least one published supplier
+ * product; categories are all such destination categories. The
+ * stored option never supplies destinations: an interrupted sync
+ * used to leave destinations missing and the marker rendered 0
+ * beside 226 live categories.
+ *
+ * @return array{published: int, destinations: int, categories: int}
+ */
+function chilly_catalogue_live_counts(): array {
+	global $wpdb;
+	$published = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE p.post_type = %s AND p.post_status = %s", '_chilly_supplier', 'esimaccess', 'product', 'publish' ) );
+	$categories = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product_cat' ) );
+	$destinations = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s INNER JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id INNER JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = %s AND p.post_status = %s INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product', 'publish', '_chilly_supplier', 'esimaccess', 'product_cat' ) );
+	return array(
+		'published'    => (int) $published,
+		'destinations' => (int) $destinations,
+		'categories'   => (int) $categories,
+	);
+}
+
+/**
+ * Story 70: stored sync record plus truthfully derived state.
+ * Complete requires the finished flag and consistent live counts;
+ * anything else is importing (active lock only), failed,
+ * incomplete with a reason, or unknown. Never fake complete.
+ *
+ * @return array{stored: array<string,mixed>, state: string, reason: string, finished: bool, published: int, total: int, destinations: int, categories: int, lock_at: int, lock_active: bool}
+ */
+function chilly_catalogue_derived(): array {
+	static $cache = null;
+	if ( null !== $cache ) {
+		return $cache;
+	}
+	require_once __DIR__ . '/src/EsimAccessCatalogue.php';
+	$stored = get_option( 'chilly_catalogue_sync_v1', array() );
+	$stored = is_array( $stored ) ? $stored : array();
+	$counts = chilly_catalogue_live_counts();
+	$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
+	$lock_active = $lock_at > 0 && time() - $lock_at < 180;
+	$derived = \ChillyLean\EsimAccessCatalogue::deriveState(
+		isset( $stored['state'] ) ? (string) $stored['state'] : 'unknown',
+		1 === (int) ( $stored['finished'] ?? 0 ),
+		$counts['published'],
+		isset( $stored['total'] ) ? (int) $stored['total'] : 0,
+		$counts['destinations'],
+		$counts['categories'],
+		$lock_active
+	);
+	$cache = array(
+		'stored'       => $stored,
+		'state'        => $derived['state'],
+		'reason'       => $derived['reason'],
+		'finished'     => $derived['finished'],
+		'published'    => $counts['published'],
+		'total'        => isset( $stored['total'] ) ? (int) $stored['total'] : 0,
+		'destinations' => $counts['destinations'],
+		'categories'   => $counts['categories'],
+		'lock_at'      => $lock_at,
+		'lock_active'  => $lock_active,
+	);
+	return $cache;
+}
+
+/**
+ * Story 70 reconcile on init (deploy-ensure requests run init too),
+ * test2 only, idempotent: a stale importing record, or a stored
+ * complete record whose live counts no longer agree, is demoted
+ * once to honest incomplete with its reason and only a stale lock
+ * (no heartbeat for 180 seconds) is cleared, so the scheduler can
+ * run the verifying re-sync. An active import is never touched.
+ */
+function chilly_catalogue_reconcile(): void {
+	if ( ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	$d = chilly_catalogue_derived();
+	$stored_state = isset( $d['stored']['state'] ) ? (string) $d['stored']['state'] : 'unknown';
+	if ( 'incomplete' !== $d['state'] || ! in_array( $stored_state, array( 'importing', 'complete' ), true ) ) {
+		return;
+	}
+	if ( $d['lock_at'] > 0 && ! $d['lock_active'] ) {
+		delete_option( 'chilly_catalogue_sync_lock' );
+	}
+	$stored = $d['stored'];
+	$stored['state'] = 'incomplete';
+	$stored['reason'] = $d['reason'];
+	$stored['finished'] = 0;
+	$stored['published'] = $d['published'];
+	$stored['destinations'] = $d['destinations'];
+	$stored['categories'] = $d['categories'];
+	$stored['reconciled_at'] = time();
+	update_option( 'chilly_catalogue_sync_v1', $stored );
+}
+add_action( 'init', 'chilly_catalogue_reconcile', 49 );
+
+/**
+ * Story 70: bulk map of existing supplier products so a verifying
+ * re-sync skips unchanged packages in memory. The per-package term,
+ * post and meta queries made a full re-check slow enough to be
+ * killed before the final state write, leaving importing stuck.
+ *
+ * @return array{products: array<string,array<string,string>>, terms: array<string,int>}
+ */
+function chilly_catalogue_existing_map(): array {
+	global $wpdb;
+	$products = array();
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.post_status AS status, sku.meta_value AS supplier_sku FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = p.ID AND sku.meta_key = %s WHERE p.post_type = %s", '_chilly_supplier_sku', 'product' ), ARRAY_A );
+	if ( is_array( $rows ) ) {
+		foreach ( $rows as $row ) {
+			$products[ (string) $row['supplier_sku'] ] = array( 'status' => (string) $row['status'] );
+		}
+	}
+	$meta_rows = $wpdb->get_results( $wpdb->prepare( "SELECT sku.meta_value AS supplier_sku, pm.meta_key AS meta_key, pm.meta_value AS meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->postmeta} sku ON sku.post_id = pm.post_id AND sku.meta_key = %s WHERE pm.meta_key IN (%s,%s,%s,%s,%s,%s,%s)", '_chilly_supplier_sku', '_chilly_supplier_sku', '_chilly_catalogue_hash', '_chilly_supplier', '_chilly_provisioning_dry_run', '_sku', '_regular_price', '_catalog_visibility' ), ARRAY_A );
+	if ( is_array( $meta_rows ) ) {
+		foreach ( $meta_rows as $row ) {
+			$sku = (string) $row['supplier_sku'];
+			if ( isset( $products[ $sku ] ) ) {
+				$products[ $sku ][ (string) $row['meta_key'] ] = (string) $row['meta_value'];
+			}
+		}
+	}
+	$terms = array();
+	$term_rows = $wpdb->get_results( $wpdb->prepare( "SELECT tm.meta_value AS code, tt.term_id AS term_id FROM {$wpdb->termmeta} tm INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id AND tt.taxonomy = %s WHERE tm.meta_key = %s", 'product_cat', '_chilly_location_code' ), ARRAY_A );
+	if ( is_array( $term_rows ) ) {
+		foreach ( $term_rows as $row ) {
+			$terms[ (string) $row['code'] ] = (int) $row['term_id'];
+		}
+	}
+	return array( 'products' => $products, 'terms' => $terms );
+}
+
+/**
  * Catalogue sync, cron-only trigger, atomic single-writer lock.
  * Processes the full supplier catalogue (all packages) in one run; failed items are
  * recorded and retried next run, partial never claims complete.
@@ -618,7 +752,10 @@ function chilly_esimaccess_sync(): void {
 	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';
 	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
 	$woo   = class_exists( 'WooCommerce' ) ? 1 : 0;
+	// Story 70: stored complete alone never skips repair; the derived
+	// state must also be complete (finished flag, counts consistent).
 	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
+		&& 'complete' === chilly_catalogue_derived()['state']
 		&& ( $state['hash'] ?? '' ) === $hash && (int) ( $state['woo'] ?? 0 ) === $woo
 		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
 		return;
@@ -628,7 +765,7 @@ function chilly_esimaccess_sync(): void {
 	$locked = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'chilly_catalogue_sync_lock', (string) time() ) ); // phpcs:ignore
 	if ( 1 !== (int) $locked ) {
 		$lock_at = (int) get_option( 'chilly_catalogue_sync_lock', 0 );
-		if ( time() - $lock_at < 900 ) {
+		if ( time() - $lock_at < 180 ) { // Heartbeat below; older is a dead writer.
 			return; // Another writer owns the sync.
 		}
 		delete_option( 'chilly_catalogue_sync_lock' );
@@ -644,21 +781,45 @@ function chilly_esimaccess_sync(): void {
 		$selected = $result['valid']; // ALL supplier packages, no per-destination cap.
 		$total    = count( $selected );
 		if ( 0 === $total ) {
-			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
+			update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'failed', 'reason' => 'import-failed', 'finished' => 0, 'published' => 0, 'total' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo, 'attempted_at' => time(), 'synced_at' => time() ) );
 			return;
 		}
 		// Persist importing state before first upsert: partial never renders complete.
-		update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'importing', 'total' => $total, 'published' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
+		$started_at = time();
+		$importing = array( 'state' => 'importing', 'reason' => 'importing', 'finished' => 0, 'total' => $total, 'published' => 0, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo, 'attempted_at' => $started_at, 'updated_at' => $started_at );
+		update_option( 'chilly_catalogue_sync_v1', $importing );
 		$done   = 0;
 		$failed = array();
+		$existing = chilly_catalogue_existing_map();
+		$last_beat = $started_at;
 		foreach ( $selected as $pkg ) {
-			if ( chilly_catalogue_upsert( $pkg ) ) {
+			// Story 70 bulk fast path: unchanged published product,
+			// verified against the same invariants as the upsert fast
+			// path, needs no per-package queries or rewrite.
+			$term_id = $existing['terms'][ $pkg->locationCode ] ?? 0;
+			$have = $existing['products'][ $pkg->packageCode ] ?? null;
+			$pkg_hash = hash( 'sha256', wp_json_encode( array( $pkg->name, $pkg->priceDecimal(), $pkg->finePrint(), $term_id ) ) );
+			if ( $term_id > 0 && null !== $have && 'publish' === ( $have['status'] ?? '' )
+				&& hash_equals( $pkg_hash, (string) ( $have['_chilly_catalogue_hash'] ?? '' ) )
+				&& 'esimaccess' === ( $have['_chilly_supplier'] ?? '' )
+				&& '1' === ( $have['_chilly_provisioning_dry_run'] ?? '' )
+				&& $pkg->packageCode === ( $have['_sku'] ?? '' )
+				&& $pkg->priceDecimal() === (string) ( $have['_regular_price'] ?? '' )
+				&& 'visible' === ( $have['_catalog_visibility'] ?? '' ) ) {
+				$done++;
+			} elseif ( chilly_catalogue_upsert( $pkg ) ) {
 				$done++;
 			} else {
 				$failed[] = $pkg->packageCode;
 			}
-			if ( 0 === ( $done + count( $failed ) ) % 200 ) {
-				update_option( 'chilly_catalogue_sync_v1', array( 'state' => 'importing', 'total' => $total, 'published' => $done, 'source' => $fetched['source'], 'hash' => $hash, 'woo' => $woo ) );
+			if ( 0 === ( $done + count( $failed ) ) % 200 || time() - $last_beat >= 30 ) {
+				// Heartbeat: a live writer refreshes its lock, so a
+				// lock older than 180 seconds is provably stale.
+				$last_beat = time();
+				update_option( 'chilly_catalogue_sync_lock', (string) $last_beat );
+				$importing['published'] = $done;
+				$importing['updated_at'] = $last_beat;
+				update_option( 'chilly_catalogue_sync_v1', $importing );
 			}
 		}
 		$complete = array() === $failed && $done === $total;
@@ -681,19 +842,29 @@ function chilly_esimaccess_sync(): void {
 				wp_update_post( array( 'ID' => $test_id, 'post_status' => 'draft' ) );
 			}
 		}
+		// Story 70: final state must agree with live counts, not only
+		// with the loop tally. Destinations and categories are the
+		// live derived counts; finished is set only for complete.
+		$live = chilly_catalogue_live_counts();
+		$complete = $complete && $live['published'] === $total && $live['destinations'] > 0 && $live['categories'] >= $live['destinations'];
 		update_option(
 			'chilly_catalogue_sync_v1',
 			array(
-				'state'     => $complete ? 'complete' : 'failed',
-				'total'     => $total,
-				'rejected'  => $result['rejected'],
-				'failed'    => $failed,
-				'source'    => $fetched['source'],
-				'woo'       => $woo,
-				'published' => $done,
-				'destinations' => count( array_unique( array_map( static fn( $pkg ) => $pkg->locationCode, $selected ) ) ),
-				'hash'      => $hash,
-				'synced_at' => time(),
+				'state'        => $complete ? 'complete' : 'failed',
+				'reason'       => $complete ? 'ok' : ( array() !== $failed ? 'import-failed' : 'counts-inconsistent' ),
+				'finished'     => $complete ? 1 : 0,
+				'total'        => $total,
+				'rejected'     => $result['rejected'],
+				'failed'       => $failed,
+				'source'       => $fetched['source'],
+				'woo'          => $woo,
+				'published'    => $live['published'],
+				'destinations' => $live['destinations'],
+				'categories'   => $live['categories'],
+				'hash'         => $hash,
+				'attempted_at' => $started_at,
+				'updated_at'   => time(),
+				'synced_at'    => time(),
 			)
 		);
 	} finally {
@@ -711,9 +882,19 @@ function chilly_schedule_catalogue_sync(): void {
 	$hash  = is_readable( $snap ) ? (string) hash_file( 'sha256', $snap ) : '';
 	$woo   = class_exists( 'WooCommerce' ) ? 1 : 0;
 	// Mirror sync early-return: changed hash or Woo state must schedule.
+	// Story 70: derived complete only; a stored complete record with
+	// inconsistent live counts schedules the repairing re-sync.
 	if ( is_array( $state ) && 'complete' === ( $state['state'] ?? '' )
+		&& 'complete' === chilly_catalogue_derived()['state']
 		&& ( $state['hash'] ?? '' ) === $hash && (int) ( $state['woo'] ?? 0 ) === $woo
 		&& ( ! defined( 'ESIMACCESS_ACCESS_CODE' ) || time() - (int) ( $state['synced_at'] ?? 0 ) < DAY_IN_SECONDS ) ) {
+		return;
+	}
+	// Bounded retry: a failed or reconciled-incomplete attempt waits
+	// 60 seconds before the next sync, never a per-visitor hammer.
+	$attempted_at = is_array( $state ) ? max( (int) ( $state['attempted_at'] ?? 0 ), 'failed' === ( $state['state'] ?? '' ) ? (int) ( $state['synced_at'] ?? 0 ) : 0 ) : 0;
+	if ( $attempted_at > 0 && time() - $attempted_at < 60
+		&& in_array( is_array( $state ) ? (string) ( $state['state'] ?? '' ) : '', array( 'failed', 'incomplete' ), true ) ) {
 		return;
 	}
 	if ( ! wp_next_scheduled( 'chilly_catalogue_sync_cron' ) ) {
@@ -732,29 +913,21 @@ function chilly_catalogue_not_purchasable( bool $purchasable, mixed $product ): 
 }
 add_filter( 'woocommerce_is_purchasable', 'chilly_catalogue_not_purchasable', 10, 2 );
 
-/** Catalogue marker for smoke; unknown renders fail values, never PASS. */
+/**
+ * Catalogue marker for smoke; unknown renders fail values, never
+ * PASS. Story 70: state, published, destinations and categories
+ * all derive live (see chilly_catalogue_derived); the stored
+ * option supplies only total, source and the finished flag.
+ */
 function chilly_catalogue_marker(): void {
-	$p         = get_option( 'chilly_catalogue_sync_v1', array() );
-	$published = get_posts(
-		array(
-			'post_type'      => 'product',
-			'post_status'    => 'publish',
-			'meta_key'       => '_chilly_supplier', // phpcs:ignore
-			'meta_value'     => 'esimaccess', // phpcs:ignore
-			'fields'         => 'ids',
-			'posts_per_page' => 10000,
-		)
-	);
-	$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => true, 'fields' => 'ids' ) );
-	$state = is_array( $p ) && isset( $p['state'] ) ? (string) $p['state'] : 'unknown';
-	$source = is_array( $p ) && isset( $p['source'] ) ? (string) $p['source'] : 'unknown';
-	$total = is_array( $p ) && isset( $p['total'] ) ? (int) $p['total'] : 0;
-	$destinations = is_array( $p ) && isset( $p['destinations'] ) ? (int) $p['destinations'] : 0;
-	echo '<p data-catalogue="1" data-state="' . esc_attr( $state ) . '" data-source="' . esc_attr( $source )
-		. '" data-published="' . esc_attr( (string) count( $published ) )
-		. '" data-total="' . esc_attr( (string) $total )
-		. '" data-destinations="' . esc_attr( (string) $destinations )
-		. '" data-categories="' . esc_attr( (string) ( is_array( $terms ) ? count( $terms ) : 0 ) )
+	$d = chilly_catalogue_derived();
+	$source = isset( $d['stored']['source'] ) ? (string) $d['stored']['source'] : 'unknown';
+	echo '<p data-catalogue="1" data-state="' . esc_attr( $d['state'] ) . '" data-reason="' . esc_attr( $d['reason'] )
+		. '" data-finished="' . esc_attr( $d['finished'] ? '1' : '0' ) . '" data-source="' . esc_attr( $source )
+		. '" data-published="' . esc_attr( (string) $d['published'] )
+		. '" data-total="' . esc_attr( (string) $d['total'] )
+		. '" data-destinations="' . esc_attr( (string) $d['destinations'] )
+		. '" data-categories="' . esc_attr( (string) $d['categories'] )
 		. '" data-woo="' . esc_attr( class_exists( 'WooCommerce' ) ? '1' : '0' )
 		. '" data-dry-run="1" hidden>catalogue</p>';
 }
