@@ -7,10 +7,61 @@ missing file or hash mismatch fails closed. Builder cannot quietly
 swap a baseline image: hash change is visible in the manifest diff
 and needs policy-approved like design/visual-baseline.json.
 """
+import binascii
 import hashlib
 import json
 import pathlib
+import struct
 import sys
+import zlib
+
+
+def png_dimensions(data):
+    """Decode PNG structure; return (w, h) or None if not a real PNG.
+
+    Magic bytes alone prove nothing (class escape eececf8): every
+    chunk CRC must verify, IHDR first, IDAT must zlib-decompress to
+    exactly height scanlines, IEND must terminate the file.
+    """
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    pos, dims, idat, seen_iend = 8, None, b"", False
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[pos:pos + 4])
+        kind, payload = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
+        if len(payload) != length or pos + 12 + length > len(data):
+            return None
+        (crc,) = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])
+        if binascii.crc32(kind + payload) & 0xFFFFFFFF != crc:
+            return None
+        if dims is None and kind != b"IHDR":
+            return None
+        if kind == b"IHDR":
+            if length != 13:
+                return None
+            w, h, depth, colour = struct.unpack(">IIBB", payload[:10])
+            if w < 300 or h < 200 or depth not in (8, 16):
+                return None
+            dims = (w, h, depth, colour)
+        elif kind == b"IDAT":
+            idat += payload
+        elif kind == b"IEND":
+            seen_iend = pos + 12 + length == len(data)
+            break
+        pos += 12 + length
+    if not dims or not idat or not seen_iend:
+        return None
+    w, h, depth, colour = dims
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
+    if channels is None:
+        return None
+    try:
+        raw = zlib.decompress(idat)
+    except zlib.error:
+        return None
+    if len(raw) != h * (1 + w * channels * depth // 8):
+        return None
+    return (w, h)
 
 VIEWS = ("desktop-light", "desktop-dark", "mobile-light", "mobile-dark")
 
@@ -39,8 +90,21 @@ def check(manifest, root):
             errors.append(f"{view}: screenshot file missing {name}")
             continue
         data = path.read_bytes()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            errors.append(f"{view}: not a PNG file")
+        dims = png_dimensions(data)
+        if dims is None:
+            errors.append(f"{view}: not a decodable PNG "
+                          "(chunk CRC/IHDR/IDAT/IEND check failed)")
+            continue
+        if entry.get("width") != dims[0] or entry.get("height") != dims[1]:
+            errors.append(f"{view}: manifest dimensions "
+                          f"{entry.get('width')}x{entry.get('height')} "
+                          f"!= PNG {dims[0]}x{dims[1]}")
+            continue
+        if view.startswith("desktop") and dims[0] < 1024:
+            errors.append(f"{view}: desktop width {dims[0]} < 1024")
+            continue
+        if view.startswith("mobile") and dims[0] > 600:
+            errors.append(f"{view}: mobile width {dims[0]} > 600")
             continue
         got = hashlib.sha256(data).hexdigest()
         if got != want:
