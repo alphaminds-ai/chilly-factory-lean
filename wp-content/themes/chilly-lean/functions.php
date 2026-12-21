@@ -21,7 +21,7 @@ add_action( 'after_setup_theme', 'chilly_lean_setup' );
 function chilly_lean_asset_version(): string {
 	$theme_version = (string) wp_get_theme()->get( 'Version' );
 	$latest        = 0;
-	foreach ( array( 'style.css', 'assets/theme-toggle.js', 'assets/chatbot.js', 'assets/search-header.js', 'assets/destination.js', 'assets/cookie-consent.js' ) as $relative ) {
+	foreach ( array( 'style.css', 'assets/theme-toggle.js', 'assets/chatbot.js', 'assets/search-header.js', 'assets/destination.js', 'assets/cookie-consent.js', 'assets/help-search.js' ) as $relative ) {
 		$path = get_theme_file_path( $relative );
 		if ( is_file( $path ) ) {
 			$mtime = filemtime( $path );
@@ -51,6 +51,7 @@ function chilly_lean_assets(): void {
 	wp_enqueue_script( 'chilly-lean-search-header', get_theme_file_uri( 'assets/search-header.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-destination', get_theme_file_uri( 'assets/destination.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-cookie-consent', get_theme_file_uri( 'assets/cookie-consent.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
+	wp_enqueue_script( 'chilly-lean-help-search', get_theme_file_uri( 'assets/help-search.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 }
 add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
 /** Set data-theme before paint: stored choice wins, else system scheme. */
@@ -626,3 +627,57 @@ function chilly_lean_cookies_page(): void {
 	exit;
 }
 add_action( 'template_redirect', 'chilly_lean_cookies_page' );
+
+/**
+ * Story 62: help centre search on the existing support page. Topics
+ * link only to routes that already exist in this theme/plugin (footer,
+ * header, chatbot, parity pages); no invented answers or articles.
+ * Filtering is client-side over the rendered list, so with no script
+ * every topic link stays visible and usable.
+ */
+function chilly_lean_help_search(): string {
+	$topics = array(
+		array( __( 'Phone compatibility check', 'chilly-lean' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'chilly-lean' ), 'phone esim unlocked eid imei carrier device' ),
+		array( __( 'Cookies and cookie settings', 'chilly-lean' ), '/cookies/', __( 'See the cookies this site uses and accept or reject optional cookies.', 'chilly-lean' ), 'cookie consent tracking storage accept reject settings' ),
+		array( __( 'Refund policy', 'chilly-lean' ), '/refund-policy/', __( 'Read when a refund may be requested through support.', 'chilly-lean' ), 'refund return money back cancel' ),
+		array( __( 'Terms', 'chilly-lean' ), '/terms/', __( 'Read the staging terms shown before checkout.', 'chilly-lean' ), 'terms legal conditions rules' ),
+		array( __( 'Privacy policy', 'chilly-lean' ), '/privacy-policy/', __( 'Read what account and order details are collected and why.', 'chilly-lean' ), 'privacy personal data legal' ),
+		array( __( 'Common questions and guided help', 'chilly-lean' ), '/#faq', __( 'Read common questions, or use the guided Help assistant button on any page. Guided links, not AI.', 'chilly-lean' ), 'faq questions chatbot assistant help' ),
+		array( __( 'Find a destination plan', 'chilly-lean' ), '/shop/', __( 'Browse and search destinations. Price and plan details are shown on each plan.', 'chilly-lean' ), 'destination country plan search browse data esim' ),
+		array( __( 'Account and login', 'chilly-lean' ), '/login/', __( 'Sign in or register with an email code to see your account.', 'chilly-lean' ), 'account login sign in register email code' ),
+		array( __( 'Cart and checkout (dry-run)', 'chilly-lean' ), '/cart/', __( 'Staging dry-run: no payment is taken, no eSIM is provisioned and no order is created.', 'chilly-lean' ), 'cart basket checkout pay payment order dry-run' ),
+		array( __( 'Open a support ticket', 'chilly-lean' ), '/support/#chilly-support-form', __( 'Use the support form on this page if no topic above answers your question.', 'chilly-lean' ), 'support ticket contact message form help' ),
+	);
+	$html = '<section class="chilly-help-search" data-help-search="live"><h2>'
+		. esc_html__( 'Search help topics', 'chilly-lean' ) . '</h2><p>'
+		. esc_html__( 'Search only the help pages that exist on this site. If nothing matches, open a support ticket below.', 'chilly-lean' )
+		. '</p><div class="chilly-help-controls"><label for="chilly-help-input">'
+		. esc_html__( 'Search help', 'chilly-lean' ) . '</label><input id="chilly-help-input"'
+		. ' class="chilly-help-input" type="search" autocomplete="off" maxlength="80" placeholder="'
+		. esc_attr__( 'Try refund, cookies or phone', 'chilly-lean' ) . '" />'
+		. '<button type="button" class="chilly-help-clear" data-help-clear hidden>'
+		. esc_html__( 'Clear search', 'chilly-lean' ) . '</button></div>'
+		. '<p class="chilly-help-count" data-help-count role="status" aria-live="polite"></p>'
+		. '<ul class="chilly-help-list">';
+	foreach ( $topics as $topic ) {
+		$search = strtolower( $topic[0] . ' ' . $topic[2] . ' ' . $topic[3] );
+		$html  .= '<li data-help-topic data-search="' . esc_attr( $search ) . '"><a href="'
+			. esc_url( home_url( $topic[1] ) ) . '"><strong>' . esc_html( $topic[0] )
+			. '</strong><span>' . esc_html( $topic[2] ) . '</span></a></li>';
+	}
+	return $html . '</ul><p class="chilly-help-empty" data-help-empty hidden>'
+		. esc_html__( 'No help topic matches your search. Try a shorter word, or', 'chilly-lean' )
+		. ' <a href="' . esc_url( home_url( '/support/#chilly-support-form' ) ) . '">'
+		. esc_html__( 'open a support ticket', 'chilly-lean' ) . '</a>.</p></section>';
+}
+add_shortcode( 'chilly_help_search', 'chilly_lean_help_search' );
+/** Story 62: show help search above the existing support form only. */
+function chilly_lean_help_search_on_support( string $content ): string {
+	static $done = false;
+	if ( $done || ! is_main_query() || ! in_the_loop() || ! is_page( 'support' ) ) {
+		return $content;
+	}
+	$done = true;
+	return chilly_lean_help_search() . $content;
+}
+add_filter( 'the_content', 'chilly_lean_help_search_on_support' );
