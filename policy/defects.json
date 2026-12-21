@@ -69,6 +69,13 @@
       "clause": "frontend roles blocked from wp-admin screens, admin-post handlers reachable with nonce/role",
       "test": "tests/test_story20_login.py",
       "marker": "qa login-card + dashboard-wallet"
+    },
+    {
+      "id": "DEF-011",
+      "name": "QA destination clause counted product links, Story18 rows are radios",
+      "clause": "destination page shows live plan rows with price, QA counts rows or links",
+      "test": "tests/test_story21_parity_qa.py",
+      "marker": "qa destination-page + destination-plan-rows"
     }
   ],
   "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
