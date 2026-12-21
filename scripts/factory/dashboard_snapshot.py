@@ -144,14 +144,17 @@ def run_text(r):
             f" ({r.get('branch')}) @ {r.get('sha', UNKNOWN)}") if r else UNKNOWN
 
 def _run_evidence(run, source_head, label):
+    """DEF-028: PASS/FAIL only at the full exact head. A 7-char prefix
+    (helper runs/commits) is stale-or-unknown, never exact-head proof."""
     if not run:
         return ("unknown", f"no {label} run in snapshot source")
-    if run.get("conclusion") == "failure":
-        return ("fail", run_text(run))
-    if run.get("conclusion") == "success" and source_head \
-            and str(run.get("sha", "")).startswith(str(source_head)[:7]):
-        return ("pass", run_text(run))
-    return ("unknown", f"stale or unfinished, not PASS: {run_text(run)}")
+    sha = str(run.get("sha", ""))
+    exact = bool(gates.FULL_HEAD.match(sha)) and sha == str(source_head or "")
+    if exact and run.get("conclusion") == "failure":
+        return ("fail", run_text(run), sha, source_head)
+    if exact and run.get("conclusion") == "success":
+        return ("pass", run_text(run), sha, source_head)
+    return ("unknown", f"stale, prefix-only or unfinished, not PASS: {run_text(run)}")
 
 def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
                    guardrails_text, source_head, gates_policy=None):
@@ -290,9 +293,9 @@ def fetch_github():
              for i in issues if "pull_request" not in i] if isinstance(issues, list) else None,
             [{"id": r["id"], "name": r["name"], "status": r["status"],
               "conclusion": r["conclusion"], "branch": r["head_branch"],
-              "sha": r["head_sha"][:7], "url": r["html_url"]}
+              "sha": r["head_sha"], "url": r["html_url"]}
              for r in runs.get("workflow_runs", [])] if isinstance(runs, dict) else None,
-            (os.environ.get("GITHUB_SHA") or "")[:7] or None)
+            (os.environ.get("GITHUB_SHA") or "") or None)
     prs, issues, runs = gh_helper("pr-list"), gh_helper("issue-list"), gh_helper("runs", "--per-page", "20")
     if isinstance(prs, list):
         # Helper pr-list truncates sha to 7 chars and omits labels; the
@@ -311,7 +314,7 @@ def fetch_github():
     commits = gh_helper("commits", "--per-page", "1")
     head = None
     if isinstance(commits, list) and commits:
-        head = str(commits[0].get("sha", ""))[:7] or None
+        head = str(commits[0].get("sha", "")) or None  # helper truncates: prefix, not exact
     return prs, issues, runs, head
 
 def main():
