@@ -793,3 +793,39 @@ class DeadAssertRound15(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound16(unittest.TestCase):
+    """FAIL 701b8df undiscoverable/alias/getattr/literal external."""
+    def test_execution_proof_shapes_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\nif False:\n"
+            "    class T(unittest.TestCase):\n"
+            f"        def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n"
+            "class U(unittest.TestCase):\n    def test_other(self): self.assertTrue(True)\n",
+            "import unittest, os, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        x = os._exit\n        x(0)\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        getattr(self, 'skipTest')('x')\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertEqual('a'.upper(), 'A')\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+            "import unittest, sys, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        sys.exit(0)\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
