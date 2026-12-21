@@ -174,6 +174,13 @@
    "clause": "raw delete_confirm reaches decision unsanitized and only strict string DELETE passes; padded, tagged, lowercase and array input fail closed; pending email code and all sessions destroyed, records re-checked immediately before wp_delete_user with no reassignment",
    "test": "tests/test_story64_delete_account.py",
    "marker": "data-delete-account"
+  },
+  {
+   "id": "DEF-027",
+   "name": "delete-account eligibility was role intersection so dual-role privileged accounts could self-delete, WooCommerce-absent order check failed open as zero, and check-then-delete race could orphan concurrent records",
+   "clause": "roles non-empty subset of customer/reseller/affiliate exactly in section and handler; WooCommerce unavailable is unknown never zero and orders queried status all by customer_id and billing_email; guest-email comments and trashed authored posts block; per-user and per-email GET_LOCK fail-closed with tombstone (block-login meta, roles removed, code and sessions destroyed) before recheck and wp_delete_user, conditional zero-balance wallet delete and post-delete sweep failing loudly; residual external writers not taking the lock stated honestly, never claimed absolute",
+   "test": "tests/test_story64_delete_account.py",
+   "marker": "data-delete-account"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
