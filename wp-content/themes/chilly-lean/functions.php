@@ -21,6 +21,7 @@ function chilly_lean_assets(): void {
 		$version,
 		array( 'strategy' => 'defer', 'in_footer' => true )
 	);
+	wp_enqueue_script( 'chilly-lean-destination', get_theme_file_uri( 'assets/destination.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 }
 add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
 /** Set data-theme before paint: stored choice wins, else system scheme. */
@@ -115,3 +116,69 @@ function chilly_lean_plans(): string {
 	return '<ul class="chilly-plan-grid">' . $items . '</ul>';
 }
 add_shortcode( 'chilly_plans', 'chilly_lean_plans' );
+
+/**
+ * Story 18 destination page: plan rows derived live from published
+ * WooCommerce products in the queried product_cat term. Nothing
+ * hardcoded; absent supplier facts are stated plainly, never invented.
+ * Dry-run: checkout button disabled, no purchase path.
+ */
+function chilly_lean_destination(): string {
+	$empty = '<div class="chilly-empty" data-destination-page="empty"><strong>'
+		. esc_html__( 'Plans updating — check back shortly.', 'chilly-lean' )
+		. '</strong><p>' . esc_html__( 'No published plans for this destination yet. Nothing is shown until real plans exist.', 'chilly-lean' ) . '</p></div>';
+	$term = get_queried_object();
+	if ( ! $term instanceof WP_Term || 'product_cat' !== $term->taxonomy || ! post_type_exists( 'product' ) ) {
+		return $empty;
+	}
+	$products = get_posts( array(
+		'post_type' => 'product', 'post_status' => 'publish', 'posts_per_page' => 100,
+		'meta_key' => '_price', 'orderby' => 'meta_value_num', 'order' => 'ASC',
+		'tax_query' => array( array( 'taxonomy' => 'product_cat', 'field' => 'term_id', 'terms' => array( $term->term_id ) ) ),
+	) );
+	$crumb = '<nav class="chilly-breadcrumb" aria-label="Breadcrumb"><a href="' . esc_url( home_url( '/' ) ) . '">'
+		. esc_html__( 'Home', 'chilly-lean' ) . '</a> &rsaquo; <a href="' . esc_url( home_url( '/shop/' ) ) . '">'
+		. esc_html__( 'Destinations', 'chilly-lean' ) . '</a> &rsaquo; <span aria-current="page">'
+		. esc_html( $term->name ) . '</span></nav>';
+	$head = '<h1 class="chilly-dest-title">' . esc_html( $term->name ) . ' eSIM plans</h1>';
+	if ( array() === $products ) {
+		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head . $empty . '</section>';
+	}
+	$rows = ''; $first_label = '';
+	foreach ( $products as $i => $product ) {
+		$price = get_post_meta( $product->ID, '_price', true );
+		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
+		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
+			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
+		if ( 0 === $i ) { $first_label = $label; }
+		$fine = '';
+		foreach ( array(
+			'_chilly_data' => __( 'Data', 'chilly-lean' ),
+			'_chilly_validity' => __( 'Validity', 'chilly-lean' ),
+			'_chilly_speed' => __( 'Speed', 'chilly-lean' ),
+			'_chilly_fup' => __( 'Fair use', 'chilly-lean' ),
+			'_chilly_network' => __( 'Network', 'chilly-lean' ),
+			'_chilly_hotspot' => __( 'Hotspot', 'chilly-lean' ),
+			'_chilly_activation' => __( 'Activation', 'chilly-lean' ),
+		) as $key => $name ) {
+			$val = get_post_meta( $product->ID, $key, true );
+			$fine .= '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> '
+				. esc_html( is_string( $val ) && '' !== $val ? $val : __( 'not provided by supplier', 'chilly-lean' ) ) . '</span>';
+		}
+		$rows .= '<label class="chilly-plan-row"><input type="radio" name="chilly-plan" value="'
+			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '"'
+			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
+			. esc_html( get_the_title( $product ) ) . '</strong><span class="chilly-plan-fine">' . $fine
+			. '</span></span><span class="chilly-plan-price">' . esc_html( $label ) . '</span></label>';
+	}
+	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
+		. esc_attr( (string) count( $products ) ) . '">' . $crumb . $head
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' ) . '</p>'
+		. '<form class="chilly-plan-form">' . $rows
+		. '<div class="chilly-checkout-bar"><span>' . esc_html__( 'Selected plan', 'chilly-lean' )
+		. ': <strong class="chilly-selected-price">' . esc_html( $first_label ) . '</strong></span>'
+		. '<button type="button" class="chilly-checkout-btn" disabled aria-disabled="true" data-dry-run="1">'
+		. esc_html__( 'Checkout (dry-run)', 'chilly-lean' ) . '</button></div>'
+		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment or provisioning is taken.', 'chilly-lean' ) . '</p></form></section>';
+}
+add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
