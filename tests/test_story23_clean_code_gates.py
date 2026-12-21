@@ -410,7 +410,7 @@ class VerdictFailRound4(unittest.TestCase):
                 self.assertTrue(policy_gate.check(reg, root), body)
             (root / "tests/test_x.py").write_text(
                 f"import unittest\nclass T(unittest.TestCase):\n"
-                f"    def test_it(self): self.assertIn('{marker}', 'x{marker}y')\n")
+                f"    def test_it(self):\n        self.assertIn('{marker}', 'x{marker}y')\n")
             self.assertEqual(policy_gate.check(reg, root), [])
 
     def test_negation_synonym_and_prepend_fail(self):
@@ -567,7 +567,8 @@ class ReviewerFailRound8(unittest.TestCase):
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
             (root / "tests/test_x.py").write_text(
-                f"def test_x():\n    assert '{marker}' in 'x{marker}y'\n")
+                "import unittest\nclass T(unittest.TestCase):\n"
+                f"    def test_x(self):\n        assert '{marker}' in 'x{marker}y'\n")
             self.assertEqual(policy_gate.check(reg, root), [])
 
 
@@ -606,3 +607,40 @@ class DeadAssertRound9(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound10(unittest.TestCase):
+    """Reviewer+security FAIL a6890df: execution-traced marker."""
+    def test_swallowed_unreachable_undiscoverable_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "live-" + "marker-xyz"
+        bodies = [
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        try:\n            self.assertIn('{marker}', 'y')\n"
+            "        except AssertionError:\n            pass\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        if True:\n            return\n        self.assertIn('{marker}', 'y')\n",
+            "class Foo:\n"
+            f"    def test_x(self): assert '{marker}' in 'y'\n",
+            f"async def test_x():\n    assert '{marker}' in 'y'\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            "    def setUp(self): self.skipTest('x')\n"
+            f"    def test_x(self): self.assertIn('{marker}', 'y')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        if []:\n            self.assertIn('{marker}', 'y')\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self): self.assertEqual('{marker}', '{marker}')\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+            (root / "tests/test_x.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n"
+                f"    def test_x(self):\n        self.assertIn('{marker}', 'x{marker}y')\n")
+            self.assertEqual(policy_gate.check(reg, root), [])
