@@ -52,3 +52,7 @@ reporting only (scripts/factory/metrics_report.py, dashboard async
 panel); blocking enforcement parked, report never blocks merge.
 
 Services CLI-first: DirectAdmin, Cloudflare, GitHub, WordPress.
+
+## Ask Check Decide Save Pick at every gate
+Policy: `policy/gates.json` (validator `scripts/factory/gates.py`). ASK = what question must this gate answer, who/what is asked, exact head/story named. CHECK = evidence checked; unknown stays unknown, stale head does not count. DECIDE = PASS / FAIL-repair / PARK-decision / DISCARD-rewrite. SAVE = record saved where, with ids/links, no secret values. PICK = next action picked, named owner/lane, no idle blocked work.
+Green CI + reviewer PASS + security PASS exact head = auto-approve label/merge/deploy; red/FAIL = repair/dead-letter; money, live, secrets or big decision = park for Sohail; cannot fix = discard and rewrite. Trust boundary: policy/gates.json, the contract checker and the dashboard snapshot are record-keeping, not proof; dashboard gate status is unknown/stale only and never renders PASS from a repo file. Proof is green CI plus reviewer and security verdicts on the exact head, checked on GitHub. New/changed story contracts carry `## Ask Check Decide Save Pick`, a `Story ask:` line and `- ASK:`/`- CHECK:`/`- DECIDE:`/`- SAVE:`/`- PICK:` lines referencing policy/gates.json; CI checks changed contracts only.

@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path.home() / "workspace/custom-connectors/custom.github-org-actions/bin/github_org_actions.py"
 sys.path.insert(0, str(Path(__file__).parent))
-import metrics_report, remediation
+import gates, metrics_report, remediation
 
 STAGES = [
     ("contract", "1 Contract", "Story is contract: clauses, forbidden, evidence per clause. Sohail approves story or named batch."),
@@ -143,14 +143,26 @@ def run_text(r):
     return (f"{r['name']} #{r['id']} {r.get('conclusion') or r.get('status')}"
             f" ({r.get('branch')}) @ {r.get('sha', UNKNOWN)}") if r else UNKNOWN
 
+def _run_evidence(run, source_head, label):
+    """Record only, never proof: status stays unknown whatever the run
+    says, because this snapshot file is builder-editable. The detail
+    names the exact run id/head/branch so a reader can check GitHub;
+    a run not at the full exact source head is labelled stale."""
+    if not run:
+        return ("unknown", f"no {label} run in snapshot source")
+    sha = str(run.get("sha", ""))
+    exact = bool(gates.FULL_HEAD.match(sha)) and sha == str(source_head or "")
+    bound = "at exact source head" if exact else "stale/prefix-only head, not exact"
+    return ("unknown", f"record only, not proof ({bound}): {run_text(run)}")
+
 def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
-                   guardrails_text, source_head):
+                   guardrails_text, source_head, gates_policy=None):
     status = {k: ("ok" if v is not None else UNKNOWN) for k, v in
               dict(stories=stories, metrics=metrics, defects=defects, prs=prs,
                    issues=issues, runs=runs, guardrails=guardrails_text,
-                   source_head=source_head).items()}
+                   source_head=source_head, gates=gates_policy).items()}
     failed = [r for r in runs if r.get("conclusion") in ("failure", "cancelled")] if runs else []
-    deploy = next((r for r in runs if "Staging" in r.get("name", "")), None) if runs else None
+    deploy = next((r for r in runs if r.get("name") == "Staging Deploy (test2 only)"), None) if runs else None
     ci = next((r for r in runs if r.get("name") == "CI"), None) if runs else None
     async_runs = [r for r in runs if "Async" in r.get("name", "") or "QA" in r.get("name", "")] if runs else []
     def unk(src): return [f"unknown: {src} source unavailable"]
@@ -200,7 +212,24 @@ def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
             dead.append({"item": run_text(r), "url": r.get("url", ""), **item,
                          "auto_merge": False,
                          "trace": f"GitHub run {r['id']} @ {r.get('sha', UNKNOWN)} {r.get('url','')}"})
+    qa_run = next((r for r in runs if r.get("name") == "QA UIUX functional (test2 only)"), None) if runs else None
+    labelled = [p["number"] for p in prs if "policy-approved" in (p.get("labels") or [])] if prs else []
+    unknown_why = {"build-local-verify": "local verify result not in snapshot source",
+        "reviewer": "reviewer verdict comments not in snapshot source",
+        "security": "security verdict comments not in snapshot source",
+        "merge": "merge state not proven by snapshot source",
+        "smoke": "smoke detail inside deploy run, not separate snapshot evidence",
+        "phone-acceptance": "no phone verdict in snapshot source; unknown never PASS"}
+    gate_evidence = {k: ("unknown", v) for k, v in unknown_why.items()}
+    gate_evidence.update({
+        "contract": ("unknown", f"{len(stories)} story contracts; approval per story in queue, not PASS here" if stories is not None else "stories source unavailable"),
+        "ci-anti-gaming": _run_evidence(ci, source_head, "CI") if runs is not None else ("unknown", "runs source unavailable"),
+        "policy-label": ("unknown", f"label on PR {labelled}; exact-head binding unknown from label alone" if labelled else "no policy-approved label in snapshot source"),
+        "staging-deploy": _run_evidence(deploy, source_head, "staging") if runs is not None else ("unknown", "runs source unavailable"),
+        "qa-4-views": _run_evidence(qa_run, source_head, "QA") if runs is not None else ("unknown", "runs source unavailable"),
+        "metrics-policy-update": ("unknown", f"metrics rows {len(metrics) if metrics is not None else UNKNOWN}, defects {len(defects) if defects is not None else UNKNOWN}; recording shown, not PASS")})
     return {
+        "gates_acdsp": gates.gate_status(gates_policy, gate_evidence) if gates_policy else None,
         "generated_at": now.isoformat(timespec="seconds"),
         "source_head": source_head or UNKNOWN,
         "source": "stories + metrics.csv + policy/defects.json + AGENTS.md + GitHub CLI helper",
@@ -263,9 +292,9 @@ def fetch_github():
              for i in issues if "pull_request" not in i] if isinstance(issues, list) else None,
             [{"id": r["id"], "name": r["name"], "status": r["status"],
               "conclusion": r["conclusion"], "branch": r["head_branch"],
-              "sha": r["head_sha"][:7], "url": r["html_url"]}
+              "sha": r["head_sha"], "url": r["html_url"]}
              for r in runs.get("workflow_runs", [])] if isinstance(runs, dict) else None,
-            (os.environ.get("GITHUB_SHA") or "")[:7] or None)
+            (os.environ.get("GITHUB_SHA") or "") or None)
     prs, issues, runs = gh_helper("pr-list"), gh_helper("issue-list"), gh_helper("runs", "--per-page", "20")
     if isinstance(prs, list):
         # Helper pr-list truncates sha to 7 chars and omits labels; the
@@ -284,7 +313,7 @@ def fetch_github():
     commits = gh_helper("commits", "--per-page", "1")
     head = None
     if isinstance(commits, list) and commits:
-        head = str(commits[0].get("sha", ""))[:7] or None
+        head = str(commits[0].get("sha", "")) or None  # helper truncates: prefix, not exact
     return prs, issues, runs, head
 
 def main():
@@ -303,10 +332,16 @@ def main():
         guardrails_text = (ROOT / "AGENTS.md").read_text()
     except Exception:
         guardrails_text = None
+    try:
+        gates_policy = json.loads((ROOT / "policy/gates.json").read_text())
+        if gates.validate(gates_policy):
+            gates_policy = None
+    except Exception:
+        gates_policy = None
     prs, issues, runs, head = fetch_github()
     snap = build_snapshot(now=datetime.now(timezone.utc), stories=stories,
                           metrics=metrics, defects=defects, prs=prs, issues=issues,
-                          runs=runs, guardrails_text=guardrails_text, source_head=head)
+                          runs=runs, guardrails_text=guardrails_text, source_head=head, gates_policy=gates_policy)
     out = ROOT / "wp-content/plugins/example-hello-v2/data/factory-status.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(snap, indent=1))

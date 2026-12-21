@@ -181,6 +181,13 @@
    "clause": "availability derives from is_purchasable and is_in_stock, never stock alone; Woo native Product markup corrected in place with rating and review stripped; destination BreadcrumbList and ItemList and home name/url-only Organization and real-search WebSite derived live; JSON_HEX escaping; staging noindex unchanged",
    "test": "tests/test_story67_structured_data.py",
    "marker": "qa structured-data"
+  },
+  {
+   "id": "DEF-028",
+   "name": "ACDSP gate forgery: weakened decide rules, gibberish, copied or hidden (HTML comment/code fence/pre) contract sections, SPEC sections not story-bound, renamed/deleted contracts masked by another changed file, short-prefix stale run PASS and unbound dashboard PASS passed Story 68 builds (security and reviewer FAIL PR 100); repair 3: hidden/template/noscript section, weakened rule text, unknown policy keys, PASS-on-parked-conditions clause, substring workflow-name run matching and stale data-gate-state=pass",
+   "clause": "trust boundary simplified (Story 23 lesson): policy file, contract checker and dashboard snapshot are record-keeping, not proof; dashboard gate status unknown/stale only, never PASS rendered from a builder-editable repo/snapshot file, data-gate-state always unknown; snapshot run record binds exact workflow name and names run id/head/branch as record only; validator rejects unknown top-level/definition/decide keys, scans rule text, PASS clause may not cover unknown/stale/money/live/secrets/big; contracts are plain rendered markdown with no raw HTML tags (any tag fails, no hidden-tag enumeration), comments/fences stripped, changed-contract check NUL-delimited and fails deleted/renamed/non-canonical contracts; proof remains green CI plus reviewer and security verdicts on exact head",
+   "test": "tests/test_story68_acdsp_gates.py",
+   "marker": "unit + CI gates changed; qa gates-acdsp unchanged"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

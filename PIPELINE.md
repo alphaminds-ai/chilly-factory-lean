@@ -10,3 +10,4 @@ Green auto-approve: green CI + reviewer + security PASS exact head
 Exception: money, live, secrets or big decisions are never
 auto-approved; they come to Sohail.
 Metrics: Story 26 recording/reporting only, blocking parked.
+Every gate: Ask Check Decide Save Pick, policy/gates.json (record-keeping, not proof; dashboard gate status unknown/stale only, never PASS from a repo file). ASK question/who/exact head+story; CHECK evidence, unknown unknown, stale does not count; DECIDE PASS/FAIL-repair/PARK-decision/DISCARD-rewrite; SAVE record where with ids, no secrets; PICK next action, named lane, no idle blocked work.
