@@ -52,3 +52,6 @@ Risk: low (render order only, no content change) —
 independent reviewer and security verdicts bound to exact
 head before merge; frontend Done provisional until Sohail
 phone check.
+Policy note: DEF-023 entry in policy/defects.json is the
+mandated same-cycle defect record; policy-approved label
+unlocks that path only and is not a reviewer verdict.
