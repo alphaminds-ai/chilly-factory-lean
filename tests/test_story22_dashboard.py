@@ -16,4 +16,7 @@ class Dashboard(unittest.TestCase):
             self.assertIn(needle, php)
         js = (ROOT/"wp-content/plugins/example-hello-v2/assets/factory-dashboard.js").read_text()
         self.assertIn("data-factory-panel", js)
+        main=(ROOT/"wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
+        self.assertIn("FactoryDashboard.php", main)
+        self.assertIn("STALE", php)
 if __name__ == "__main__": unittest.main()
