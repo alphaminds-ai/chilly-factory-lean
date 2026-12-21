@@ -1280,9 +1280,13 @@ function chilly_support_rate_name( string $ip ): string {
 function chilly_support_rate_count( string $ip ): int {
 	global $wpdb;
 	$name = chilly_support_rate_name( $ip );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	// Check each write before the next query can clear last_error: a failed
+	// write on an existing row must fail closed, not read back a stale count.
+	if ( false === $inserted || '' !== (string) $wpdb->last_error ) { return 6; }
 	// A corrupt stored value goes over the limit, never resets to a free pass.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	if ( false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error ) { return 6; }
 	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 6; }
 	return (int) $value;
@@ -1582,9 +1586,13 @@ function chilly_rate_count( string $bucket, string $identifier ): int {
 	global $wpdb;
 	if ( ! in_array( $bucket, array( 'login', 'loginmail', 'verify', 'verifymail', 'codeattempt' ), true ) ) { return 21; }
 	$name = chilly_rate_name( $bucket, $identifier );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	// Check each write before the next query can clear last_error: a failed
+	// write on an existing row must fail closed, not read back a stale count.
+	if ( false === $inserted || '' !== (string) $wpdb->last_error ) { return 21; }
 	// A corrupt stored value goes over the limit, never resets to a free pass.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 21 END WHERE option_name = %s", $name ) );
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 21 END WHERE option_name = %s", $name ) );
+	if ( false === $updated || 1 !== (int) $updated || '' !== (string) $wpdb->last_error ) { return 21; }
 	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 21; }
 	return (int) $value;
