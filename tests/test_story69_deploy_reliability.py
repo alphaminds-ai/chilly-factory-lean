@@ -30,7 +30,7 @@ class TestStory69(unittest.TestCase):
         deadline = int(re.search(r"SMOKE_DEADLINE_MS = (\d+) \* 60_000", SMOKE).group(1))
         self.assertLess(deadline, step_min)
         self.assertNotIn("i < 240", SMOKE)  # no per-view silent poll loop
-        for token in ("CATALOGUE_WAIT_MS = 120_000", "catalogueWaited",
+        for token in ("CATALOGUE_WAIT_MS = 300_000", "catalogueWaited",
                       "catalogue poll", "Smoke deadline exceeded"):
             self.assertIn(token, SMOKE)
 
