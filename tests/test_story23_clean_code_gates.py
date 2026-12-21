@@ -711,3 +711,27 @@ class DeadAssertRound12(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound13(unittest.TestCase):
+    """FAIL 6f3444f name-anchor tautology."""
+    def test_name_anchor_tautology_fails(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(True)\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        assert 1 == 1\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(False)\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
