@@ -1,0 +1,50 @@
+# Story 64 — Delete account self-service (issue #91)
+Approval: Sohail approved proceeding with ready no-decision items without asking;
+green auto-approve (checks green plus independent reviewer and security PASS on exact
+head = policy label, merge, deploy test2; red/FAIL = repair; money, live, secrets and
+big decisions still come to him). Dry-run ON, live chilly.red parked, test2 only.
+Audit (main c78513a): no account self-deletion exists; no wp_delete_user or
+delete-account code in the plugin or theme. Existing account area is the dashboard
+shortcode on /wallet/, /partner/ and /affiliate/ plus WooCommerce My Account.
+Storage audited: chilly_wallets.balance_cents, chilly_orders, chilly_ledger,
+WooCommerce orders, chilly_markup_percent user meta, authored posts.
+Risk: high (auth and account deletion; security verdict required).
+- requires-1: logged-in customer, reseller or affiliate only, in the existing
+  dashboard and My Account area; administrator, super-admin and any user with
+  manage_options can never delete themselves here and see contact support instead.
+- ensures-1: two-step confirm, type DELETE exactly plus an understanding checkbox,
+  nonce, POST only, server-side auth and role checks; only the current user's own
+  account can be deleted and any user_id input is ignored, never read.
+- ensures-2: honest re-auth: the current email-code session is the sign-in, so no
+  password check is invented or asked for, and the page says so plainly.
+- ensures-3: before deletion, plain warnings cover wallet balance and ledger,
+  orders, and affiliate and reseller records; a non-zero wallet balance or any
+  active record above blocks deletion with a contact-support message, and unknown
+  storage state fails closed as unknown, never deletes. No payment or payout runs.
+- ensures-4: on success the user is deleted with WordPress native wp_delete_user
+  with no reassignment, auth cookies and session and the chilly_ref affiliate
+  cookie are cleared, and the browser redirects home with a plain deleted message;
+  no personal data appears in logs or URLs.
+- invariants-1: dry-run and test2 host gate stay; live is untouched; frontend-only
+  roles still never reach wp-admin except the nonce-checked admin-post handler.
+- forbidden-1: deleting another user, admin self-deletion here, GET deletion,
+  password invention, payment, payout, provisioning, creating or deleting real
+  accounts in QA, using Sohail's account, weakening any gate or baseline.
+- failure-1: wrong confirm, missing checkbox, blocked or unknown records, and a
+  failed wp_delete_user all leave the account in place with a plain message;
+  rollback is reverting this story, which removes the section and handler only.
+| requires-1 | test:tests/test_story64_delete_account.py::test_admin_and_role_blocked |
+| ensures-1 | test:tests/test_story64_delete_account.py::test_confirm_and_own_account_only |
+| ensures-2 | test:tests/test_story64_delete_account.py::test_confirm_and_own_account_only |
+| ensures-3 | test:tests/test_story64_delete_account.py::test_records_block_fail_closed |
+| ensures-4 | test:tests/test_story64_delete_account.py::test_success_path_wiring |
+| invariants-1 | test:tests/test_story64_delete_account.py::test_success_path_wiring |
+| forbidden-1 | test:tests/test_story64_delete_account.py::test_confirm_and_own_account_only |
+| failure-1 | test:tests/test_story64_delete_account.py::test_records_block_fail_closed |
+QA clause: delete-account (qa-uiux/run.mjs), four views mobile/desktop light/dark:
+logged-out /wallet/ and /my-account/ show login and no delete form, overflow 0,
+theme matches, console errors none (existing clause). QA creates and deletes no
+real account and never uses Sohail's account. Policy defects: none found in this
+audit, none added; last verified DEF-025, policy/defects.json untouched.
+Evidence: local checks, PR CI, exact-head verdicts, test2 smoke and QA, phone check.
+Unknown never PASS.
