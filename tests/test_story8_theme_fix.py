@@ -28,12 +28,16 @@ class ThemeFix(unittest.TestCase):
  def test_hero_card_pill_search_css(self):
   css=(T/"style.css").read_text()
   for s in [".chilly-hero-card","border-radius:28px","assets/hero.svg",
-            ".wp-block-search__inside-wrapper",".chilly-tabs .is-active",
+            ".chilly-search-pill",".chilly-tabs .is-active",
             ".chilly-eyebrow",".chilly-chip"]:
    self.assertIn(s,css)
  def test_smoke_compares_computed_styles_and_toggle(self):
   s=(R/"scripts/staging_smoke.mjs").read_text()
   for k in ["chilly-theme-toggle","data-theme","Sample Page","V2 Hello",
-            "getComputedStyle","localStorage"]:
+            "getComputedStyle","localStorage",
+            # Story53 regression: hero pill replaced wp-block search wrapper;
+            # smoke must measure the pill, threshold unchanged (>=28).
+            'g(".chilly-search-pill")',"wrapRadius < 28"]:
    self.assertIn(k,s)
+  self.assertNotIn(".wp-block-search__inside-wrapper",s)
 if __name__=="__main__": unittest.main()

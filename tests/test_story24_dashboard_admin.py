@@ -127,7 +127,7 @@ class Story24(unittest.TestCase):
         self.assertIn('data-stale="1"', html); self.assertIn("STALE", html)
 
     def test_missing_source_keys_never_fresh(self):
-        # DEF-019: a snapshot missing expected source keys is unknown.
+        # DEF-020: a snapshot missing expected source keys is unknown.
         for missing in ("stories", "metrics", "defects", "issues",
                         "guardrails", "source_head"):
             s = snap(); del s["source_status"][missing]
@@ -149,7 +149,7 @@ class Story24(unittest.TestCase):
         self.assertIn('data-stale="1"', html); self.assertIn("future", html.lower())
 
     def test_wrong_type_or_trash_slug_never_ready_or_updated(self):
-        # DEF-020: attachment/post/trash/wrong-slug objects with the
+        # DEF-021: attachment/post/trash/wrong-slug objects with the
         # dashboard slug are not the private dashboard page.
         for bad in ({**PAGE, "post_type": "attachment"},
                     {**PAGE, "post_type": "post"},
@@ -173,7 +173,7 @@ class Story24(unittest.TestCase):
     def test_defects_registered_in_policy(self):
         reg = json.loads((ROOT / "policy/defects.json").read_text())
         by_id = {d["id"]: d for d in reg["defects"]}
-        for did in ("DEF-019", "DEF-020"):
+        for did in ("DEF-020", "DEF-021"):
             self.assertIn(did, by_id)
             self.assertEqual(by_id[did]["test"],
                              "tests/test_story24_dashboard_admin.py")

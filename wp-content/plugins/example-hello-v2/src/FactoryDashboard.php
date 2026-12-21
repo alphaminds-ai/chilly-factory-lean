@@ -35,7 +35,7 @@ function chilly_factory_dashboard_render( ?array $snap, bool $can_manage, int $n
 	}
 	$status = is_array( $snap['source_status'] ?? null ) ? $snap['source_status'] : array();
 	$missing = array();
-	// DEF-019: every expected source key must be present and ok; a
+	// DEF-020: every expected source key must be present and ok; a
 	// missing key is unknown, never fresh (keys mirror snapshot builder).
 	foreach ( array( 'stories', 'metrics', 'defects', 'prs', 'issues', 'runs', 'guardrails', 'source_head' ) as $name ) {
 		if ( ! array_key_exists( $name, $status ) || 'ok' !== (string) $status[ $name ] ) {
@@ -177,7 +177,7 @@ function chilly_factory_dashboard_host_ok(): bool {
 }
 
 
-/** DEF-020: exact dashboard page identity, nothing else counts. */
+/** DEF-021: exact dashboard page identity, nothing else counts. */
 function chilly_factory_dashboard_is_page( mixed $page ): bool {
 	return is_object( $page )
 		&& 'page' === ( $page->post_type ?? '' )
@@ -197,7 +197,7 @@ function chilly_factory_dashboard_page(): void {
 		return;
 	}
 	$page = get_page_by_path( 'factory-dashboard', OBJECT, 'page' );
-	// DEF-020: only an exact page/slug object may be repaired in place.
+	// DEF-021: only an exact page/slug object may be repaired in place.
 	// An attachment/post/trash/wrong-slug object is never updated and
 	// never counts as the dashboard; create the real private page.
 	if ( ! chilly_factory_dashboard_is_page( $page ) || 'trash' === $page->post_status ) {

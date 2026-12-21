@@ -24,7 +24,7 @@ auto-approve OFF, Version 1 paused, live parked.
 - Anonymous visitors shall see no pipeline data and no snapshot file;
   a footer marker shall prove only page state (ready/missing/invalid)
   and shortcode presence, with no counts, status or secrets.
-- Feedback DEF-019/DEF-020 (reviewer/security FAIL at 9f44d20):
+- Feedback DEF-020/DEF-021 (reviewer/security FAIL at 9f44d20):
   all expected source keys (stories, metrics, defects, prs, issues,
   runs, guardrails, source_head) shall be present and ok, source
   head non-empty, and any future snapshot time stale/unknown; only

@@ -78,14 +78,63 @@
       "marker": "qa destination-page + destination-plan-rows"
     },
     {
+      "id": "DEF-013",
+      "name": "hero search dead / no dropdown least price",
+      "clause": "typing search opens destination dropdown with least published price; submit resolves destination",
+      "test": "tests/test_story53_search_header.py",
+      "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
+    },
+    {
+      "id": "DEF-014",
+      "name": "language and currency selectors missing",
+      "clause": "header language+currency persist and change UI/prices",
+      "test": "tests/test_story53_search_header.py",
+      "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
+    },
+    {
+      "id": "DEF-015",
+      "name": "mobile Get eSIM misaligned",
+      "clause": "mobile header Get eSIM in viewport, centred, no overflow",
+      "test": "tests/test_story53_search_header.py",
+      "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
+    },
+    {
+      "id": "DEF-016",
+      "name": "one-day plans had no days quantity or clear total",
+      "clause": "selected one-day plan shows days selector 1-30, breakdown unit x days = total, price per day",
+      "test": "tests/test_story54_days_toggle_cart.py",
+      "marker": "qa days-selector-total"
+    },
+    {
+      "id": "DEF-017",
+      "name": "destination plans had no Unlimited/Fixed filter",
+      "clause": "All/Unlimited/Fixed toggle with live counts filters rows by published plan type, honest zero state",
+      "test": "tests/test_story54_days_toggle_cart.py",
+      "marker": "qa data-type-toggle data-type-toggle-unlimited-live"
+    },
+    {
+      "id": "DEF-018",
+      "name": "cart/checkout path missing for selected plans",
+      "clause": "add to dry-run cart, clear cart page with totals, checkout summary with pay disabled, no payment/provisioning/order",
+      "test": "tests/test_story54_days_toggle_cart.py",
+      "marker": "qa add-to-cart-dryrun cart-clear-total checkout-dryrun-summary cart-clear-empties"
+    },
+    {
       "id": "DEF-019",
+      "name": "unlimited toggle classified by plan name only, daily fair-use plans hidden as fixed",
+      "clause": "unlimited = title says Unlimited or one-day validity with non-empty fair-use meta; one classification drives counts and rows; plain fair-use note near toggle",
+      "test": "tests/test_story55_unlimited_toggle.py",
+      "marker": "qa data-type-toggle-daily-fup-live data-type-toggle-unlimited-live"
+    },
+    {
+      "id": "DEF-020",
       "name": "missing snapshot source keys could render fresh; empty source head and near-future time passed",
       "clause": "all expected source keys present and ok, non-empty source head, future snapshot time stale/unknown never fresh",
       "test": "tests/test_story24_dashboard_admin.py",
       "marker": "data-stale data-source-status"
     },
     {
-      "id": "DEF-020",
+      "id": "DEF-021",
       "name": "attachment/post/trash object with dashboard slug could be treated as private dashboard page",
       "clause": "exact page type, slug, private status and shortcode required; wrong-type/trash slug never ready and never updated",
       "test": "tests/test_story24_dashboard_admin.py",
