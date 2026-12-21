@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "factory"))
 
 GOOD = """# Story 99 example
-Approved: Sohail 2026-12-21 named batch.
+Approved: Sohail 2026-12-21 "named batch" issue #99.
 Risk: standard
 ## Contract
 - visual: mobile/desktop light/dark screenshot baseline compared, diff blocks merge.
@@ -31,6 +31,19 @@ Risk: standard
 - first-pass: recorded in metrics.csv, unknown stays unknown, rework counted.
 Independent reviewer exact head, merge, deploy smoke.
 """
+
+def make_png(width, height, seed=1):
+    """Minimal valid truecolour PNG (real IHDR/IDAT/IEND, correct CRCs)."""
+    import binascii, struct, zlib
+    def chunk(kind, payload):
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", binascii.crc32(kind + payload) & 0xFFFFFFFF))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    row = b"\x00" + bytes([seed % 256, 40, 90]) * width
+    idat = zlib.compress(row * height)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+
 
 DIMS = ["visual", "data", "security", "unknown", "stale", "behavioural"]
 
@@ -118,10 +131,11 @@ class DefectRegistry(unittest.TestCase):
 class ScreenshotGate(unittest.TestCase):
     def _manifest(self, tmp, views):
         files = {}
-        for v in views:
-            data = b"\x89PNG\r\n\x1a\n" + v.encode() * 8
+        for i, v in enumerate(views):
+            w, h = (1280, 800) if v.startswith("desktop") else (390, 844)
+            data = make_png(w, h, seed=i + 1)
             (pathlib.Path(tmp) / f"{v}.png").write_bytes(data)
-            files[v] = {"file": f"{v}.png",
+            files[v] = {"file": f"{v}.png", "width": w, "height": h,
                         "sha256": hashlib.sha256(data).hexdigest()}
         return {"version": 1, "views": files}
 
@@ -180,7 +194,7 @@ class DefectHunterEscapes(unittest.TestCase):
     """Escapes proven by independent defect-hunter FAIL head 5ac28f6."""
     def test_meaningless_contract_fails(self):
         import contract_completeness as cc
-        junk = GOOD.replace("Approved: Sohail 2026-12-21 named batch.",
+        junk = GOOD.replace('Approved: Sohail 2026-12-21 "named batch" issue #99.',
                             "Approved: NOT Sohail, self approved today ok.")
         self.assertTrue(cc.check(junk))
         junk = GOOD.replace("Risk: standard", "Risk: highlight lowest")
@@ -236,3 +250,98 @@ class DefectHunterEscapes(unittest.TestCase):
         self.assertTrue(first_pass.validate([{"story": "s1", "first_pass": "maybe"}]))
         self.assertTrue(first_pass.validate(
             [{"story": "s1", "first_pass": "yes"}, {"story": "s1", "first_pass": "yes"}]))
+
+
+class ClassEscapesRound2(unittest.TestCase):
+    """Class escapes from reviewer/security/defect-hunter FAIL eececf8."""
+
+    def test_fake_png_magic_only_fails_and_dimensions_checked(self):
+        import screenshot_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); files = {}
+            for v in screenshot_gate.VIEWS:
+                data = b"\x89PNG\r\n\x1a\n" + v.encode() * 8
+                (root / f"{v}.png").write_bytes(data)
+                files[v] = {"file": f"{v}.png", "width": 1280, "height": 800,
+                            "sha256": hashlib.sha256(data).hexdigest()}
+            self.assertTrue(screenshot_gate.check({"views": files}, root))
+            # real PNG but manifest lies about dimensions
+            files = {}
+            for i, v in enumerate(screenshot_gate.VIEWS):
+                w, h = (1280, 800) if v.startswith("desktop") else (390, 844)
+                data = make_png(w, h, seed=i + 3)
+                (root / f"{v}.png").write_bytes(data)
+                files[v] = {"file": f"{v}.png", "width": w + 1, "height": h,
+                            "sha256": hashlib.sha256(data).hexdigest()}
+            self.assertTrue(screenshot_gate.check({"views": files}, root))
+
+    def test_ui_story_without_manifest_fails(self):
+        import contract_completeness as cc
+        with tempfile.TemporaryDirectory() as tmp:
+            stories = pathlib.Path(tmp) / "stories"; stories.mkdir()
+            (stories / "STORY-24-ui-thing.md").write_text(GOOD)
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
+            (pathlib.Path(tmp) / "design").mkdir()
+            (pathlib.Path(tmp) / "design/screenshot-manifest.json").write_text("{}")
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 0)
+
+    def test_first_pass_deletion_rename_invented_yes_fail(self):
+        import first_pass
+        base = [{"story": "story-1-a", "first_pass": "no"},
+                {"story": "story-2-b", "first_pass": "yes"}]
+        deleted = [{"story": "story-2-b", "first_pass": "yes"}]
+        self.assertTrue(first_pass.validate(deleted, base=base))
+        renamed = [{"story": "story-1-renamed", "first_pass": "unknown"},
+                   {"story": "story-2-b", "first_pass": "yes"}]
+        self.assertTrue(first_pass.validate(renamed, base=base))
+        invented = base + [{"story": "story-99-fake", "first_pass": "yes"}]
+        self.assertTrue(first_pass.validate(
+            invented, base=base, story_slugs={"story-1-a", "story-2-b"}))
+        self.assertTrue(first_pass.validate(
+            base + [{"story": "story-3-c", "first_pass": "yes"}],
+            base=base, story_slugs={"story-1-a", "story-2-b", "story-3-c"}))
+        ok = base + [{"story": "story-3-c", "first_pass": "unknown"}]
+        self.assertEqual(first_pass.validate(
+            ok, base=base,
+            story_slugs={"story-1-a", "story-2-b", "story-3-c"}), [])
+
+    def test_registry_gutting_traversal_marker_elsewhere_fail(self):
+        import policy_gate
+        base = {"version": 2, "rule": "Every defect gets clause test marker same cycle.",
+                "defects": [{"id": "DEF-001", "name": "real bug",
+                             "clause": "visual fidelity mobile desktop light dark",
+                             "test": "tests/test_story23_clean_code_gates.py",
+                             "marker": "first-pass"}]}
+        gutted = {"version": 2, "rule": "short rule here ok",
+                  "defects": [{"id": "DEF-001", "name": "x",
+                               "clause": "aaaaaaaaaaaaaaaaaaaaaaaaa",
+                               "test": "tests/../AGENTS.md",
+                               "marker": "Gemini lean"}]}
+        self.assertTrue(policy_gate.check(gutted, ROOT, base=base))
+        # marker exists in repo but not in the named test
+        wrong = {"version": 2, "rule": base["rule"],
+                 "defects": [dict(base["defects"][0], marker="data-theme")]}
+        self.assertTrue(policy_gate.check(wrong, ROOT, base=base))
+        self.assertEqual(policy_gate.check(base, ROOT, base=base), [])
+
+    def test_contract_duplicate_gibberish_filename_evasion_fail(self):
+        import contract_completeness as cc
+        dup = GOOD + "\n- visual: N/A because backend only no surface at all here.\n"
+        self.assertTrue(any("duplicate" in e for e in cc.check(dup)))
+        gib = GOOD
+        for dim in DIMS:
+            import re as _re
+            gib = _re.sub(rf"^- {dim}:.*$",
+                          f"- {dim}: zxqw vbnm kjhg fdsa poiuy trewq lkjhg",
+                          gib, flags=_re.M)
+        self.assertTrue(cc.check(gib))
+        no_ref = GOOD.replace('Approved: Sohail 2026-12-21 "named batch" issue #99.',
+                              "Approved: Sohail trust me builder typed this line.")
+        self.assertTrue(cc.check(no_ref))
+        with tempfile.TemporaryDirectory() as tmp:
+            stories = pathlib.Path(tmp) / "stories"; stories.mkdir()
+            (stories / "STORY-24.md").write_text(GOOD)
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
+            (stories / "STORY-24.md").unlink()
+            (stories / "story25-sneaky.md").write_text(GOOD)
+            self.assertEqual(cc.main(["--stories-dir", str(stories)]), 1)
