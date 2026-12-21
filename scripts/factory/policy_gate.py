@@ -138,6 +138,7 @@ def _executed_lines(test_path):
         "    bad={t.id() for t,_ in result.failures+result.errors}\n"
         "    bad|={t.id() for t,_ in result.skipped}\n"
         "    bad|={t.id() for t,_ in result.expectedFailures}\n"
+        "    bad|={t.id() for t in result.unexpectedSuccesses}\n"
         "    lines=sorted({ln for tid,ls in state['lines'].items() if tid not in bad for ln in ls})\n"
         "    ok=result.testsRun>0\n"
         "except Exception:\n"
@@ -211,19 +212,30 @@ def _marker_live(marker, test_path):
         return (node.value if isinstance(node, ast.Constant)
                 and isinstance(node.value, str) else None)
 
+    def falsifiable(node):
+        """Assertion must reference a non-constant value."""
+        exprs = []
+        if isinstance(node, ast.Assert):
+            exprs = [node.test]
+        elif isinstance(node, ast.Call):
+            exprs = list(node.args[:2])
+        return any(isinstance(n, (ast.Name, ast.Attribute, ast.Subscript))
+                   and not (isinstance(n, ast.Name)
+                            and n.id in ("True", "False", "None"))
+                   for e in exprs for n in ast.walk(e))
+
     candidates = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
                              ast.ClassDef)) and marker in node.name:
             for sub in ast.walk(node):
-                if isinstance(sub, ast.Assert) and not isinstance(
-                        sub.test, ast.Constant):
+                if isinstance(sub, ast.Assert) and falsifiable(sub):
                     candidates.add(sub.lineno)
                 if isinstance(sub, ast.Call):
                     fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
                              else sub.func.id if isinstance(sub.func, ast.Name)
                              else "")
-                    if fname.startswith("assert"):
+                    if fname.startswith("assert") and falsifiable(sub):
                         candidates.add(sub.lineno)
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
@@ -260,12 +272,12 @@ def _marker_live(marker, test_path):
                    and marker in n.value for n in ast.walk(node.iter)):
                 def _is_assert(n):
                     if isinstance(n, ast.Assert):
-                        return not isinstance(n.test, ast.Constant)
+                        return falsifiable(n)
                     if isinstance(n, ast.Call):
                         f = (n.func.attr if isinstance(n.func, ast.Attribute)
                              else n.func.id if isinstance(n.func, ast.Name)
                              else "")
-                        return f.startswith("assert")
+                        return f.startswith("assert") and falsifiable(n)
                     return False
                 if any(_is_assert(n) for n in ast.walk(node)) \
                         and not swallowed(node):
@@ -355,7 +367,13 @@ def _mutation_breaks(marker, test_path, text):
     if mutated == text:
         return False
     with tempfile.TemporaryDirectory() as tmp:
-        copy = pathlib.Path(tmp) / test_path.name
+        tests_dir = pathlib.Path(tmp) / "tests"
+        tests_dir.mkdir()
+        for sibling in test_path.parent.glob("*.py"):
+            if sibling.name != test_path.name:
+                (tests_dir / sibling.name).write_bytes(
+                    sibling.read_bytes()[:1024 * 1024])
+        copy = tests_dir / test_path.name
         copy.write_text(mutated)
         runner = (
             "import sys,unittest,importlib.util\n"
