@@ -176,6 +176,32 @@ for (const view of views) {
       rec(`${label}-render`, view.name, ok, `status=${r.status()} url=${d.url} user=${d.userField} pass=${d.passField} marker=${JSON.stringify(d.marker)} overflow=${d.overflow}`);
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
     }
+    // Story 19 parity: footer/support/legal/chatbot/SEO, coming-soon absent.
+    r = await go("/");
+    const parity = await page.evaluate(() => ({
+      text: document.body.innerText,
+      footerLinks: [...document.querySelectorAll(".chilly-footer a")].map(a => a.getAttribute("href")),
+      marker: document.querySelector("[data-parity]")?.dataset || null,
+      desc: document.querySelector('meta[name="description"]')?.content || "",
+      robots: document.querySelector('meta[name="robots"]')?.content || "",
+      chatBtn: !!document.querySelector(".chilly-chat-btn"),
+    }));
+    rec("footer-links", view.name, ["/shop/","/support/","/privacy-policy/","/terms/","/refund-policy/","/my-account/"].every(h => parity.footerLinks.includes(h)), parity.footerLinks.join(","));
+    rec("coming-soon-absent", view.name, !/Great things are on the horizon|Something big is brewing/.test(parity.text) && parity.marker?.comingSoon === "off", JSON.stringify(parity.marker));
+    rec("seo-meta", view.name, parity.desc.length > 20 && /noindex/.test(parity.robots), `desc=${parity.desc.slice(0,60)} robots=${parity.robots}`);
+    await page.click(".chilly-chat-btn");
+    await page.fill(".chilly-chat-input", "refund please");
+    await page.click(".chilly-chat-form button[type=submit]");
+    await page.waitForTimeout(300);
+    const chat = await page.evaluate(() => ({ open: !document.querySelector(".chilly-chat-panel")?.hidden, text: document.querySelector(".chilly-chat-log")?.innerText || "" }));
+    rec("chatbot", view.name, parity.chatBtn && chat.open && /refund policy/i.test(chat.text), chat.text.slice(0,120));
+    await page.keyboard.press("Escape");
+    for (const [label,path,re] of [["support-page","/support/",/support/i],["privacy-page","/privacy-policy/",/privacy/i],["terms-page","/terms/",/terms/i],["refund-page","/refund-policy/",/refund/i]]) {
+      r = await go(path);
+      const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, form: !!document.querySelector("form") }));
+      rec(label, view.name, r.status() < 400 && re.test(d.text) && d.overflow <= 1 && (label !== "support-page" || d.form), `status=${r.status()} overflow=${d.overflow} form=${d.form}`);
+      await page.screenshot({ path: `${OUT}screenshots/${view.name}-${label}.png` });
+    }
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
