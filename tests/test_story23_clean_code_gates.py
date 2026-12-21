@@ -735,3 +735,29 @@ class DeadAssertRound13(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound14(unittest.TestCase):
+    """FAIL 4bf635f dummy name / constant-fold / gc trace."""
+    def test_dummy_name_and_constant_fold_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "live_marker_xyz"
+        bodies = [
+            f"def {marker}(): pass\nimport unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_x(self):\n        assert '{marker}' in 'x {marker} y'\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_{marker}(self): self.assertTrue(len('x'))\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_{marker}(self):\n        x = 1\n        self.assertEqual(x, 1)\n",
+            "import unittest\nclass T(unittest.TestCase):\n"
+            f"    def test_{marker}(self): self.assertTrue(bool(1))\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
