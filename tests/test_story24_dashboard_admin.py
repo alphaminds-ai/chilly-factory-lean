@@ -124,7 +124,7 @@ PAGE = {"ID": 7, "post_type": "page", "post_name": "factory-dashboard",
 def snap(stages=5, generated="2026-12-21T04:30:00+00:00", status="ok"):
     return {"generated_at": generated, "source_head": "abc1234", "source": "test",
             "source_status": {k: "ok" for k in ("stories","metrics","defects","prs",
-            "issues","runs","guardrails","source_head")} | {"prs": status},
+            "issues","runs","guardrails","source_head","gates")} | {"prs": status},
             "stages": [{"id": f"s{i}", "name": f"Stage {i}", "rule": "r",
                         "activities": [], "blockers": [], "trace": ["t"]}
                        for i in range(stages)],
