@@ -168,7 +168,7 @@ function chilly_lean_destination(): string {
 				. esc_html( is_string( $val ) && '' !== $val ? $val : __( 'not provided by supplier', 'chilly-lean' ) ) . '</span>';
 		}
 		$rows .= '<label class="chilly-plan-row"><input type="radio" name="chilly-plan" value="'
-			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '"'
+			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '"'
 			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
 			. esc_html( get_the_title( $product ) ) . '</strong><span class="chilly-plan-fine">' . $fine
 			. '</span></span><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span></label>';
