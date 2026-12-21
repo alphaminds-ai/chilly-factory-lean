@@ -23,9 +23,11 @@ def png_dimensions(data):
     chunk CRC must verify, IHDR first, IDAT must zlib-decompress to
     exactly height scanlines, IEND must terminate the file.
     """
+    if len(data) > 10 * 1024 * 1024:
+        return None  # screenshot file cap; decompression-bomb guard
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return None
-    pos, dims, idat, seen_iend = 8, None, b"", False
+    pos, dims, idat, seen_iend, seen_plte = 8, None, b"", False, False
     while pos + 8 <= len(data):
         (length,) = struct.unpack(">I", data[pos:pos + 4])
         kind, payload = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
@@ -37,12 +39,17 @@ def png_dimensions(data):
         if dims is None and kind != b"IHDR":
             return None
         if kind == b"IHDR":
-            if length != 13:
-                return None
-            w, h, depth, colour = struct.unpack(">IIBB", payload[:10])
-            if w < 300 or h < 200 or depth not in (8, 16):
+            if length != 13 or dims is not None:
+                return None  # duplicate IHDR
+            w, h, depth, colour, comp, filt, inter = struct.unpack(
+                ">IIBBBBB", payload)
+            if not (300 <= w <= 4096 and 200 <= h <= 8192):
+                return None  # dimension caps before any decompression
+            if depth not in (8, 16) or comp != 0 or filt != 0 or inter != 0:
                 return None
             dims = (w, h, depth, colour)
+        elif kind == b"PLTE":
+            seen_plte = True
         elif kind == b"IDAT":
             idat += payload
         elif kind == b"IEND":
@@ -53,14 +60,20 @@ def png_dimensions(data):
         return None
     w, h, depth, colour = dims
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
-    if channels is None:
+    if channels is None or (colour == 3 and not seen_plte):
+        return None
+    expected = h * (1 + w * channels * depth // 8)
+    if expected > 64 * 1024 * 1024:
         return None
     try:
-        raw = zlib.decompress(idat)
+        raw = zlib.decompressobj().decompress(idat, expected + 1)
     except zlib.error:
         return None
-    if len(raw) != h * (1 + w * channels * depth // 8):
+    if len(raw) != expected:
         return None
+    stride = 1 + w * channels * depth // 8
+    if any(raw[i * stride] > 4 for i in range(h)):
+        return None  # scanline filter bytes must be 0-4
     return (w, h)
 
 VIEWS = ("desktop-light", "desktop-dark", "mobile-light", "mobile-dark")
