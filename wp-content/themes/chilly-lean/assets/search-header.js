@@ -118,5 +118,42 @@
       if (I18N[s.value]) { language = s.value; store("chilly-language", language); applyLanguage(); }
     });
   });
+  /* Story 56: destination list filter/sort. Reorders and narrows the
+     existing live rows in place; never navigates (hero search does). */
+  document.querySelectorAll(".chilly-dest-wrap").forEach(function (wrap) {
+    var list = wrap.querySelector(".chilly-dest-list");
+    var filter = wrap.querySelector(".chilly-dest-filter");
+    var sort = wrap.querySelector(".chilly-dest-sort");
+    var status = wrap.querySelector(".chilly-dest-status");
+    var empty = wrap.querySelector(".chilly-dest-empty");
+    if (!list || !filter || !sort) return;
+    var rows = Array.prototype.slice.call(list.querySelectorAll("li[data-dest-name]"));
+    function nameOf(li) { return li.getAttribute("data-dest-name") || ""; }
+    function priceOf(li) {
+      var v = parseFloat(li.getAttribute("data-dest-min-price-usd"));
+      return isFinite(v) ? v : Infinity; // no live price sorts last
+    }
+    function plansOf(li) { return parseInt(li.getAttribute("data-dest-plans"), 10) || 0; }
+    function apply() {
+      var byName = function (a, b) { return nameOf(a).localeCompare(nameOf(b)); };
+      var cmp = sort.value === "price"
+        ? function (a, b) { return priceOf(a) - priceOf(b) || byName(a, b); }
+        : sort.value === "plans"
+          ? function (a, b) { return plansOf(b) - plansOf(a) || byName(a, b); }
+          : byName;
+      rows.slice().sort(cmp).forEach(function (li) { list.appendChild(li); });
+      var q = filter.value.trim().toLowerCase(), shown = 0;
+      rows.forEach(function (li) {
+        li.hidden = !!q && nameOf(li).toLowerCase().indexOf(q) === -1;
+        if (!li.hidden) shown++;
+      });
+      if (empty) empty.hidden = shown !== 0;
+      if (status) status.textContent = (status.getAttribute("data-status-template") || "%1$s of %2$s destinations")
+        .replace("%1$s", String(shown)).replace("%2$s", String(rows.length));
+    }
+    filter.addEventListener("input", apply);
+    sort.addEventListener("change", apply);
+  });
+
   applyCurrency(); applyLanguage();
 })();

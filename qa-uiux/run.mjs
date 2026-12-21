@@ -60,6 +60,39 @@ for (const view of views) {
     if (!firstProduct && home.productLinks.length) firstProduct = home.productLinks[0];
     if (!firstCategory && home.catLinks.length) firstCategory = home.catLinks[0];
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-home.png` });
+    // STORY 56: destination sort (name/price/plans) + in-list filter
+    const destRows = () => page.evaluate(() => [...document.querySelectorAll(".chilly-dest-list li[data-dest-name]")]
+      .filter(li => !li.hidden).map(li => ({ name: li.dataset.destName,
+        plans: Number(li.dataset.destPlans), price: li.dataset.destMinPriceUsd === "" ? null : Number(li.dataset.destMinPriceUsd) })));
+    const sortedBy = (rows, key, dir) => rows.every((r, i) => i === 0 || dir * (key(rows[i - 1]) - key(r)) <= 0
+      || (key(rows[i - 1]) === key(r) && rows[i - 1].name.localeCompare(r.name) <= 0));
+    await page.selectOption(".chilly-dest-sort", "price"); await page.waitForTimeout(200);
+    const byPrice = await destRows();
+    await page.selectOption(".chilly-dest-sort", "plans"); await page.waitForTimeout(200);
+    const byPlans = await destRows();
+    await page.selectOption(".chilly-dest-sort", "name"); await page.waitForTimeout(200);
+    const byName = await destRows();
+    await page.fill(".chilly-dest-filter", "Japan"); await page.waitForTimeout(200);
+    const filtered = await destRows();
+    await page.fill(".chilly-dest-filter", "zzzz-no-match"); await page.waitForTimeout(200);
+    const noMatch = await page.evaluate(() => ({ rows: [...document.querySelectorAll(".chilly-dest-list li")].filter(li => !li.hidden).length,
+      empty: !document.querySelector(".chilly-dest-empty")?.hidden,
+      status: document.querySelector(".chilly-dest-status")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      heights: [".chilly-dest-filter", ".chilly-dest-sort"].map(s => document.querySelector(s)?.getBoundingClientRect().height || 0),
+      labels: [".chilly-dest-filter", ".chilly-dest-sort"].every(s => !!document.querySelector(`label[for="${document.querySelector(s)?.id}"]`)) }));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination-sort-filter.png` });
+    await page.fill(".chilly-dest-filter", ""); await page.waitForTimeout(200);
+    const restored = await destRows();
+    rec("data-destination-sort-filter-live", view.name,
+      byPrice.length >= 50 && sortedBy(byPrice.filter(r => r.price !== null), r => r.price, 1)
+      && sortedBy(byPlans, r => r.plans, -1)
+      && byName.every((r, i) => i === 0 || byName[i - 1].name.localeCompare(r.name) <= 0)
+      && filtered.length >= 1 && filtered.every(r => /japan/i.test(r.name))
+      && noMatch.rows === 0 && noMatch.empty && /^0 of \d+ destinations$/.test(noMatch.status)
+      && noMatch.overflow <= 1 && noMatch.labels && noMatch.heights.every(h => h >= 48)
+      && restored.length === byName.length,
+      `price0=${byPrice[0]?.name}:${byPrice[0]?.price} plans0=${byPlans[0]?.name}:${byPlans[0]?.plans} filtered=${filtered.length} status=${noMatch.status} restored=${restored.length}/${byName.length}`);
     // STORY 53: type in hero search, dropdown least price, header controls
     await page.click(".chilly-search-input");
     await page.fill(".chilly-search-input", "Japan");

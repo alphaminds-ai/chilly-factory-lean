@@ -89,13 +89,52 @@ function chilly_lean_destinations(): string {
 	if ( is_wp_error( $terms ) || array() === $terms ) {
 		return $empty;
 	}
+	// Story 56: live plan count + least price per destination from
+	// the Story 53 index; a destination absent from it gets no meta.
+	$index = array();
+	foreach ( chilly_lean_destination_index() as $dest ) {
+		$index[ strtolower( $dest['name'] ) ] = $dest;
+	}
 	$items = '';
 	foreach ( $terms as $term ) {
-		$link   = get_term_link( $term );
-		$items .= '<li><a href="' . esc_url( is_wp_error( $link ) ? '#' : $link ) . '">'
-			. '<span>' . esc_html( $term->name ) . '</span><span aria-hidden="true">&rsaquo;</span></a></li>';
+		$link  = get_term_link( $term );
+		$dest  = $index[ strtolower( $term->name ) ] ?? null;
+		$plans = null !== $dest ? (int) $dest['plans'] : 0;
+		$price = null !== $dest ? (string) (float) $dest['minPriceUsd'] : '';
+		$meta  = null === $dest ? '' : '<span class="chilly-dest-meta">'
+			. esc_html( $plans . ' ' . ( 1 === $plans ? __( 'plan', 'chilly-lean' ) : __( 'plans', 'chilly-lean' ) ) )
+			. ' &middot; ' . esc_html__( 'from', 'chilly-lean' )
+			. ' <span data-chilly-price-usd="' . esc_attr( $price ) . '">USD '
+			. esc_html( number_format( (float) $price, 2 ) ) . '</span></span>';
+		$items .= '<li data-dest-name="' . esc_attr( $term->name )
+			. '" data-dest-plans="' . esc_attr( (string) $plans )
+			. '" data-dest-min-price-usd="' . esc_attr( $price ) . '"><a href="'
+			. esc_url( is_wp_error( $link ) ? '#' : $link ) . '"><span class="chilly-dest-name">'
+			. esc_html( $term->name ) . '</span>' . $meta
+			. '<span aria-hidden="true">&rsaquo;</span></a></li>';
 	}
-	return '<ul class="chilly-dest-list">' . $items . '</ul>';
+	static $n = 0;
+	++$n;
+	$total    = count( $terms );
+	$controls = '<div class="chilly-dest-controls" data-destination-sort-filter="live">'
+		. '<label for="chilly-dest-filter-' . $n . '">' . esc_html__( 'Filter destinations', 'chilly-lean' )
+		. '<input id="chilly-dest-filter-' . $n . '" class="chilly-dest-filter" type="search" '
+		. 'placeholder="' . esc_attr__( 'Type a destination name', 'chilly-lean' )
+		. '" autocomplete="off" maxlength="80" /></label>'
+		. '<label for="chilly-dest-sort-' . $n . '">' . esc_html__( 'Sort destinations', 'chilly-lean' )
+		. '<select id="chilly-dest-sort-' . $n . '" class="chilly-dest-sort">'
+		. '<option value="name">' . esc_html__( 'Name A-Z', 'chilly-lean' ) . '</option>'
+		. '<option value="price">' . esc_html__( 'Lowest price first', 'chilly-lean' ) . '</option>'
+		. '<option value="plans">' . esc_html__( 'Most plans first', 'chilly-lean' ) . '</option>'
+		. '</select></label>'
+		. '<p class="chilly-dest-status" role="status" aria-live="polite" data-status-template="'
+		. esc_attr__( '%1$s of %2$s destinations', 'chilly-lean' ) . '">'
+		. esc_html( sprintf( __( '%1$s of %2$s destinations', 'chilly-lean' ), $total, $total ) ) . '</p></div>';
+	return '<div class="chilly-dest-wrap">' . $controls
+		. '<ul class="chilly-dest-list">' . $items . '</ul>'
+		. '<p class="chilly-dest-empty chilly-empty" hidden>'
+		. esc_html__( 'No destinations match your filter. Clear the filter to see every destination.', 'chilly-lean' )
+		. '</p></div>';
 }
 add_shortcode( 'chilly_destinations', 'chilly_lean_destinations' );
 
