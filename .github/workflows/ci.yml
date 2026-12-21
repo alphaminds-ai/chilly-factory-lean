@@ -57,6 +57,13 @@ jobs:
           assert not vg.check(ok[:1], head="h", builder_lane="b1", high=True)[0]
           print("verdict gate fail-closed OK")
           PYEOF
+      - name: Clean-code gates (contract completeness + first-pass)
+        run: |
+          for s in stories/STORY-2[3-9]*.md stories/STORY-[3-9][0-9]*.md; do
+            if [ -e "$s" ]; then python3 scripts/factory/contract_completeness.py "$s"; fi
+          done
+          python3 scripts/factory/policy_gate.py
+          python3 scripts/factory/first_pass.py metrics.csv
       - name: Unit tests
         run: python3 tests/run.py
       - name: PHPStan
