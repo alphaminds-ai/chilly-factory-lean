@@ -167,6 +167,13 @@
    "clause": "QA distinguishes a missing chillyConsent function (missing, fails) from a null no-choice-yet result (consent0.choice === null strict); days/travellers stepper bounds 30/10 and the shared Math.max(1, Math.min(max, n)) clamp are asserted as the behaviour contract, never a dead literal marker; a gate failure does not hide later unit-test failures",
    "test": "tests/test_story54_days_toggle_cart.py",
    "marker": "qa cookie-consent"
+  },
+  {
+   "id": "DEF-026",
+   "name": "support rate-counter rows in wp_options never expired; the name hid the hour bucket in a hash and the value was only a count, so one row per IP per hour accumulated forever",
+   "clause": "counter name carries readable UTC hour bucket with IP hashed; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format and corrupt rows under the prefix in bounded batches of 100; current and previous buckets kept; 5 per hour limit unchanged; unknown or corrupt storage fails closed",
+   "test": "tests/test_story66_support_rate_expiry.py",
+   "marker": "unit only, no visible surface; existing support QA clause unchanged"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
