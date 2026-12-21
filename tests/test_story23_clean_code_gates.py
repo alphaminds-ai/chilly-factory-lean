@@ -496,3 +496,15 @@ class MarkerAnchor(unittest.TestCase):
     def test_first_pass_marker_anchor(self):
         contract = (ROOT / "stories/STORY-23-clean-code-gates.md").read_text()
         self.assertIn("first-pass", contract)
+
+
+class MetricsSlugRename(unittest.TestCase):
+    def test_slug_correction_policy_only(self):
+        import first_pass
+        base = [{"story": "story-19-parity-footer-support", "first_pass": "no"}]
+        now = [{"story": "story-19-parity-defect-footer-support",
+                "first_pass": "no"}]
+        slugs = {"story-19-parity-defect-footer-support"}
+        self.assertTrue(first_pass.validate(now, base=base, story_slugs=slugs))
+        self.assertEqual(first_pass.validate(
+            now, base=base, story_slugs=slugs, policy_approved=True), [])
