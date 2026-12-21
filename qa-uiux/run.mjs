@@ -660,6 +660,25 @@ for (const view of views) {
       && help3.overflow <= 1,
       JSON.stringify({ help0, help1, help2, help3 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
+    // STORY 65: delete-account request, logged out only. Never submit
+    // with a real account, never create an account; logged-in form
+    // markers are asserted in unit tests.
+    r = await go("/my-account/");
+    const delReq = await page.evaluate(() => ({
+      text: document.body.innerText.slice(0, 4000),
+      section: !!document.querySelector("[data-delete-request]"),
+      form: !!document.querySelector('[data-delete-request="form"]'),
+      confirm: document.querySelectorAll('input[name="delete_confirm"], input[name="delete_understand"]').length,
+      userField: !!document.querySelector('input[name="username"], input#username'),
+      passField: !!document.querySelector('input[type="password"]'),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("delete-request-logged-out", view.name, r.status() < 400 && /login/i.test(delReq.text)
+      && !delReq.section && !delReq.form && delReq.confirm === 0
+      && delReq.userField && delReq.passField
+      && delReq.overflow <= 1 && delReq.theme === view.scheme,
+      JSON.stringify({ ...delReq, text: delReq.text.slice(0, 120) }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-delete-request-logged-out.png` });
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {

@@ -1199,3 +1199,122 @@ function chilly_login_marker(): void {
 	echo '<p data-login="1" data-social="coming-soon" data-dashboard-pages="4" hidden>login</p>';
 }
 add_action( 'wp_footer', 'chilly_login_marker', 32 );
+
+/**
+ * Story 65: delete-account request (not instant deletion).
+ * Story 64 self-service deletion was discarded: no check-then-delete race
+ * guarantee exists against external writers. This only records a request
+ * as a private support ticket in the existing ticket storage for support
+ * to verify and act on. Nothing is deleted here.
+ */
+
+/**
+ * Pure decision: exact confirm, role subset, duplicate, rate.
+ *
+ * @param string[] $roles Current user roles.
+ */
+function chilly_delete_request_decision( bool $logged_in, array $roles, bool $can_manage, mixed $confirm, mixed $understand, bool $already, bool $rate_ok ): string {
+	if ( ! $logged_in ) { return 'logged-out'; }
+	$allowed = array( 'customer', 'chilly_reseller', 'chilly_affiliate' );
+	if ( $can_manage || array() === $roles || array() !== array_diff( $roles, $allowed ) ) { return 'contact-support'; }
+	if ( $already ) { return 'already-requested'; }
+	if ( 'DELETE REQUEST' !== $confirm || '1' !== $understand ) { return 'bad-confirm'; }
+	if ( ! $rate_ok ) { return 'rate-limited'; }
+	return 'create';
+}
+
+/** Claim row name for one pending request per user (id only, no email). */
+function chilly_delete_request_claim_name( int $user_id ): string {
+	return 'chilly_delete_request_' . $user_id;
+}
+
+/** True when a claim row exists; null when storage state is unknown. */
+function chilly_delete_request_already( int $user_id ): ?bool {
+	global $wpdb;
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", chilly_delete_request_claim_name( $user_id ) ) );
+	if ( '' !== (string) $wpdb->last_error ) { return null; }
+	return null !== $value;
+}
+
+/** Reuse the existing support rate counter: same bucket, 5 per hour. */
+function chilly_delete_request_rate_count( string $ip ): int {
+	global $wpdb;
+	$name = 'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) );
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s", $name ) );
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+}
+
+/** My Account section: request form, already message, or contact support. */
+function chilly_delete_request_section(): void {
+	if ( ! chilly_catalogue_host_ok() || ! is_user_logged_in() ) { return; }
+	$user = wp_get_current_user();
+	$already = chilly_delete_request_already( $user->ID );
+	$decision = chilly_delete_request_decision( true, $user->roles, current_user_can( 'manage_options' ), 'DELETE REQUEST', '1', true === $already, true );
+	$state = isset( $_GET['delete_request'] ) ? sanitize_text_field( wp_unslash( $_GET['delete_request'] ) ) : '';
+	$marker = 'create' === $decision && null !== $already ? 'form' : ( 'create' === $decision ? 'already-requested' : $decision );
+	echo '<section class="chilly-card chilly-delete-request" data-delete-request="' . esc_attr( $marker ) . '"><h2>' . esc_html__( 'Delete your account', 'chilly-lean' ) . '</h2>';
+	if ( 'contact-support' === $decision ) {
+		echo '<p>' . esc_html__( 'Account deletion for this account is handled by support. Please contact support and they will help you.', 'chilly-lean' ) . '</p>'
+			. '<p><a class="chilly-delete-request-link" href="' . esc_url( home_url( '/support/' ) ) . '">' . esc_html__( 'Contact support', 'chilly-lean' ) . '</a></p></section>';
+		return;
+	}
+	echo '<p>' . esc_html__( 'Your account is not deleted instantly when you send this request. Support will first check who you are and check your records, wallet and orders. Support will then delete the account or explain what is stopping it. Support will reply to you; we do not promise a time here.', 'chilly-lean' ) . '</p>';
+	if ( 'received' === $state ) { echo '<p role="status">' . esc_html__( 'Request received. Your account is still open. Support will reply to you.', 'chilly-lean' ) . '</p>'; }
+	if ( 'rejected' === $state ) { echo '<p role="alert">' . esc_html__( 'Request not accepted. Check the form and try again later. Nothing was deleted.', 'chilly-lean' ) . '</p>'; }
+	if ( 'already-requested' === $decision || 'already' === $state || null === $already ) {
+		echo '<p role="status">' . esc_html__( 'You have already requested account deletion, so no new request was created. Your account is still open until support replies. If you need help with that request, contact support.', 'chilly-lean' ) . '</p>'
+			. '<p><a class="chilly-delete-request-link" href="' . esc_url( home_url( '/support/' ) ) . '">' . esc_html__( 'Contact support', 'chilly-lean' ) . '</a></p></section>';
+		return;
+	}
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_delete_request', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_delete_request" />'
+		. '<label>' . esc_html__( 'Type DELETE REQUEST to confirm', 'chilly-lean' ) . ' <input type="text" name="delete_confirm" required maxlength="32" autocomplete="off" /></label>'
+		. '<label class="chilly-delete-request-check"><input type="checkbox" name="delete_understand" value="1" required /> '
+		. esc_html__( 'I understand support must check my account first, and my account stays open until support replies.', 'chilly-lean' ) . '</label>'
+		. '<button type="submit">' . esc_html__( 'Request account deletion', 'chilly-lean' ) . '</button></form></section>';
+}
+add_action( 'woocommerce_account_dashboard', 'chilly_delete_request_section', 20 );
+
+/** Record one pending delete-account support ticket; deletes nothing. */
+function chilly_delete_request_submit(): void {
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+	if ( 'POST' !== $method ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
+	check_admin_referer( 'chilly_delete_request' );
+	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
+	$user = wp_get_current_user();
+	$confirm = isset( $_POST['delete_confirm'] ) && is_string( $_POST['delete_confirm'] ) ? wp_unslash( $_POST['delete_confirm'] ) : null;
+	$understand = isset( $_POST['delete_understand'] ) && is_string( $_POST['delete_understand'] ) ? wp_unslash( $_POST['delete_understand'] ) : null;
+	$already = $user->ID > 0 ? chilly_delete_request_already( $user->ID ) : false;
+	if ( null === $already ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
+	$decision = chilly_delete_request_decision( $user->ID > 0, $user->roles, current_user_can( 'manage_options' ), $confirm, $understand, $already, true );
+	if ( 'create' === $decision ) {
+		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+		$decision = chilly_delete_request_decision( true, $user->roles, false, $confirm, $understand, false, chilly_delete_request_rate_count( $ip ) <= 5 );
+	}
+	if ( 'already-requested' === $decision ) { wp_safe_redirect( home_url( '/my-account/?delete_request=already' ) ); exit; }
+	if ( 'create' !== $decision ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
+	global $wpdb;
+	$claim_name = chilly_delete_request_claim_name( $user->ID );
+	$claim_value = wp_unique_id( 'claim-' );
+	$claimed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $claim_name, $claim_value ) );
+	if ( false === $claimed || '' !== (string) $wpdb->last_error ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
+	if ( 1 !== (int) $claimed ) { wp_safe_redirect( home_url( '/my-account/?delete_request=already' ) ); exit; }
+	$ticket_id = wp_insert_post( array(
+		'post_type' => 'post', 'post_status' => 'private', 'post_author' => $user->ID,
+		'post_title' => 'Support ticket: Delete account request',
+		'post_content' => "Delete account request. Support to verify identity, records, wallet and orders, then delete or explain the block.\n\nCategory: delete-account\nUser ID: " . $user->ID . "\nContact: " . $user->user_email,
+	), true );
+	if ( is_wp_error( $ticket_id ) ) {
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $claim_name, $claim_value ) );
+		wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit;
+	}
+	add_post_meta( (int) $ticket_id, '_chilly_ticket_category', 'delete-account', true );
+	add_post_meta( (int) $ticket_id, '_chilly_ticket_status', 'pending', true );
+	add_post_meta( (int) $ticket_id, '_chilly_ticket_user_id', $user->ID, true );
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", (string) $ticket_id, $claim_name, $claim_value ) );
+	wp_safe_redirect( home_url( '/my-account/?delete_request=received' ) );
+	exit;
+}
+add_action( 'admin_post_chilly_delete_request', 'chilly_delete_request_submit' );
