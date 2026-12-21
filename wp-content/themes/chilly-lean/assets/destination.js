@@ -47,6 +47,17 @@
     function render() {
       var r = checked();
       if (!r || !out) return;
+      var addBtn0 = form.querySelector(".chilly-add-to-cart");
+      if (r.closest(".chilly-plan-row").hidden) {
+        // Zero-result filter: no invisible plan can be added.
+        out.textContent = "—";
+        out.removeAttribute("data-chilly-price-usd");
+        if (breakdown) breakdown.textContent = "";
+        if (selector) selector.hidden = true;
+        if (addBtn0) addBtn0.disabled = true;
+        return;
+      }
+      if (addBtn0) addBtn0.disabled = false;
       var unit = parseFloat(r.getAttribute("data-price-usd"));
       if (!isFinite(unit)) { out.textContent = r.getAttribute("data-price-label") || ""; return; }
       var oneDay = r.getAttribute("data-one-day") === "1";
@@ -101,7 +112,7 @@
     var addBtn = form.querySelector(".chilly-add-to-cart");
     if (addBtn) addBtn.addEventListener("click", function () {
       var r = checked();
-      if (!r) return;
+      if (!r || r.closest(".chilly-plan-row").hidden) return;
       var unit = parseFloat(r.getAttribute("data-price-usd")) || 0;
       var d = r.getAttribute("data-one-day") === "1" ? days() : 1;
       var items = loadCart().filter(function (i) { return i.id !== r.value; });
