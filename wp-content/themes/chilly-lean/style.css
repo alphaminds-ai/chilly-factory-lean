@@ -358,3 +358,10 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-install-list{display:grid;gap:10px;margin:0;padding-left:24px;color:var(--chilly-muted);line-height:1.6;overflow-wrap:anywhere}
 .chilly-install-link{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:999px;border:1px solid var(--chilly-line);background:var(--chilly-card);color:var(--chilly-text);font-weight:700;text-decoration:none}
 @media (max-width:640px){.chilly-install{padding:28px 16px 40px}}
+
+/* Story 64 delete account: theme tokens light/dark, no overflow */
+.chilly-delete-account{overflow-wrap:anywhere;box-sizing:border-box;max-width:100%}
+.chilly-delete-account form{display:grid;gap:14px;margin-top:14px}
+.chilly-delete-account input[type="text"]{min-height:48px;border:1px solid var(--chilly-line);border-radius:14px;padding:10px 14px;background:var(--chilly-card);color:var(--chilly-text);font:inherit;box-sizing:border-box;max-width:100%}
+.chilly-delete-account input[type="checkbox"]{width:24px;height:24px;accent-color:#101418}
+.chilly-delete-account button{min-height:48px;border:0;border-radius:999px;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer;font:inherit}
