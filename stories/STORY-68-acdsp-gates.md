@@ -13,7 +13,7 @@ was added in the bounded repair with regression tests.
 - requires-1: policy/gates.json lists all 12 gates (contract, build/local verify, CI anti-gaming, reviewer, security, policy label, merge, staging deploy, smoke, QA 4 views, phone acceptance, metrics/policy update), each with ask/check/decide/save/pick and the four decide outcomes, definitions in plain English.
 - ensures-1: validator fails CI on missing/malformed gate or field; decide() PASS only on PASS evidence at exact head; unknown or stale head never PASS; money/live/secrets/big parks; unfixable FAIL discards and rewrites.
 - ensures-2: changed story contracts in a pull request must carry the Ask Check Decide Save Pick section; old contracts untouched.
-- ensures-3: dashboard snapshot derives each gate state from real sources (runs, labels, counts) or labels it unknown; admin dashboard shows all five fields per gate; logged-out stays locked with no admin content leaked.
+- ensures-3: dashboard shows the 12 gates with all five Ask Check Decide Save Pick fields as a record, status unknown or stale only; it never renders PASS from the builder-editable snapshot/repo file (proof is exact-head CI plus reviewer and security verdicts on GitHub); logged-out stays locked with no admin content leaked.
 - failure-1: missing policy or source means gates unknown, never PASS; rollback: revert pull request, snapshot regenerates.
 - forbidden-1: invented PASS, stale-head PASS, secret values, builder self-labelling, live changes, duplicate gate system.
 | requires-1 | test:tests/test_story68_acdsp_gates.py::test_policy_complete |
