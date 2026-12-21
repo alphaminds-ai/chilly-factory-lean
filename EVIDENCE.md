@@ -37,3 +37,4 @@
 - DEF-011 PR #56 policy-approved label applied.
 - Story23 clean-code gates: contract completeness, behavioural/property tests red-first, screenshot manifest gate, defect registry DEF-012, first-pass reported in CI. Issue #51 PR #52.
 - Story23 PR #55 supersedes #52 (conflict vs main); fresh verdicts required exact head.
+- Story23 PR #57 supersedes #55/#52; fresh verdicts exact head.
