@@ -22,6 +22,7 @@ function chilly_lean_assets(): void {
 		array( 'strategy' => 'defer', 'in_footer' => true )
 	);
 	wp_enqueue_script( 'chilly-lean-chatbot', get_theme_file_uri( 'assets/chatbot.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
+	wp_enqueue_script( 'chilly-lean-search-header', get_theme_file_uri( 'assets/search-header.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script( 'chilly-lean-destination', get_theme_file_uri( 'assets/destination.js' ), array(), $version, array( 'strategy' => 'defer', 'in_footer' => true ) );
 }
 add_action( 'wp_enqueue_scripts', 'chilly_lean_assets', 20 );
@@ -104,7 +105,7 @@ function chilly_lean_plans(): string {
 		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
 		$items   .= '<li><strong>' . esc_html( get_the_title( $product ) ) . '</strong>'
 			. ( is_string( $price ) && '' !== $price
-				? '<br>' . esc_html( ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' ) . $price ) : '' );
+				? '<br><span data-chilly-price-usd="' . esc_attr( (string) (float) $price ) . '">' . esc_html( ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' ) . number_format( (float) $price, 2 ) ) . '</span>' : '' );
 		foreach ( array( '_chilly_data', '_chilly_validity', '_chilly_speed', '_chilly_network', '_chilly_fup', '_chilly_hotspot' ) as $meta_key ) {
 			$meta_val = get_post_meta( $product->ID, $meta_key, true );
 			if ( is_string( $meta_val ) && '' !== $meta_val ) {
@@ -170,7 +171,7 @@ function chilly_lean_destination(): string {
 			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '"'
 			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
 			. esc_html( get_the_title( $product ) ) . '</strong><span class="chilly-plan-fine">' . $fine
-			. '</span></span><span class="chilly-plan-price">' . esc_html( $label ) . '</span></label>';
+			. '</span></span><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span></label>';
 	}
 	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
 		. esc_attr( (string) count( $products ) ) . '">' . $crumb . $head
@@ -183,3 +184,87 @@ function chilly_lean_destination(): string {
 		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment or provisioning is taken.', 'chilly-lean' ) . '</p></form></section>';
 }
 add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
+
+/**
+ * Story 53: destination search index derived live from published
+ * WooCommerce categories + least published plan price per destination.
+ * One grouped query, transient-cached; nothing hardcoded, empty
+ * catalogue yields an empty index (honest placeholder in the UI).
+ * @return array<int,array{name:string,url:string,plans:int,minPriceUsd:float}>
+ */
+function chilly_lean_destination_index(): array {
+	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
+		return array();
+	}
+	$cached = get_transient( 'chilly_destination_index_v1' );
+	if ( is_array( $cached ) ) {
+		return $cached;
+	}
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- grouped least-price aggregate, cached.
+	$rows = $wpdb->get_results(
+		"SELECT t.name, t.slug, COUNT(DISTINCT p.ID) AS plans, MIN(CAST(pm.meta_value AS DECIMAL(12,4))) AS min_price
+		 FROM {$wpdb->terms} t
+		 JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id AND tt.taxonomy = 'product_cat'
+		 JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id
+		 JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'product' AND p.post_status = 'publish'
+		 JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_price' AND pm.meta_value <> ''
+		 GROUP BY t.term_id, t.name, t.slug ORDER BY t.name ASC"
+	);
+	$index = array();
+	if ( is_array( $rows ) ) {
+		foreach ( $rows as $row ) {
+			$link = get_term_link( (string) $row->slug, 'product_cat' );
+			if ( is_wp_error( $link ) ) {
+				continue;
+			}
+			$index[] = array(
+				'name'        => (string) $row->name,
+				'url'         => $link,
+				'plans'       => (int) $row->plans,
+				'minPriceUsd' => round( (float) $row->min_price, 2 ),
+			);
+		}
+	}
+	set_transient( 'chilly_destination_index_v1', $index, HOUR_IN_SECONDS );
+	return $index;
+}
+function chilly_lean_destination_index_script(): void {
+	echo '<script>window.chillyDestinations = '
+		. wp_json_encode( chilly_lean_destination_index() ) . ';</script>';
+}
+add_action( 'wp_footer', 'chilly_lean_destination_index_script', 5 );
+/** Story 53 search form: dropdown + no-JS submit resolution. */
+function chilly_lean_search_form(): string {
+	static $n = 0;
+	++$n;
+	$id = 'chilly-search-list-' . $n;
+	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) ) . '">'
+		. '<div class="chilly-search-pill"><label class="screen-reader-text" for="chilly-search-input-' . $n . '">'
+		. esc_html__( 'Where are you travelling?', 'chilly-lean' ) . '</label>'
+		. '<input id="chilly-search-input-' . $n . '" class="chilly-search-input" type="search" name="chilly_destination" '
+		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'chilly-lean' ) . '" autocomplete="off" '
+		. 'role="combobox" aria-expanded="false" aria-controls="' . esc_attr( $id ) . '" aria-autocomplete="list" maxlength="80" />'
+		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'chilly-lean' ) . '</button></div>'
+		. '<ul id="' . esc_attr( $id ) . '" class="chilly-search-dropdown" role="listbox" hidden></ul></form>';
+}
+add_shortcode( 'chilly_destination_search', 'chilly_lean_search_form' );
+/** No-JS / direct submit: destination -> category, else product search. */
+function chilly_lean_search_redirect(): void {
+	if ( ! isset( $_GET['chilly_destination'] ) || ! is_string( $_GET['chilly_destination'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- public search.
+		return;
+	}
+	$query = sanitize_text_field( wp_unslash( $_GET['chilly_destination'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	if ( '' === $query ) {
+		return;
+	}
+	foreach ( chilly_lean_destination_index() as $dest ) {
+		if ( 0 === strcasecmp( $dest['name'], $query ) || false !== stripos( $dest['name'], $query ) ) {
+			wp_safe_redirect( $dest['url'] );
+			exit;
+		}
+	}
+	wp_safe_redirect( add_query_arg( array( 's' => $query, 'post_type' => 'product' ), home_url( '/' ) ) );
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_search_redirect' );
