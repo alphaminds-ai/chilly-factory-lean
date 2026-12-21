@@ -10,7 +10,7 @@ function chilly_factory_dashboard(): string {
 			. '<a href="' . esc_url( wp_login_url() ) . '">Log in</a></p>';
 	}
 	$file = dirname( __DIR__ ) . '/data/factory-status.json';
-	$snap = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null; // phpcs:ignore
+	$snap = is_readable( $file ) ? json_decode( (string) file_get_contents( $file ), true ) : null;
 	if ( ! is_array( $snap ) || ! isset( $snap['stages'] ) ) {
 		return '<p data-factory-dashboard="unknown">Factory snapshot unknown. Run dashboard_snapshot.py.</p>';
 	}
