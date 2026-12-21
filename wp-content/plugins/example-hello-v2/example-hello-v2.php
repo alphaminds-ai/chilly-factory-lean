@@ -1265,6 +1265,20 @@ function chilly_support_shortcode(): string {
 add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
 
 /**
+ * Typed read of the database error. PHPStan narrows $wpdb->last_error
+ * to '' after the first check and does not invalidate that narrowing
+ * across wpdb calls, so re-reading the property directly looks like
+ * dead code (CI 50888509320). This accessor returns string and reads
+ * the property fresh on every call, so each check stays live.
+ *
+ * @phpstan-impure
+ */
+function chilly_db_last_error(): string {
+	global $wpdb;
+	return (string) $wpdb->last_error;
+}
+
+/**
  * Story 66 (DEF-026): support rate counters expire. The hour bucket is
  * readable in the row name so cleanup can tell old rows from current
  * ones; the IP stays hashed, never raw. Current and previous hour
@@ -1280,11 +1294,15 @@ function chilly_support_rate_name( string $ip ): string {
 function chilly_support_rate_count( string $ip ): int {
 	global $wpdb;
 	$name = chilly_support_rate_name( $ip );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	// Check each write before the next query can clear last_error: a failed
+	// write on an existing row must fail closed, not read back a stale count.
+	if ( false === $inserted || '' !== chilly_db_last_error() ) { return 6; }
 	// A corrupt stored value goes over the limit, never resets to a free pass.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 6 END WHERE option_name = %s", $name ) );
+	if ( false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error() ) { return 6; }
 	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
-	if ( null === $value || '' !== (string) $wpdb->last_error || ! is_numeric( $value ) ) { return 6; }
+	if ( null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value ) ) { return 6; }
 	return (int) $value;
 }
 
@@ -1558,14 +1576,62 @@ function chilly_block_wp_admin(): void {
 }
 add_action( 'admin_init', 'chilly_block_wp_admin' );
 
-/** Atomic IP rate counter shared pattern (hour bucket). */
-function chilly_rate_count( string $bucket, string $ip ): int {
-	global $wpdb;
-	$name = 'chilly_rate_' . $bucket . '_' . md5( $ip . '|' . gmdate( 'YmdH' ) );
-	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s", $name ) );
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+/**
+ * Story 73 (DEF-033): login rate counters expire, like support
+ * (Story 66). The hour bucket is readable first in the row name so
+ * cleanup can tell old rows from current ones for all five buckets
+ * with one cutoff; the identifier (IP, or email and code already
+ * hashed by the caller) stays hashed, never raw. Current and
+ * previous hour buckets are kept, so a request finishing at an hour
+ * boundary is never deleted under itself.
+ */
+function chilly_rate_name( string $bucket, string $identifier ): string {
+	$hour = gmdate( 'YmdH' );
+	return 'chilly_rate_' . $hour . '_' . $bucket . '_' . md5( $identifier . '|' . $hour );
 }
+
+/**
+ * Atomic login rate counter. Limits live at the callers (login 10,
+ * loginmail 5, verify 20, verifymail 20, codeattempt over 5); 21 is
+ * over every one of them, so unknown bucket, corrupt value and
+ * unknown storage all fail closed instead of a free pass.
+ */
+function chilly_rate_count( string $bucket, string $identifier ): int {
+	global $wpdb;
+	if ( ! in_array( $bucket, array( 'login', 'loginmail', 'verify', 'verifymail', 'codeattempt' ), true ) ) { return 21; }
+	$name = chilly_rate_name( $bucket, $identifier );
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	// Check each write before the next query can clear last_error: a failed
+	// write on an existing row must fail closed, not read back a stale count.
+	if ( false === $inserted || '' !== chilly_db_last_error() ) { return 21; }
+	// A corrupt stored value goes over the limit, never resets to a free pass.
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 21 END WHERE option_name = %s", $name ) );
+	if ( false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error() ) { return 21; }
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+	if ( null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value ) ) { return 21; }
+	return (int) $value;
+}
+
+/**
+ * Delete expired, old-format and corrupt login counter rows, at most
+ * 100 per run, oldest first. Bounded on purpose: a backlog drains
+ * over hourly runs instead of one unbounded delete. The prefix scope
+ * never touches support counters or single-use code claim rows.
+ */
+function chilly_rate_cleanup(): void {
+	global $wpdb;
+	$cutoff = 'chilly_rate_' . gmdate( 'YmdH', time() - HOUR_IN_SECONDS );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND ( option_name < %s OR option_name NOT REGEXP %s ) ORDER BY option_name LIMIT 100", $wpdb->esc_like( 'chilly_rate_' ) . '%', $cutoff, '^chilly_rate_20[0-9]{8}_(login|loginmail|verify|verifymail|codeattempt)_[0-9a-f]{32}$' ) );
+}
+add_action( 'chilly_rate_cleanup_cron', 'chilly_rate_cleanup' );
+
+/** Hourly WP-Cron cleanup; visitors never pay for it on submit. */
+function chilly_schedule_rate_cleanup(): void {
+	if ( ! wp_next_scheduled( 'chilly_rate_cleanup_cron' ) ) {
+		wp_schedule_event( time(), 'hourly', 'chilly_rate_cleanup_cron' );
+	}
+}
+add_action( 'init', 'chilly_schedule_rate_cleanup', 5 );
 
 /** One Login/Register card: email code + social coming soon disabled. */
 function chilly_login_shortcode(): string {

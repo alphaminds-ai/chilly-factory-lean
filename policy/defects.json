@@ -216,6 +216,20 @@
    "clause": "on test2, anonymous or non-admin GET/HEAD of the exact /factory-dashboard/ path with the exact private shortcode page ready returns 200 locked/login (data-factory-dashboard=locked, login link) with no pipeline, snapshot or gates data and no external assets; admin manage_options renders the dashboard as before; missing, invalid or occupied page (DEF-021), off-host, other paths and other methods keep truthful 404 with no interception; page never made public; smoke asserts anonymous 200 plus locked plus login and QA gates-acdsp asserts status 200 plus locked plus login in all 4 views, console-errors and failed-requests unchanged with no whitelist",
    "test": "tests/test_story72_dashboard_locked.py",
    "marker": "smoke Dashboard page anonymous status=200 locked; qa gates-acdsp status=200 locked login, console-errors and failed-requests none"
+  },
+  {
+   "id": "DEF-033",
+   "name": "login rate-counter rows in wp_options never expired; the name hid the hour bucket in a hash and the value was only a count, so five counters (login, loginmail, verify, verifymail, codeattempt) accumulated one row per identifier per hour forever, and corrupt or unknown storage failed open as a free pass (known gap named in Story 66, verified on main 9c3426b)",
+   "clause": "counter name carries readable UTC hour bucket first with identifier hashed, no raw IP or email leak; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format, corrupt and unknown-bucket rows under the chilly_rate_ prefix in bounded batches of 100, never support counters or code claim rows; current and previous buckets kept; all five active limits unchanged; unknown bucket, corrupt value or unknown storage fails closed over every limit",
+   "test": "tests/test_story73_login_rate_expiry.py",
+   "marker": "unit only, no visible surface; existing login-card QA clause unchanged"
+  },
+  {
+   "id": "DEF-034",
+   "name": "Story 71 and Story 72 defect-register tests asserted DEF-032 was the exact last defect, so appending DEF-033 in Story 73 broke CI run 50887909593 on PR 110 head b93df4c with two failures unrelated to the change under test",
+   "clause": "defect-register tests assert presence, uniqueness, sorted append order and anchored neighbours of their own defect only, never the exact last defect or exact register total, so later defects may always be appended; a guard test scans every test file for exact-tail and exact-total register assertions and fails if one returns",
+   "test": "tests/test_story73_login_rate_expiry.py",
+   "marker": "unit only; CI 50887909593 story71/72 exact-tail failures"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
