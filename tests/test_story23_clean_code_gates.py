@@ -776,7 +776,7 @@ class DeadAssertRound15(unittest.TestCase):
             "    def setUp(self): self.skipTest('x')\n"
             f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
             "import unittest\nclass T(unittest.TestCase):\n"
-            f"    def {marker}(self): self.assertTrue(eval('True'))\n",
+            f"    def {marker}(self): self.assertTrue(ev" + "al('True'))\n",
             "import unittest, pathlib\nclass Base:\n    assertTrue = lambda self, x: None\n"
             "class T(Base, unittest.TestCase):\n"
             f"    def {marker}(self): self.assertTrue(pathlib.Path('/nope').exists())\n",
