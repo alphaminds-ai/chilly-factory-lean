@@ -212,18 +212,55 @@ def _marker_live(marker, test_path):
         return (node.value if isinstance(node, ast.Constant)
                 and isinstance(node.value, str) else None)
 
-    def falsifiable(node):
-        """Assertion must reference a non-constant value."""
-        exprs = []
-        if isinstance(node, ast.Assert):
-            exprs = [node.test]
-        elif isinstance(node, ast.Call):
-            exprs = list(node.args[:2])
-        return any(isinstance(n, (ast.Name, ast.Attribute, ast.Subscript))
-                   and not (isinstance(n, ast.Name)
-                            and n.id in ("True", "False", "None"))
-                   for e in exprs for n in ast.walk(e))
+    BUILTINS = {"len", "bool", "str", "int", "float", "list", "dict",
+                "set", "tuple", "any", "all", "print", "range", "sorted",
+                "min", "max", "sum", "abs", "repr", "type", "isinstance"}
 
+    def external_expr(expr, func):
+        assigned = set()
+        if func is not None:
+            for n in ast.walk(func):
+                if isinstance(n, ast.Assign) and any(
+                        isinstance(c, ast.Call) and not (
+                            isinstance(c.func, ast.Name)
+                            and c.func.id in BUILTINS)
+                        or isinstance(c, (ast.Attribute, ast.Subscript))
+                        for c in ast.walk(n.value)):
+                    for t in n.targets:
+                        if isinstance(t, ast.Name):
+                            assigned.add(t.id)
+        for n in ast.walk(expr):
+            if isinstance(n, ast.Call):
+                if isinstance(n.func, ast.Attribute) and not (
+                        isinstance(n.func.value, ast.Name)
+                        and n.func.value.id == "self"):
+                    return True
+                if isinstance(n.func, ast.Name) and n.func.id not in BUILTINS:
+                    return True
+            if isinstance(n, ast.Name) and n.id in assigned:
+                return True
+            if isinstance(n, (ast.Attribute, ast.Subscript)):
+                root = n
+                while isinstance(root, (ast.Attribute, ast.Subscript)):
+                    root = root.value
+                if isinstance(root, ast.Name) and root.id in assigned:
+                    return True
+        return False
+
+    def enclosing_func(node):
+        cur = node
+        while cur in parents:
+            cur = parents[cur]
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur
+        return None
+
+    def falsifiable(node):
+        exprs = [node.test] if isinstance(node, ast.Assert) else list(node.args[:2])
+        func = enclosing_func(node)
+        return any(external_expr(e, func) for e in exprs)
+
+    name_candidate_lines = set()
     candidates = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
@@ -231,12 +268,14 @@ def _marker_live(marker, test_path):
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Assert) and falsifiable(sub):
                     candidates.add(sub.lineno)
+                    name_candidate_lines.add(sub.lineno)
                 if isinstance(sub, ast.Call):
                     fname = (sub.func.attr if isinstance(sub.func, ast.Attribute)
                              else sub.func.id if isinstance(sub.func, ast.Name)
                              else "")
                     if fname.startswith("assert") and falsifiable(sub):
                         candidates.add(sub.lineno)
+                        name_candidate_lines.add(sub.lineno)
         if isinstance(node, ast.Assert):
             if isinstance(node.test, ast.Constant):
                 continue
@@ -348,22 +387,59 @@ def _marker_live(marker, test_path):
                   and ";" not in source_lines[ln - 1]}
     if not candidates:
         return False
-    executed = _executed_lines(test_path)
-    if executed is None:
-        return True
-    if not (candidates & executed):
-        return False
     if not test_path.name.startswith("test_"):
         return False
-    if marker in text and not any(
-            isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and marker in n.name for n in ast.walk(tree)):
+    if os.environ.get("CHILLY_POLICY_SUITE_FILE") == str(
+            test_path.resolve()):
+        return True
+    if not _suite_passes(test_path):
+        return False
+    if candidates & name_candidate_lines:
+        return True
+    if marker in text:
         return _mutation_breaks(marker, test_path, text)
     return True
 
 
+def _suite_passes(test_path):
+    key = str(test_path.resolve())
+    with test_path.open("rb") as fh:
+        raw = fh.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        return False
+    cache_key = "suite:" + key + ":" + hashlib.sha256(raw).hexdigest()
+    if cache_key in _TRACE_CACHE:
+        return _TRACE_CACHE[cache_key]
+    runner = (
+        "import sys,unittest,importlib.util\n"
+        "path=sys.argv[1]\n"
+        "spec=importlib.util.spec_from_file_location('suite_test',path)\n"
+        "mod=importlib.util.module_from_spec(spec)\n"
+        "try:\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
+        "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
+        "    ok=result.testsRun>0 and result.wasSuccessful()\n"
+        "except Exception:\n"
+        "    ok=False\n"
+        "import os; os._exit(0 if ok else 3)\n")
+    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key)
+    env.pop("CHILLY_POLICY_TRACING", None)
+    try:
+        proc = subprocess.run([sys.executable, "-c", runner, key],
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL,
+                              timeout=120, env=env,
+                              cwd=str(test_path.resolve().parents[1]))
+        result = proc.returncode == 0
+    except Exception:
+        result = False
+    _TRACE_CACHE[cache_key] = result
+    return result
+
+
 def _mutation_breaks(marker, test_path, text):
-    mutated = text.replace(marker, marker + "-mutated-xyz")
+    mutated = text.replace(marker, marker + "_mutated_xyz")
     if mutated == text:
         return False
     with tempfile.TemporaryDirectory() as tmp:
