@@ -830,5 +830,3 @@ function chilly_parity_marker(): void {
 }
 add_action( 'wp_footer', 'chilly_parity_marker', 31 );
 
-/** Story 22 factory dashboard (admin-only). */
-require_once __DIR__ . '/src/FactoryDashboard.php';
