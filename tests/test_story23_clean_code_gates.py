@@ -886,3 +886,49 @@ class DeadAssertRound18(unittest.TestCase):
             for body in bodies:
                 (root / "tests/test_x.py").write_text(body)
                 self.assertTrue(policy_gate.check(reg, root), body)
+
+
+class DeadAssertRound19(unittest.TestCase):
+    """FAIL bd1f518 mutated-filename branch + constant tautology."""
+    def test_mutation_branch_and_tautology_fail(self):
+        import policy_gate, tempfile as _tf
+        marker = "test_live_marker_xyz"
+        bodies = [
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n"
+            "if 'mutated' in __file__:\n"
+            "    class U(unittest.TestCase):\n"
+            "        def test_extra(self): self.fail()\n",
+            "import unittest\nx = 'anything'\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertEqual(x, 'anything')\n",
+            "import unittest, os\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertTrue(os.path)\n",
+            "import unittest, pathlib\nx = pathlib.Path('/tmp')\n"
+            "class T(unittest.TestCase):\n"
+            f"    def {marker}(self): self.assertEqual(x, x)\n",
+            "import unittest, pathlib\nclass T(unittest.TestCase):\n"
+            f"    def {marker}(self):\n"
+            "        if 'candidate' in pathlib.Path(__file__).read_text():\n"
+            "            self.fail()\n        return\n"
+            "        self.assertTrue(pathlib.Path('/nope').exists())\n",
+        ]
+        with _tf.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "tests").mkdir()
+            reg = {"version": 1, "rule": "clause test marker rule here ok",
+                   "defects": [{"id": "DEF-001", "name": "bug",
+                                "clause": "a clause long enough here ok",
+                                "test": "tests/test_x.py", "marker": marker}]}
+            for body in bodies:
+                (root / "tests/test_x.py").write_text(body)
+                self.assertTrue(policy_gate.check(reg, root), body)
+            good = ("import unittest, pathlib\nclass T(unittest.TestCase):\n"
+                    f"    def {marker}(self):\n"
+                    "        self.assertTrue(pathlib.Path(__file__).exists())\n")
+            # __file__ inside a test is banned (mutation detection), so
+            # the honest live form compares an external call result:
+            good = ("import unittest, pathlib\nclass T(unittest.TestCase):\n"
+                    f"    def {marker}(self):\n"
+                    "        self.assertEqual(pathlib.Path('a/b').name, 'b')\n")
+            (root / "tests/test_x.py").write_text(good)
+            self.assertEqual(policy_gate.check(reg, root), [])
