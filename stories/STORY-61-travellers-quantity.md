@@ -26,7 +26,7 @@ Risk: standard (browser-only dry-run cart maths/display; no money/auth/SQL/hooks
   print still derive live from the published WooCommerce plan; fine print, cookie consent, pretty
   slugs, search, Unlimited/Fixed toggle and currency re-render keep working.
 - forbidden-1: real order, payment or provisioning; quantity above 10 or below 1; hiding the total
-  change until cart; weakening any gate, baseline or ignore rule.
+  change until cart; weakening any gate or baseline.
 - failure-1: script absent or storage blocked leaves plan rows, prices and fine print readable and
   takes no payment; a bad stored quantity is clamped on read; rollback is reverting this story, and
   stored travellers is then ignored safely.
