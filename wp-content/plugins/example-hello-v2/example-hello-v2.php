@@ -726,8 +726,11 @@ add_action( 'init', 'chilly_parity_pages', 60 );
 
 /** Support form: nonce, honeypot, private ticket, no email-sent claim. */
 function chilly_support_shortcode(): string {
+	if ( ! chilly_catalogue_host_ok() ) { return '<p>Support is available on the staging store.</p>'; }
 	$state = isset( $_GET['support'] ) ? sanitize_text_field( wp_unslash( $_GET['support'] ) ) : '';
 	$ticket = isset( $_GET['ticket'] ) ? absint( wp_unslash( $_GET['ticket'] ) ) : 0;
+	$sig = isset( $_GET['sig'] ) ? sanitize_text_field( wp_unslash( $_GET['sig'] ) ) : '';
+	if ( $ticket <= 0 || ! hash_equals( hash_hmac( 'sha256', (string) $ticket, wp_salt() ), $sig ) ) { $ticket = 0; }
 	$html = '<section class="chilly-card chilly-support"><h2>Support</h2>';
 	if ( 'received' === $state && $ticket > 0 ) { $html .= '<p role="status">Ticket received. Reference: ' . esc_html( (string) $ticket ) . '.</p>'; }
 	if ( 'rejected' === $state ) { $html .= '<p role="alert">Ticket not accepted. Check the form and try again later.</p>'; }
@@ -747,20 +750,29 @@ add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
 /** Store support ticket privately; rate limited; never public. */
 function chilly_support_ticket(): void {
 	check_admin_referer( 'chilly_support' );
+	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
 	$honeypot = isset( $_POST['honeypot'] ) ? sanitize_text_field( wp_unslash( $_POST['honeypot'] ) ) : '';
 	$email = isset( $_POST['support_email'] ) ? sanitize_email( wp_unslash( $_POST['support_email'] ) ) : '';
-	$topic = isset( $_POST['support_topic'] ) ? sanitize_text_field( wp_unslash( $_POST['support_topic'] ) ) : 'Plan help';
+	$topic = isset( $_POST['support_topic'] ) ? sanitize_text_field( wp_unslash( $_POST['support_topic'] ) ) : '';
 	$message = isset( $_POST['support_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['support_message'] ) ) : '';
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
-	$rate_key = 'chilly_support_rate_' . md5( $ip . '|' . $email );
-	$count = (int) get_transient( $rate_key );
+	$topics = array( 'Plan help', 'Order help', 'Refund', 'Partner' );
+	$valid = '' === $honeypot && is_email( $email ) && strlen( $email ) <= 120
+		&& in_array( $topic, $topics, true ) && '' !== $message && strlen( $message ) <= 2000;
+	// Atomic IP-only rate limit: rotating email cannot bypass. Hour bucket
+	// counter row, INSERT IGNORE creates it, single UPDATE increments.
+	global $wpdb;
+	$rate_name = 'chilly_support_rate_' . md5( $ip . '|' . gmdate( 'YmdH' ) );
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $rate_name ) );
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s", $rate_name ) );
+	$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $rate_name ) );
 	$ticket_id = 0;
-	if ( '' === $honeypot && is_email( $email ) && '' !== $message && $count < 5 ) {
-		set_transient( $rate_key, $count + 1, HOUR_IN_SECONDS );
+	if ( $valid && $count <= 5 ) {
 		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email ) );
 	}
 	if ( $ticket_id > 0 ) {
-		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id ) );
+		$sig = hash_hmac( 'sha256', (string) $ticket_id, wp_salt() );
+		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id . '&sig=' . $sig ) );
 	} else {
 		wp_safe_redirect( home_url( '/support/?support=rejected' ) );
 	}
@@ -817,3 +829,6 @@ function chilly_parity_marker(): void {
 		. '" data-chatbot="1" data-seo="1" hidden>parity</p>';
 }
 add_action( 'wp_footer', 'chilly_parity_marker', 31 );
+
+/** Story 22 factory dashboard (admin-only). */
+require_once __DIR__ . '/src/FactoryDashboard.php';
