@@ -5,9 +5,16 @@ CHECK = evidence checked; unknown stays unknown; stale head does not count.
 DECIDE = PASS / FAIL-repair / PARK-decision / DISCARD-rewrite.
 SAVE = record saved where, with ids/links, no secret values.
 PICK = next action picked, named owner/lane, no idle blocked work. Fail closed.
-DEF-028: gate forgery hardening. Wording that weakens a decide rule,
-gibberish/copied contract sections, renamed/deleted contracts, short
-head prefixes and unbound PASS evidence all fail; unknown never PASS."""
+DEF-028 trust boundary (Story 23 lesson, no forgery-spelling arms
+race): this policy file and contract checker are record-keeping,
+NOT proof. Proof is only green CI plus independent reviewer and
+security verdicts bound to the exact head, checked outside the repo
+files a builder can edit. The dashboard therefore never renders
+PASS from a repo/snapshot file: gate status is unknown or stale
+only, with the Ask/Check/Decide/Save/Pick record shown as text.
+The validator checks the record is complete and structurally exact
+(no unknown keys, no raw HTML hiding a contract section); it does
+not and cannot prove the words are true."""
 import json, pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GATE_IDS = ["contract", "build-local-verify", "ci-anti-gaming", "reviewer", "security",
@@ -42,6 +49,12 @@ def _decide_text_ok(text, label, errors):
     _meaningful(text, [("pass",)], label, errors)
     for o in OUTCOMES:
         if o not in str(text): errors.append(f"{label} missing {o}")
+    # PASS clause (before first ';') may not name a parked/unknown
+    # condition: PASS on unknown/stale/money/live/secrets/big is a
+    # contradiction in the record itself, whatever the wording after.
+    if re.search(r"\b(unknown|stale|money|live|secrets?|big)\b",
+                 str(text).split(";")[0], re.I):
+        errors.append(f"{label} PASS clause must not cover unknown/stale/money/live/secrets/big")
     if "PARK-decision if money, live, secrets or big" not in str(text):
         errors.append(f"{label} must park money/live/secrets/big for Sohail")
     if not re.search(r"FAIL-repair (if|on)\b", str(text)) or "DISCARD-rewrite if" not in str(text):
@@ -49,6 +62,8 @@ def _decide_text_ok(text, label, errors):
 def validate(data):
     if not isinstance(data, dict): return ["gates policy is not an object"]
     errors = []
+    if set(data) != {"version", "rule", "definitions", "decide_rules", "gates"}:
+        errors.append("gates policy keys must be exactly version/rule/definitions/decide_rules/gates")
     if data.get("version") != 1: errors.append("gates policy version must be 1")
     rule = data.get("rule")
     if not isinstance(rule, str) or "unknown never pass" not in rule.lower() \
@@ -57,6 +72,10 @@ def validate(data):
     defs, rules = data.get("definitions"), data.get("decide_rules")
     if not isinstance(defs, dict): errors.append("definitions missing/not an object"); defs = {}
     if not isinstance(rules, dict): errors.append("decide_rules missing/not an object"); rules = {}
+    if isinstance(defs, dict) and set(defs) != set(FIELDS):
+        errors.append("definitions keys must be exactly ask/check/decide/save/pick")
+    if isinstance(rules, dict) and set(rules) != set(OUTCOMES):
+        errors.append("decide_rules keys must be exactly the four outcomes")
     for k in FIELDS:
         v = defs.get(k)
         if not isinstance(v, str): errors.append(f"definition {k} missing"); continue
@@ -93,7 +112,7 @@ def validate(data):
                 errors.append(f"gate {g.get('id', '?')} field {k} missing"); continue
             if k == "decide": _decide_text_ok(v, f"gate {g.get('id', '?')} decide", errors)
             else: _meaningful(v, FIELD_ANCHORS[k], f"gate {g.get('id', '?')} {k}", errors)
-    texts = [str(v) for v in list(defs.values()) + list(rules.values())]
+    texts = [str(rule)] + [str(v) for v in list(defs.values()) + list(rules.values())]
     texts += [str(g.get(k, "")) for g in gates if isinstance(g, dict) for k in FIELDS]
     for pat in WEAKENING:
         if any(re.search(pat, t.lower()) for t in texts):
@@ -162,6 +181,11 @@ def contract_errors(text, filename=None):
     all fail. Old contracts are not rechecked (changed files only)."""
     text, errors = _visible(str(text or ""))
     if errors: return errors
+    # No raw HTML in a contract at all (any tag, hidden or not):
+    # enumerating non-rendered tags is the Story 23 arms race. The
+    # ACDSP record is plain rendered markdown or it does not count.
+    if re.search(r"<[a-zA-Z/][^>]*>", text):
+        return ["raw HTML in contract: ACDSP section must be plain rendered markdown, no HTML tags"]
     heads = list(re.finditer(r"(?im)^#{1,3}\s*ask check decide save pick\s*:?\s*$", text))
     if len(heads) != 1:
         return ["missing or duplicate Ask Check Decide Save Pick section"]
@@ -193,22 +217,17 @@ def contract_errors(text, filename=None):
     if len(seen) != len(set(seen)): errors.append("ACDSP lines must be distinct")
     return errors
 def gate_status(policy, evidence):
-    """Dashboard rows: policy text plus derived state; evidence maps gate
-    id -> (state, detail[, head, exact_head]). PASS counts only when
-    bound to the full exact head; missing/unbound = unknown."""
+    """Dashboard rows: ACDSP record text only, status always unknown.
+    A snapshot/repo file is builder-editable, so it can never prove
+    PASS (or FAIL/PARK); exact-head run/verdict ids in the detail are
+    a record to check on GitHub, not proof. Unknown/stale only."""
     if validate(policy): return None
     rows = []
     for g in policy["gates"]:
         ev = (evidence or {}).get(g["id"], ("unknown", "no source"))
-        state, detail = ev[0], ev[1] if len(ev) > 1 else "no source"
-        if state not in ("pass", "fail", "unknown", "parked"):
-            state, detail = "unknown", f"bad state {state!r}"
-        if state == "pass" and not (len(ev) >= 4 and isinstance(ev[2], str)
-                and FULL_HEAD.match(ev[2]) and ev[2] == ev[3]):
-            state, detail = "unknown", f"PASS not bound to exact head: {detail}"
-        decision = {"pass": "PASS", "fail": "FAIL-repair",
-                    "parked": "PARK-decision"}.get(state, "unknown (not PASS)")
-        rows.append({**g, "state": state, "detail": str(detail), "decision": decision})
+        detail = ev[1] if len(ev) > 1 else "no source"
+        rows.append({**g, "state": "unknown", "detail": str(detail),
+                     "decision": "unknown (not PASS)"})
     return rows
 CANONICAL = re.compile(r"^(stories/STORY-\d+-[a-z0-9][a-z0-9-]*\.md|specs/SPEC-\d+-[a-z0-9][a-z0-9-]*\.md)$")
 def _contract_like(path):
@@ -281,7 +300,8 @@ def main(argv=None):
         try: errors = validate(json.loads((ROOT / "policy/gates.json").read_text()))
         except Exception as exc: errors = [f"policy/gates.json unreadable: {exc}"]
     for e in errors: print(f"gates FAIL: {e}")
-    print("gates PASS: 12 gates, ask/check/decide/save/pick complete"
+    print("gates record complete: 12 gates ask/check/decide/save/pick "
+          "(record-keeping, not proof)"
           if not errors else f"gates FAIL ({len(errors)})")
     return 1 if errors else 0
 if __name__ == "__main__": sys.exit(main())
