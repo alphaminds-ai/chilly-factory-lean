@@ -1270,6 +1270,8 @@ add_shortcode( 'chilly_support', 'chilly_support_shortcode' );
  * across wpdb calls, so re-reading the property directly looks like
  * dead code (CI 50888509320). This accessor returns string and reads
  * the property fresh on every call, so each check stays live.
+ *
+ * @phpstan-impure
  */
 function chilly_db_last_error(): string {
 	global $wpdb;
