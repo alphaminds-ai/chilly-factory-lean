@@ -285,6 +285,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   padding:14px 0;border-bottom:1px solid var(--chilly-line)}
 .chilly-cart-item-main{font-weight:700;flex:1;min-width:min(260px,100%)}
 .chilly-cart-item-maths{font-weight:700;white-space:nowrap}
+.chilly-cart-fine{flex-basis:100%;color:var(--chilly-muted);font-size:.92rem;overflow-wrap:anywhere}
+.chilly-product-fineprint{margin:16px 0}
 .chilly-cart-remove,.chilly-clear-cart{min-height:44px;border:1px solid var(--chilly-line);border-radius:999px;
   padding:0 18px;background:var(--chilly-mist);color:var(--chilly-text);font-weight:700;cursor:pointer;font:inherit}
 .chilly-cart-total-row{font-size:1.15rem}

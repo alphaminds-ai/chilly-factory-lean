@@ -44,9 +44,11 @@ echo "classification OK";
         self.assertIn("classification OK", out.stdout)
     def test_single_classification_counts_rows_note(self):
         php = (T / "functions.php").read_text()
-        # One classification function, called once; counts and row
-        # data-plan-type both read that same result, so they match.
-        self.assertEqual(php.count("chilly_lean_plan_type("), 2)
+        # One classification function; destination counts/rows read one
+        # result, and Story 30's daily-limit note reuses the same
+        # classifier (definition + destination + note = 3 mentions).
+        self.assertEqual(php.count("chilly_lean_plan_type("), 3)
+        self.assertEqual(php.count("function chilly_lean_plan_type("), 1)
         self.assertIn("$counts[ $plan_types[ $i ] ]++", php)
         self.assertIn("data-plan-type=\"' . esc_attr( $plan_types[ $i ] )", php)
         self.assertIn("_chilly_fup", php)

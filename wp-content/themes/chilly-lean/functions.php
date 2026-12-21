@@ -171,12 +171,7 @@ function chilly_lean_plans(): string {
 		$items   .= '<li><strong>' . esc_html( get_the_title( $product ) ) . '</strong>'
 			. ( is_string( $price ) && '' !== $price
 				? '<br><span data-chilly-price-usd="' . esc_attr( (string) (float) $price ) . '">' . esc_html( ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' ) . number_format( (float) $price, 2 ) ) . '</span>' : '' );
-		foreach ( array( '_chilly_data', '_chilly_validity', '_chilly_speed', '_chilly_network', '_chilly_fup', '_chilly_hotspot' ) as $meta_key ) {
-			$meta_val = get_post_meta( $product->ID, $meta_key, true );
-			if ( is_string( $meta_val ) && '' !== $meta_val ) {
-				$items .= '<br>' . esc_html( $meta_val );
-			}
-		}
+		$items .= chilly_lean_fine_print( (int) $product->ID );
 		$items .= '<br><a href="' . esc_url( (string) get_permalink( $product ) ) . '">'
 			. esc_html__( 'View plan', 'chilly-lean' ) . '</a></li>';
 	}
@@ -204,6 +199,69 @@ function chilly_lean_plan_type( string $title, mixed $validity, mixed $fup ): st
 	return chilly_lean_one_day( $validity ) && is_string( $fup ) && '' !== trim( $fup )
 		? 'unlimited' : 'fixed';
 }
+
+/**
+ * Story 30: unlimited daily limit, plainly. Derived only from the
+ * published title and validity/fair-use meta via the Story 55
+ * classifier; absent fair-use meta is stated, never filled in.
+ */
+function chilly_lean_unlimited_note( string $title, mixed $validity, mixed $fup ): string {
+	if ( 'unlimited' !== chilly_lean_plan_type( $title, $validity, $fup ) ) {
+		return '';
+	}
+	if ( is_string( $fup ) && '' !== trim( $fup ) ) {
+		return __( 'Unlimited daily plan: after the daily allowance in Fair use above, data continues at the fair-use speed shown. It is not unlimited full-speed data.', 'chilly-lean' );
+	}
+	return __( 'Unlimited plan: daily limit not provided by supplier, and fair-use throttle not provided by supplier. It is not unlimited full-speed data unless the supplier states so.', 'chilly-lean' );
+}
+
+/**
+ * Story 30: the one fine-print renderer (destination rows, home plan
+ * cards, product page; plain form carried into cart/checkout). Every
+ * field derives live from WooCommerce product meta; absent supplier
+ * facts read "not provided by supplier", never invented.
+ */
+function chilly_lean_fine_print( int $product_id, bool $plain = false ): string {
+	$parts = array();
+	foreach ( array(
+		'_chilly_data' => __( 'Data', 'chilly-lean' ),
+		'_chilly_validity' => __( 'Validity', 'chilly-lean' ),
+		'_chilly_speed' => __( 'Speed', 'chilly-lean' ),
+		'_chilly_fup' => __( 'Fair use', 'chilly-lean' ),
+		'_chilly_network' => __( 'Network', 'chilly-lean' ),
+		'_chilly_hotspot' => __( 'Hotspot', 'chilly-lean' ),
+		'_chilly_activation' => __( 'Activation', 'chilly-lean' ),
+	) as $key => $name ) {
+		$val = get_post_meta( $product_id, $key, true );
+		$val = is_string( $val ) && '' !== trim( $val ) ? $val : __( 'not provided by supplier', 'chilly-lean' );
+		$parts[] = $plain ? $name . ': ' . $val
+			: '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> ' . esc_html( $val ) . '</span>';
+	}
+	$note = chilly_lean_unlimited_note(
+		get_the_title( $product_id ),
+		get_post_meta( $product_id, '_chilly_validity', true ),
+		get_post_meta( $product_id, '_chilly_fup', true )
+	);
+	if ( '' !== $note ) {
+		$parts[] = $plain ? $note
+			: '<span class="chilly-fine-item chilly-unlimited-limit"><strong>' . esc_html__( 'Daily limit', 'chilly-lean' ) . ':</strong> ' . esc_html( $note ) . '</span>';
+	}
+	return $plain ? implode( ' · ', $parts )
+		: '<span class="chilly-plan-fine">' . implode( '', $parts ) . '</span>';
+}
+
+/** Story 30: product page fine print, before any checkout path. */
+function chilly_lean_product_fine_print(): void {
+	// Single-product summary runs in the product post context, whose
+	// typed ID is the product ID.
+	$id = get_the_ID();
+	if ( is_int( $id ) && $id > 0 ) {
+		// Renderer escapes every meta value; heading escaped here.
+		echo '<div class="chilly-product-fineprint"><h2>' . esc_html__( 'Plan fine print', 'chilly-lean' ) . '</h2>'
+			. chilly_lean_fine_print( $id ) . '</div>';
+	}
+}
+add_action( 'woocommerce_single_product_summary', 'chilly_lean_product_fine_print', 25 );
 
 /**
  * Story 18 destination page: plan rows derived live from published
@@ -267,27 +325,14 @@ function chilly_lean_destination(): string {
 		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
 			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
 		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; $first_one_day = $one_day; }
-		$fine = '';
-		foreach ( array(
-			'_chilly_data' => __( 'Data', 'chilly-lean' ),
-			'_chilly_validity' => __( 'Validity', 'chilly-lean' ),
-			'_chilly_speed' => __( 'Speed', 'chilly-lean' ),
-			'_chilly_fup' => __( 'Fair use', 'chilly-lean' ),
-			'_chilly_network' => __( 'Network', 'chilly-lean' ),
-			'_chilly_hotspot' => __( 'Hotspot', 'chilly-lean' ),
-			'_chilly_activation' => __( 'Activation', 'chilly-lean' ),
-		) as $key => $name ) {
-			$val = get_post_meta( $product->ID, $key, true );
-			$fine .= '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> '
-				. esc_html( is_string( $val ) && '' !== $val ? $val : __( 'not provided by supplier', 'chilly-lean' ) ) . '</span>';
-		}
+		$fine = chilly_lean_fine_print( (int) $product->ID );
 		$rows .= '<label class="chilly-plan-row" data-plan-type="' . esc_attr( $plan_types[ $i ] ) . '"><input type="radio" name="chilly-plan" value="'
 			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
 			. '" data-one-day="' . ( $one_day ? '1' : '0' ) . '" data-plan-title="' . esc_attr( get_the_title( $product ) )
-			. '" data-destination="' . esc_attr( $term->name ) . '"'
+			. '" data-destination="' . esc_attr( $term->name ) . '" data-fine-print="' . esc_attr( chilly_lean_fine_print( (int) $product->ID, true ) ) . '"'
 			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
-			. esc_html( get_the_title( $product ) ) . '</strong><span class="chilly-plan-fine">' . $fine
-			. '</span></span><span class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
+			. esc_html( get_the_title( $product ) ) . '</strong>' . $fine
+			. '</span><span class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
 			. ( $one_day ? '<span class="chilly-per-day">/' . esc_html__( 'day', 'chilly-lean' ) . '</span>' : '' ) . '</span></label>';
 	}
 	$days = '<span class="chilly-days-selector"' . ( $first_one_day ? '' : ' hidden' ) . '>'

@@ -357,6 +357,14 @@ for (const view of views) {
       pay: (() => { const b = document.querySelector(".chilly-pay-btn"); return b ? { disabled: b.disabled, dry: b.dataset.dryRun, text: b.textContent.trim() } : null; })(),
       text: document.querySelector('[data-dryrun-panel="checkout"]')?.innerText || "",
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    // Story 30: complete fine print before checkout.
+    const fineState = await page.evaluate(() => ({
+      cartFine: document.querySelector('[data-dryrun-panel="checkout"] .chilly-cart-fine')?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("fine-print-before-checkout", view.name,
+      ["Speed:", "Fair use:", "Hotspot:", "Network:", "Validity:", "Activation:"].every(k => fineState.cartFine.includes(k)) &&
+      fineState.overflow <= 1,
+      `checkoutFine=${fineState.cartFine.slice(0, 220)}`);
     rec("checkout-dryrun-summary", view.name, coState.panel && coState.items === 1 &&
       coState.total === cartExpected && coState.pay && coState.pay.disabled && coState.pay.dry === "1" &&
       /no payment is taken/.test(coState.text) && coState.overflow <= 1,
