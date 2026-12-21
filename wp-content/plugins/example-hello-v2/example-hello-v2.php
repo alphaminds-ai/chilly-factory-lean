@@ -865,9 +865,12 @@ add_action( 'init', 'chilly_parity_roles', 61 );
 
 /** Frontend-only roles: never wp-admin (ajax excepted), never supplier. */
 function chilly_block_wp_admin(): void {
-	if ( wp_doing_ajax() || ! is_user_logged_in() ) { return; }
+	if ( ! chilly_catalogue_host_ok() || wp_doing_ajax() || ! is_user_logged_in() ) { return; }
+	$script = isset( $_SERVER['SCRIPT_NAME'] ) ? basename( sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_NAME'] ) ) ) : '';
+	if ( 'admin-post.php' === $script ) { return; } // Handlers enforce own nonce/role.
 	$user = wp_get_current_user();
-	if ( in_array( 'administrator', $user->roles, true ) ) { return; }
+	$frontend = array_intersect( $user->roles, array( 'customer', 'chilly_reseller', 'chilly_affiliate', 'subscriber' ) );
+	if ( array() === $frontend || in_array( 'administrator', $user->roles, true ) ) { return; }
 	wp_safe_redirect( home_url( '/wallet/' ) );
 	exit;
 }
@@ -884,6 +887,7 @@ function chilly_rate_count( string $bucket, string $ip ): int {
 
 /** One Login/Register card: email code + social coming soon disabled. */
 function chilly_login_shortcode(): string {
+	if ( ! chilly_catalogue_host_ok() ) { return '<p>Login is available on the staging store.</p>'; }
 	if ( is_user_logged_in() ) {
 		return '<section class="chilly-card chilly-login-card"><h2>Welcome back</h2><p><a href="' . esc_url( home_url( '/wallet/' ) ) . '">Open your dashboard</a></p></section>';
 	}
@@ -920,10 +924,11 @@ function chilly_email_code_request(): void {
 	if ( ! in_array( $role, array( 'customer', 'chilly_reseller', 'chilly_affiliate' ), true ) ) { $role = 'customer'; }
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate = chilly_rate_count( 'login', $ip );
-	if ( is_email( $email ) && strlen( $email ) <= 120 && $rate <= 10 ) {
+	$email_rate = chilly_rate_count( 'loginmail', md5( strtolower( $email ) ) );
+	if ( is_email( $email ) && strlen( $email ) <= 120 && $rate <= 10 && $email_rate <= 5 ) {
 		$code = (string) wp_rand( 100000, 999999 );
 		$key = 'chilly_code_' . md5( strtolower( $email ) );
-		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0 ), 10 * MINUTE_IN_SECONDS );
+		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
 		wp_mail( $email, 'Your Chilly login code', 'Your login code is ' . $code . '. It expires in 10 minutes. If you did not request it, ignore this email.' );
 	}
 	wp_safe_redirect( home_url( '/login/?login=sent' ) );
@@ -940,21 +945,21 @@ function chilly_email_code_verify(): void {
 	$code = isset( $_POST['login_code'] ) ? sanitize_text_field( wp_unslash( $_POST['login_code'] ) ) : '';
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate = chilly_rate_count( 'verify', $ip );
+	$email_rate = chilly_rate_count( 'verifymail', md5( strtolower( $email ) ) );
 	$key = 'chilly_code_' . md5( strtolower( $email ) );
 	$data = get_transient( $key );
 	$ok = false;
 	$role = 'customer';
-	if ( is_array( $data ) && $rate <= 20 && 1 === preg_match( '/^\d{6}$/', $code ) ) {
-		$attempts = (int) ( $data['chilly_code_attempts'] ?? 0 ) + 1;
+	if ( is_array( $data ) && $rate <= 20 && $email_rate <= 20 && time() < (int) ( $data['expires'] ?? 0 ) && 1 === preg_match( '/^\d{6}$/', $code ) ) {
+		$attempts = chilly_rate_count( 'codeattempt', md5( strtolower( $email ) . '|' . (string) ( $data['hash'] ?? '' ) ) );
 		$role = in_array( $data['role'] ?? '', array( 'customer', 'chilly_reseller', 'chilly_affiliate' ), true ) ? (string) $data['role'] : 'customer';
 		if ( $attempts > 5 ) {
 			delete_transient( $key );
 		} elseif ( hash_equals( (string) ( $data['hash'] ?? '' ), wp_hash( $code . '|' . strtolower( $email ) ) ) ) {
-			$ok = true;
-			delete_transient( $key ); // Single use.
-		} else {
-			$data['chilly_code_attempts'] = $attempts;
-			set_transient( $key, $data, 10 * MINUTE_IN_SECONDS );
+			global $wpdb;
+			$claim = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '1', 'no')", 'chilly_code_used_' . md5( strtolower( $email ) . '|' . (string) ( $data['hash'] ?? '' ) ) ) );
+			$ok = 1 === (int) $claim; // Atomic single-use claim; replay loses.
+			delete_transient( $key );
 		}
 	}
 	if ( ! $ok || ! is_email( $email ) ) {
@@ -985,17 +990,18 @@ add_action( 'admin_post_chilly_email_verify', 'chilly_email_code_verify' );
 
 /** Affiliate attribution: 30 days, existing affiliate only, no self-referral. */
 function chilly_affiliate_attribution(): void {
-	if ( ! isset( $_GET['ref'] ) ) { return; }
+	if ( ! chilly_catalogue_host_ok() || ! isset( $_GET['ref'] ) || isset( $_COOKIE['chilly_ref'] ) ) { return; }
 	$ref = sanitize_user( wp_unslash( $_GET['ref'] ), true );
-	$affiliate = get_user_by( 'login', $ref );
-	if ( ! $affiliate instanceof WP_User || ! in_array( 'chilly_affiliate', $affiliate->roles, true ) ) { return; }
-	if ( is_user_logged_in() && get_current_user_id() === $affiliate->ID ) { return; }
-	setcookie( 'chilly_ref', $ref, time() + 30 * DAY_IN_SECONDS, '/', '', is_ssl(), true );
+	if ( '' === $ref || strlen( $ref ) > 60 ) { return; }
+	if ( is_user_logged_in() && wp_get_current_user()->user_login === $ref ) { return; }
+	$value = $ref . '.' . hash_hmac( 'sha256', $ref, wp_salt() );
+	setcookie( 'chilly_ref', $value, array( 'expires' => time() + 30 * DAY_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
 }
 add_action( 'init', 'chilly_affiliate_attribution', 62 );
 
 /** Dashboard: own wallet/ledger only, affiliate terms, reseller markup. */
 function chilly_dashboard_shortcode(): string {
+	if ( ! chilly_catalogue_host_ok() ) { return '<p>Dashboard is available on the staging store.</p>'; }
 	if ( ! is_user_logged_in() ) {
 		return '<section class="chilly-card"><h2>Dashboard</h2><p><a href="' . esc_url( home_url( '/login/' ) ) . '">Login or register</a> to see your wallet.</p></section>';
 	}
@@ -1029,6 +1035,7 @@ add_shortcode( 'chilly_dashboard', 'chilly_dashboard_shortcode' );
 /** Save reseller markup, server validated, own record only. */
 function chilly_markup_save(): void {
 	check_admin_referer( 'chilly_markup' );
+	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
 	$user = wp_get_current_user();
 	if ( $user->ID > 0 && in_array( 'chilly_reseller', $user->roles, true ) ) {
 		$markup = isset( $_POST['markup_percent'] ) ? absint( wp_unslash( $_POST['markup_percent'] ) ) : 0;
@@ -1041,6 +1048,7 @@ add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
 
 /** Login/dashboard marker for smoke/QA. */
 function chilly_login_marker(): void {
+	if ( ! chilly_catalogue_host_ok() ) { return; }
 	echo '<p data-login="1" data-social="coming-soon" data-dashboard-pages="4" hidden>login</p>';
 }
 add_action( 'wp_footer', 'chilly_login_marker', 32 );
