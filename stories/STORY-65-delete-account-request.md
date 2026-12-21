@@ -58,7 +58,7 @@ exact head required. No deletion happens in this story.
 - failure-1: fail closed. Off the test2 host, bad nonce, non-POST, wrong
   confirmation, unticked checkbox, rate limit, or unknown or failed storage
   (claim query error, ticket insert error) creates nothing and claims no
-  success; a failed ticket insert releases only its own claim token. If a
+  success; a failed ticket insert releases only its own claim value. If a
   claim exists but its ticket cannot be shown, the user is told a request is
   already recorded and to contact support, never that deletion happened.
   Rollback is reverting this story; tickets already created stay as ordinary
