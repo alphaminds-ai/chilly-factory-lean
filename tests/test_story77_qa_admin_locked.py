@@ -11,18 +11,25 @@ R = pathlib.Path(__file__).resolve().parents[1]
 QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-77-qa-admin-locked.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
-HELPER = QA.split("const adminLockedFetch")[1].split("STORY 75/77")[0]
+HELPER = QA.split("Story 77 (DEF-038)")[1].split("STORY 75/77")[0]
 CLAUSE = QA.split("STORY 75/77")[1].split("STORY 65")[0]
 
 class Story77(unittest.TestCase):
-    def test_helper_redirect_or_403_only(self):
+    def test_helper_redirect_to_same_origin_login_only(self):
         # Fetch with redirects off: wp-login/challenge page never loads.
         self.assertIn("ctx.request.get(BASE + path, { maxRedirects: 0", HELPER)
         self.assertIn("[301, 302, 303, 307, 308].includes(probe.status)", HELPER)
-        self.assertIn("/wp-login\\.php/.test(probe.location)", HELPER)
-        self.assertIn("probe.status === 403", HELPER)
-        # No admin data in body; a 200 (challenge or leak) never passes.
-        self.assertIn("markers.every(m => !probe.body.includes(m))", HELPER)
+        # Location anchored to same-origin exact /wp-login.php path:
+        # an external host or query-string mention never passes.
+        self.assertIn("new URL(probe.location, BASE)", HELPER)
+        self.assertIn("loc.origin === new URL(BASE).origin", HELPER)
+        self.assertIn('loc.pathname === "/wp-login.php"', HELPER)
+        self.assertNotIn("/wp-login\\.php/.test(probe.location)", HELPER)
+        # Bare 403 (host/WAF block) is unknown and never passes.
+        self.assertNotIn("probe.status === 403", HELPER)
+        # No admin data in body; markers string or tolerant regex;
+        # a 200 (challenge or leak) never passes.
+        self.assertIn("m instanceof RegExp ? !m.test(probe.body) : !probe.body.includes(m)", HELPER)
         self.assertNotIn("status === 200", HELPER)
         self.assertNotIn("status < 400", HELPER)
         # Transient retry bounded like navigation; assertions never retry.
@@ -31,7 +38,7 @@ class Story77(unittest.TestCase):
     def test_support_clause_fetches_never_navigates(self):
         self.assertIn('rec("support-ops-locked"', CLAUSE)
         self.assertIn('adminLockedFetch("/wp-admin/admin.php?page=chilly-support-inbox")', CLAUSE)
-        for marker in ("data-support-ops", 'name="ticket_id"', "Support ticket:", "Contact:"):
+        for marker in ("data-support-ops", r"""/name\s*=\s*["']ticket_id["']/""", "Support ticket:", "Contact:"):
             self.assertIn(marker, CLAUSE)
         for banned in ('go("/wp-admin', "page.goto", "page.click", "page.fill",
                        "request.post", "page.evaluate"):

@@ -69,13 +69,15 @@ for (const view of views) {
   // human challenge intercepts the browser and its console and failed
   // requests fail every view (QA 50896140964, 280/292). A request
   // with redirects off proves the same lock truthfully: WordPress
-  // itself answers a redirect to wp-login (or 403) and the body
-  // carries no admin data, and the challenge page is never loaded,
-  // so no console or failed-request record is created and none is
-  // exempted. A 200 answer (challenge or leaked page) never
-  // passes. Future admin locked clauses, including backup
-  // readiness from PR 116, reuse this helper instead of navigating
-  // to wp-admin; the Story 77 test fails if any clause navigates.
+  // itself answers a redirect to the same-origin /wp-login.php path
+  // and the body carries no admin data, and the challenge page is
+  // never loaded, so no console or failed-request record is created
+  // and none is exempted. A bare 403 proves only that this client was
+  // refused (host or WAF block) and never passes; a 200 answer
+  // (challenge or leaked page) never passes either. Unknown never
+  // PASS. Future admin locked clauses, including backup readiness
+  // from PR 116, reuse this helper instead of navigating to
+  // wp-admin; the Story 77 test fails if any clause navigates.
   const adminLockedFetch = async (path) => {
     for (let attempt = 1; ; attempt++) {
       if (Date.now() - qaStarted > QA_DEADLINE_MS)
@@ -93,10 +95,14 @@ for (const view of views) {
       await page.waitForTimeout(attempt === 1 ? 5000 : 15000);
     }
   };
-  const adminLocked = (probe, markers) =>
-    (([301, 302, 303, 307, 308].includes(probe.status) && /wp-login\.php/.test(probe.location))
-      || probe.status === 403)
-    && markers.every(m => !probe.body.includes(m));
+  const adminLocked = (probe, markers) => {
+    let loc;
+    try { loc = new URL(probe.location, BASE); } catch { return false; }
+    return [301, 302, 303, 307, 308].includes(probe.status)
+      && loc.origin === new URL(BASE).origin
+      && loc.pathname === "/wp-login.php"
+      && markers.every(m => m instanceof RegExp ? !m.test(probe.body) : !probe.body.includes(m));
+  };
   try {
     // HOME + catalogue state
     let r = await go("/");
@@ -798,14 +804,15 @@ for (const view of views) {
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
     // STORY 75/77: support ops inbox is admin-only. Logged out, fetch
     // the admin URL with redirects off (DEF-038): WordPress must
-    // answer redirect to wp-login or 403 with no inbox marker, no
-    // resolve input and no ticket or contact line in the body. The
+    // answer a redirect to the same-origin /wp-login.php path with
+    // no inbox marker, no resolve input and no ticket or contact
+    // line in the body; a bare 403 or a 200 never passes. The
     // browser never navigates to wp-admin or wp-login, so the host
     // human challenge page never loads. QA never logs in, never
     // resolves, never creates a ticket.
     const supportOps = await adminLockedFetch("/wp-admin/admin.php?page=chilly-support-inbox");
     rec("support-ops-locked", view.name,
-      adminLocked(supportOps, ["data-support-ops", 'name="ticket_id"', "Support ticket:", "Contact:"]),
+      adminLocked(supportOps, ["data-support-ops", /name\s*=\s*["']ticket_id["']/, "Support ticket:", "Contact:"]),
       `status=${supportOps.status} location=${supportOps.location.slice(0, 120)} bytes=${supportOps.body.length}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
