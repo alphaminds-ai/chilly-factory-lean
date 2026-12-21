@@ -1193,7 +1193,8 @@ function chilly_markup_save(): void {
 }
 add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
 
-/** Story 64: delete own account. Pure decision, executed in tests. */
+/** Story 64: delete own account. Pure decision, executed in tests.
+ * @param array<string,mixed> $s Decision inputs. */
 function chilly_delete_account_decision( array $s ): string {
 	if ( empty( $s['logged_in'] ) ) { return 'login'; }
 	if ( ! empty( $s['can_manage'] ) || ! empty( $s['is_admin'] ) ) { return 'admin'; }
@@ -1203,7 +1204,8 @@ function chilly_delete_account_decision( array $s ): string {
 	if ( 0 !== (int) $s['balance_cents'] || (int) $s['records'] > 0 ) { return 'blocked'; }
 	return 'ok';
 }
-/** Audited storage only; any query doubt is unknown, never zero. */
+/** Audited storage only; any query doubt is unknown, never zero.
+ * @return array{balance_cents:?int,records:?int,unknown:bool} */
 function chilly_delete_account_state( int $user_id ): array {
 	global $wpdb;
 	$unknown = is_multisite();
@@ -1221,7 +1223,7 @@ function chilly_delete_account_state( int $user_id ): array {
 	$markup = get_user_meta( $user_id, 'chilly_markup_percent', true );
 	if ( ! is_scalar( $markup ) ) { $unknown = true; } elseif ( '' !== (string) $markup && '0' !== (string) $markup ) { $records++; }
 	$posts = get_posts( array( 'author' => $user_id, 'post_type' => 'any', 'post_status' => 'any', 'fields' => 'ids', 'posts_per_page' => 1 ) );
-	if ( ! is_array( $posts ) ) { $unknown = true; } else { $records += count( $posts ); }
+	$records += count( $posts );
 	return array( 'balance_cents' => $unknown ? null : (int) $balance, 'records' => $unknown ? null : $records, 'unknown' => $unknown );
 }
 function chilly_delete_account_eligible( WP_User $user ): bool {
