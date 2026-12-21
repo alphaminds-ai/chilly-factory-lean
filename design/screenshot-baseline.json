@@ -1,0 +1,5 @@
+{"version": 1, "mode": "report-only", "blocking": false,
+ "note": "No approved screenshot baseline recorded yet; unknown, never pass. Change needs policy-approved label.",
+ "views": {"desktop-light": {"state": "unknown"}, "desktop-dark": {"state": "unknown"},
+           "mobile-light": {"state": "unknown"}, "mobile-dark": {"state": "unknown"}},
+ "duplicate_hashes": []}
