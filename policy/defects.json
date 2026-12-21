@@ -195,6 +195,13 @@
    "clause": "smoke waits for the catalogue once, bounded and logged, with an internal deadline and step timeout inside the job timeout so failure is named, never cancelled/unknown; navigation and deploy-ensure retry only transient 429/500/502/503/504/timeout with bounded backoff, assertion failures never retry; deploy-ensure mints and uploads a fresh single-use token per attempt, old token consumed/expired/overwritten and deleted; concurrency cancel-in-progress false serializes deploy and QA; smoke console/page errors fail all 4 views with no whitelist; QA deadline inside job timeout",
    "test": "tests/test_story69_deploy_reliability.py",
    "marker": "smoke catalogue poll + deadline elapsed logs; deploy-ensure status attempt logs; qa transient logs"
+  },
+  {
+   "id": "DEF-030",
+   "name": "catalogue marker took state and destinations from the stored sync option while published and categories were live, and destinations were written only in the final sync write, so an interrupted sync stuck at importing with published 3287 of 3288, destinations 0 beside 226 categories (smoke 50864729385, 50866185597); re-sync per-package queries and a 900 second lock with no heartbeat let a killed sync repeat without finishing",
+   "clause": "state derives from live published, destinations as supplier categories with published products, categories, stored total and finished flag; complete only when finished and counts consistent, never fake complete; stale importing reconciles on init to incomplete with reason, clears only a stale lock and schedules idempotent test2 re-sync; bulk unchanged verification plus lock heartbeat lets re-sync finish and publish the missing product; smoke and QA require finished and reason ok with published equals total, no exact count hardcoded",
+   "test": "tests/test_story70_catalogue_state.py",
+   "marker": "smoke catalogue poll state reason published total destinations categories; qa catalogue-complete"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

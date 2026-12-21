@@ -115,7 +115,7 @@ try {
       while (catalogue?.state !== "complete"
              && Date.now() - waitStart < CATALOGUE_WAIT_MS) {
         checkDeadline(`${view.name} catalogue`);
-        console.log(`Smoke catalogue poll state=${catalogue?.state} elapsed=${elapsed()}s`);
+        console.log(`Smoke catalogue poll state=${catalogue?.state} reason=${catalogue?.reason} published=${catalogue?.published}/${catalogue?.total} destinations=${catalogue?.destinations} categories=${catalogue?.categories} elapsed=${elapsed()}s`);
         await sleep(backoff);
         backoff = Math.min(backoff * 2, 30000);
         await navRetry(`${view.name} catalogue reload`, errors, () =>
@@ -123,7 +123,12 @@ try {
         catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
       }
     }
-    if (!catalogue || catalogue.state !== "complete" || Number(catalogue.total) < 3000 || Number(catalogue.published) !== Number(catalogue.total) || Number(catalogue.destinations) < 200 || Number(catalogue.categories) < Number(catalogue.destinations) || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
+    // Story 70: stricter, never weaker. Complete requires the import
+    // finished flag and reason ok, published equals total (a
+    // legitimate catalogue change updates total through a finished
+    // sync; no exact product count is hardcoded), destinations are
+    // live categories with published products, categories cover them.
+    if (!catalogue || catalogue.state !== "complete" || catalogue.finished !== "1" || catalogue.reason !== "ok" || Number(catalogue.total) < 3000 || Number(catalogue.published) !== Number(catalogue.total) || Number(catalogue.destinations) < 200 || Number(catalogue.categories) < Number(catalogue.destinations) || catalogue.dryRun !== "1" || catalogue.woo !== "1" || !/^esimaccess/.test(catalogue.source || ""))
       throw new Error(`Smoke ${view.name}: catalogue ${JSON.stringify(catalogue)}`);
     text = await page.evaluate(() => document.body?.innerText || "");
     const overflowAfter = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

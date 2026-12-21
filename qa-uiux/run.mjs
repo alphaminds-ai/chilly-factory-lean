@@ -78,7 +78,7 @@ for (const view of views) {
       factoryPage: document.querySelector("[data-factory-dashboard-page]")?.dataset || null,
     }));
     const c = home.catalogue;
-    rec("catalogue-complete", view.name, c && c.state === "complete" && Number(c.published) === Number(c.total) && Number(c.total) >= 3000 && Number(c.destinations) >= 200, JSON.stringify(c));
+    rec("catalogue-complete", view.name, c && c.state === "complete" && c.finished === "1" && c.reason === "ok" && Number(c.published) === Number(c.total) && Number(c.total) >= 3000 && Number(c.destinations) >= 200 && Number(c.categories) >= Number(c.destinations), JSON.stringify(c));
     rec("home-hero-search", view.name, /Land connected/.test(home.text) && home.search, `search=${home.search}`);
     rec("home-destinations-plans", view.name, home.dest >= 50 && home.plans >= 3, `dest=${home.dest} plans=${home.plans}`);
     rec("home-priced-fineprint", view.name, /USD \d+\.\d{2}/.test(home.text) && /validity/i.test(home.text), "price+validity in text");
