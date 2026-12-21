@@ -5,3 +5,6 @@ Gates kept (proven): check_contract, sabotage_suite, PHPStan L6, gitleaks,
 staging_smoke version/state assertion, downgrade-on-load rollback.
 Deleted legacy: dispatcher, watchdog, risk_score, dashboard, bootstrap
 mirror, duplicate verdict lanes, spec/doc archive (in archive tag).
+Green auto-approve: green CI + reviewer + security PASS exact head
+= policy label/merge/deploy, no asking; red = repair/dead-letter.
+Metrics: Story 26 recording/reporting only, blocking parked.
