@@ -21,7 +21,7 @@ function chilly_factory_dashboard(): string {
 		return implode( '', array_map( static fn( $i ): string => '<li>' . esc_html( (string) $i ) . '</li>', $items ) );
 	};
 	$h = '<section class="chilly-factory" data-factory-dashboard="1" data-stages="5">';
-	$h .= '<h2>Factory staging dashboard</h2><p>Snapshot ' . esc_html( (string) ( $snap['generated_at'] ?? 'unknown' ) )
+	$h .= '<h2>Factory staging dashboard</h2><p>Snapshot ' . esc_html( (string) ( $snap['generated_at'] ?? 'unknown' ) ) . ( strtotime( (string) ( $snap['generated_at'] ?? '' ) ) < time() - 3600 ? ' (STALE: refresh snapshot)' : '' )
 		. ' · Source: ' . esc_html( (string) ( $snap['source'] ?? 'unknown' ) ) . '</p>';
 	$h .= '<div class="chilly-factory-toggle" role="group" aria-label="Pipeline view">';
 	foreach ( array( 'sync' => 'Synchronous', 'async' => 'Asynchronous', 'remediation' => 'Remediation / dead-letter' ) as $id => $label ) {
@@ -53,7 +53,7 @@ function chilly_factory_dashboard(): string {
 	foreach ( (array) ( $rem['dead_letter'] ?? array() ) as $d ) {
 		$h .= '<li>' . esc_html( (string) $d['item'] ) . ' — ' . esc_html( (string) $d['classification'] )
 			. ' → ' . esc_html( (string) $d['action'] ) . ' (' . esc_html( (string) $d['reason'] )
-			. '), auto-merge off</li>';
+			. '), auto-merge off' . ( ! empty( $d['url'] ) ? ' <a href="' . esc_url( (string) $d['url'] ) . '">run</a>' : '' ) . '</li>';
 	}
 	if ( empty( $rem['dead_letter'] ) ) { $h .= '<li>Dead-letter queue empty</li>'; }
 	$g = (array) ( $snap['guardrails'] ?? array() );
