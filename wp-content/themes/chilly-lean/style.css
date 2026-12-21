@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.2.0
+Version: 2.2.1
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -138,8 +138,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
   .wp-block-column{flex-basis:100%!important;width:100%}
 }
 @media (max-width: 640px){
-  .chilly-hero{padding:16px 16px 22px!important;border-radius:0 0 24px 24px}
-  .chilly-hero-card{padding:20px;border-radius:24px}
+  .chilly-hero{padding:12px 16px 16px!important;border-radius:0 0 24px 24px}
+  .chilly-hero-card{padding:16px;border-radius:24px}
   .chilly-hero h1{font-size:1.85rem!important;margin-bottom:10px}
   .chilly-hero-card>p{font-size:1rem;margin-bottom:18px}
   .chilly-eyebrow{font-size:.8rem}
