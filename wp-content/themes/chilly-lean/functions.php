@@ -146,13 +146,13 @@ function chilly_lean_destination(): string {
 	if ( array() === $products ) {
 		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head . $empty . '</section>';
 	}
-	$rows = ''; $first_label = '';
+	$rows = ''; $first_label = ''; $first_price = '0';
 	foreach ( $products as $i => $product ) {
 		$price = get_post_meta( $product->ID, '_price', true );
 		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
 		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
 			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
-		if ( 0 === $i ) { $first_label = $label; }
+		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; }
 		$fine = '';
 		foreach ( array(
 			'_chilly_data' => __( 'Data', 'chilly-lean' ),
@@ -178,7 +178,7 @@ function chilly_lean_destination(): string {
 		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'chilly-lean' ) . '</p>'
 		. '<form class="chilly-plan-form">' . $rows
 		. '<div class="chilly-checkout-bar"><span>' . esc_html__( 'Selected plan', 'chilly-lean' )
-		. ': <strong class="chilly-selected-price">' . esc_html( $first_label ) . '</strong></span>'
+		. ': <strong class="chilly-selected-price" data-chilly-price-usd="' . esc_attr( $first_price ) . '">' . esc_html( $first_label ) . '</strong></span>'
 		. '<button type="button" class="chilly-checkout-btn" disabled aria-disabled="true" data-dry-run="1">'
 		. esc_html__( 'Checkout (dry-run)', 'chilly-lean' ) . '</button></div>'
 		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment or provisioning is taken.', 'chilly-lean' ) . '</p></form></section>';
@@ -201,7 +201,6 @@ function chilly_lean_destination_index(): array {
 		return $cached;
 	}
 	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- grouped least-price aggregate, cached.
 	$rows = $wpdb->get_results(
 		"SELECT t.name, t.slug, COUNT(DISTINCT p.ID) AS plans, MIN(CAST(pm.meta_value AS DECIMAL(12,4))) AS min_price
 		 FROM {$wpdb->terms} t
@@ -251,14 +250,20 @@ function chilly_lean_search_form(): string {
 add_shortcode( 'chilly_destination_search', 'chilly_lean_search_form' );
 /** No-JS / direct submit: destination -> category, else product search. */
 function chilly_lean_search_redirect(): void {
-	if ( ! isset( $_GET['chilly_destination'] ) || ! is_string( $_GET['chilly_destination'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- public search.
+	if ( ! isset( $_GET['chilly_destination'] ) || ! is_string( $_GET['chilly_destination'] ) ) {
 		return;
 	}
-	$query = sanitize_text_field( wp_unslash( $_GET['chilly_destination'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$query = sanitize_text_field( wp_unslash( $_GET['chilly_destination'] ) );
 	if ( '' === $query ) {
 		return;
 	}
-	foreach ( chilly_lean_destination_index() as $dest ) {
+	$index = chilly_lean_destination_index();
+	usort( $index, static function ( array $a, array $b ) use ( $query ): int {
+		$ae = 0 === strcasecmp( $a['name'], $query ) ? 0 : 1;
+		$be = 0 === strcasecmp( $b['name'], $query ) ? 0 : 1;
+		return $ae <=> $be;
+	} );
+	foreach ( $index as $dest ) {
 		if ( 0 === strcasecmp( $dest['name'], $query ) || false !== stripos( $dest['name'], $query ) ) {
 			wp_safe_redirect( $dest['url'] );
 			exit;
@@ -268,3 +273,13 @@ function chilly_lean_search_redirect(): void {
 	exit;
 }
 add_action( 'template_redirect', 'chilly_lean_search_redirect' );
+
+/** Story 53: least-price index must not serve stale prices. */
+function chilly_lean_destination_index_flush(): void {
+	delete_transient( 'chilly_destination_index_v1' );
+}
+add_action( 'save_post_product', 'chilly_lean_destination_index_flush' );
+add_action( 'deleted_post', 'chilly_lean_destination_index_flush' );
+add_action( 'edited_product_cat', 'chilly_lean_destination_index_flush' );
+add_action( 'created_product_cat', 'chilly_lean_destination_index_flush' );
+add_action( 'deleted_product_cat', 'chilly_lean_destination_index_flush' );
