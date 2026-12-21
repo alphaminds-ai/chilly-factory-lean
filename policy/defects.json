@@ -167,6 +167,13 @@
    "clause": "QA distinguishes a missing chillyConsent function (missing, fails) from a null no-choice-yet result (consent0.choice === null strict); days/travellers stepper bounds 30/10 and the shared Math.max(1, Math.min(max, n)) clamp are asserted as the behaviour contract, never a dead literal marker; a gate failure does not hide later unit-test failures",
    "test": "tests/test_story54_days_toggle_cart.py",
    "marker": "qa cookie-consent"
+  },
+  {
+   "id": "DEF-026",
+   "name": "delete-account handler sanitized typed confirmation before strict comparison, so padded or tagged DELETE passed exactness check",
+   "clause": "raw delete_confirm reaches decision unsanitized and only strict string DELETE passes; padded, tagged, lowercase and array input fail closed; pending email code and all sessions destroyed, records re-checked immediately before wp_delete_user with no reassignment",
+   "test": "tests/test_story64_delete_account.py",
+   "marker": "data-delete-account"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
