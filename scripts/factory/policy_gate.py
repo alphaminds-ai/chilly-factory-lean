@@ -484,56 +484,86 @@ def _marker_live(marker, test_path):
     return True
 
 
-def _candidate_executed(test_path, lines):
-    key = str(test_path.resolve())
+def _bad_count(test_path, text=None):
+    """Failing+erroring test count, or None if runner did not report.
+
+    Mutated copy sits beside the original so repo-relative imports
+    and ROOT derivation behave identically.
+    """
+    copy = test_path
+    if text is not None:
+        copy = test_path.parent / f"test_mutated_{uuid.uuid4().hex[:8]}.py"
+        copy.write_text(text)
     runner = (
         "import sys,unittest,importlib.util\n"
-        "path=sys.argv[1]; want={int(x) for x in sys.argv[2].split(',')}; out=sys.stdin.readline().strip()\n"
-        "spec=importlib.util.spec_from_file_location('exec_test',path)\n"
+        "path=sys.argv[1]; out=sys.stdin.readline().strip()\n"
+        "spec=importlib.util.spec_from_file_location('count_test',path)\n"
         "mod=importlib.util.module_from_spec(spec)\n"
-        "state={'test':None,'lines':{}}\n"
-        "def tracer(frame,event,arg):\n"
-        "    if frame.f_code.co_filename==path and event=='line' and state['test']:\n"
-        "        state['lines'].setdefault(state['test'],set()).add(frame.f_lineno)\n"
-        "    return tracer\n"
-        "class R(unittest.TextTestResult):\n"
-        "    def startTest(self,t):\n"
-        "        state['test']=t.id(); super().startTest(t)\n"
-        "    def stopTest(self,t):\n"
-        "        state['test']=None; super().stopTest(t)\n"
-        "sys.settrace(tracer)\n"
         "try:\n"
         "    spec.loader.exec_module(mod)\n"
         "    suite=unittest.defaultTestLoader.loadTestsFromModule(mod)\n"
-        "    result=unittest.TextTestRunner(verbosity=0,resultclass=R).run(suite)\n"
-        "    bad={t.id() for t,_ in result.failures+result.errors+result.skipped+result.expectedFailures}\n"
-        "    bad|={t.id() for t in result.unexpectedSuccesses}\n"
-        "    hit=any(want & ls for tid,ls in state['lines'].items() if tid not in bad)\n"
-        "    ok=result.testsRun>0 and hit\n"
+        "    result=unittest.TextTestRunner(verbosity=0).run(suite)\n"
+        "    bad=len(result.failures)+len(result.errors)\n"
+        "    bad+=len(result.unexpectedSuccesses)\n"
+        "    run=result.testsRun\n"
         "except BaseException:\n"
-        "    ok=False\n"
-        "finally:\n"
-        "    sys.settrace(None)\n"
-        "open(out,'w').write('hit' if ok else 'miss')\n"
-        "import os; os._exit(0 if ok else 3)\n")
-    env = dict(os.environ, CHILLY_POLICY_SUITE_FILE=key)
+        "    bad=-1; run=0\n"
+        "open(out,'w').write(f'{run},{bad}')\n"
+        "import os; os._exit(0)\n")
+    env = dict(os.environ,
+               CHILLY_POLICY_SUITE_FILE=str(test_path.resolve()))
     env.pop("CHILLY_POLICY_TRACING", None)
     token = uuid.uuid4().hex
-    out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-hit-{token}"
+    out_file = pathlib.Path(tempfile.gettempdir()) / f".chilly-count-{token}"
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", runner, key,
-             ",".join(str(x) for x in sorted(lines))],
+            [sys.executable, "-c", runner, str(copy.resolve())],
             input=str(out_file) + "\n",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             text=True, timeout=120, env=env,
             cwd=str(test_path.resolve().parents[1]))
-        return (proc.returncode == 0 and out_file.is_file()
-                and out_file.read_text() == "hit")
+        if proc.returncode != 0 or not out_file.is_file():
+            return None
+        run_s, _, bad_s = out_file.read_text().partition(",")
+        run, bad = int(run_s), int(bad_s)
+        return bad if run > 0 and bad >= 0 else None
     except Exception:
-        return False
+        return None
     finally:
         out_file.unlink(missing_ok=True)
+        if text is not None:
+            copy.unlink(missing_ok=True)
+
+
+def _candidate_executed(test_path, lines):
+    """Candidate assert must execute: breaking it must add a failure.
+
+    No trace state is trusted; early exit, skip, return-before-assert
+    and runner-global forgery cannot manufacture the extra failure.
+    """
+    try:
+        with test_path.open("rb") as fh:
+            raw = fh.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            return False
+        text = raw.decode(errors="ignore")
+    except Exception:
+        return False
+    original = _bad_count(test_path)
+    if original is None:
+        return False
+    source = text.splitlines()
+    for line in sorted(lines):
+        if line < 1 or line > len(source):
+            continue
+        indent = source[line - 1][:len(source[line - 1])
+                                    - len(source[line - 1].lstrip())]
+        mutated = list(source)
+        mutated[line - 1] = indent + "raise AssertionError('candidate')"
+        bad = _bad_count(test_path, "\n".join(mutated) + "\n")
+        if bad is not None and bad > original:
+            return True
+    return False
 
 
 def _suite_passes(test_path):
