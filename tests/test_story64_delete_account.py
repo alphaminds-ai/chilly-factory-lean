@@ -11,7 +11,8 @@ BASE = {"logged_in": True, "can_manage": False, "is_admin": False,
 CASES = [({}, "ok"), ({"logged_in": False}, "login"),
          ({"can_manage": True}, "admin"), ({"is_admin": True}, "admin"),
          ({"eligible_role": False}, "role"), ({"confirm": "delete"}, "confirm"),
-         ({"confirm": " DELETE"}, "confirm"), ({"understand": False}, "confirm"),
+         ({"confirm": " DELETE"}, "confirm"), ({"confirm": "DELETE "}, "confirm"),
+         ({"confirm": "<b>DELETE</b>"}, "confirm"), ({"confirm": ["DELETE"]}, "confirm"), ({"understand": False}, "confirm"),
          ({"balance_cents": 1}, "blocked"), ({"balance_cents": -5}, "blocked"),
          ({"records": 1}, "blocked"), ({"unknown": True}, "unknown"),
          ({"balance_cents": None}, "unknown"), ({"records": None}, "unknown")]
@@ -61,22 +62,34 @@ class Story64(unittest.TestCase):
         self.assertNotIn("user_id']", B.split("chilly_delete_account_handle")[1])
         self.assertNotIn("$_GET['user", B)
         self.assertNotIn("user_pass", B)
+        # DEF-026: handler must pass raw confirm; sanitizing padded/tagged
+        # input to DELETE was the bypass, so its absence is the regression.
+        handler = B.split("chilly_delete_account_handle")[1]
+        self.assertNotIn("sanitize_text_field( wp_unslash( $_POST['delete_confirm']", handler)
+        self.assertIn("'confirm' => isset( $_POST['delete_confirm'] ) ? wp_unslash( $_POST['delete_confirm'] ) : ''", handler)
+        self.assertIn("'1' === wp_unslash( $_POST['delete_understand'] )", handler)
     def test_records_block_fail_closed(self):
         for m in ["chilly_wallets", "balance_cents", "chilly_orders",
                   "chilly_ledger", "wc_get_orders", "chilly_markup_percent",
-                  "last_error", "is_multisite()", "wallet balance is not zero",
+                  "last_error", "is_multisite()", "billing_email", "Throwable",
+                  "FROM {$wpdb->comments}", "wallet balance is not zero",
                   "active records exist", "No payment or payout is made",
                   "nothing was deleted"]:
             self.assertIn(m, B, m)
     def test_success_path_wiring(self):
         for m in ["wp_delete_user( $user->ID )", "wp_destroy_current_session()",
-                  "wp_clear_auth_cookie()", "setcookie( 'chilly_ref', ''",
+                  "wp_clear_auth_cookie()", "'chilly_ref', 'chilly_cookie_consent'",
+                  "delete_transient( 'chilly_code_'", "->destroy_all()",
+                  "chilly_wallets', array( 'user_id' => $user->ID )",
                   "/?account-deleted=1", "Your account has been deleted.",
                   "chilly_catalogue_host_ok()", 'data-delete-account="%s"',
                   '"delete-account"', '"/wallet/", "/my-account/"',
                   "No real account is created or deleted in QA"]:
             self.assertIn(m, B + QA, m)
         self.assertNotIn("wp_delete_user( $user->ID,", B)  # No reassignment.
+        # Balance/records re-checked in handler immediately before delete.
+        self.assertGreaterEqual(B.count("chilly_delete_account_state( $user->ID )"), 3)
+        self.assertLess(B.rindex("chilly_delete_account_state"), B.index("wp_delete_user"))
         self.assertIn(".chilly-delete-account{overflow-wrap:anywhere", CSS)
         self.assertIn("min-height:48px", CSS.split("Story 64")[1])
 if __name__ == "__main__":
