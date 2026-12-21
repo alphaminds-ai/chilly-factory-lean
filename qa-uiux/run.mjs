@@ -598,6 +598,23 @@ for (const view of views) {
     await page.waitForTimeout(300);
     const chat = await page.evaluate(() => ({ open: !document.querySelector(".chilly-chat-panel")?.hidden, text: document.querySelector(".chilly-chat-log")?.innerText || "" }));
     rec("chatbot", view.name, parity.chatBtn && chat.open && /refund policy/i.test(chat.text), chat.text.slice(0,120));
+    // Story 74 (DEF-035): handoff prefilled from the question, consent
+    // present and unchecked, not-AI label, no overflow. Never submits.
+    await page.click(".chilly-chat-handoff-btn");
+    await page.waitForTimeout(200);
+    const handoff = await page.evaluate(() => {
+      const f = document.querySelector(".chilly-chat-handoff-form");
+      const consent = f?.querySelector('input[name="support_consent"]');
+      return { present: !!f && !f.hidden,
+        topic: f?.querySelector('[name="support_topic"]')?.value || "",
+        message: f?.querySelector('[name="support_message"]')?.value || "",
+        email: !!f?.querySelector('input[name="support_email"]'),
+        consent: !!consent && consent.required && !consent.checked,
+        source: f?.querySelector('input[name="support_source"]')?.value || "",
+        notAi: /not AI/i.test(document.querySelector(".chilly-chat-panel")?.innerText || ""),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    rec("chatbot-handoff", view.name, handoff.present && handoff.topic === "Refund" && /refund please/i.test(handoff.message) && handoff.email && handoff.consent && handoff.source === "chatbot" && handoff.notAi && handoff.overflow <= 1, JSON.stringify(handoff).slice(0,200));
     await page.keyboard.press("Escape");
     await page.waitForTimeout(200);
     const chatClosed = await page.evaluate(() => document.querySelector(".chilly-chat-panel")?.hidden === true);
