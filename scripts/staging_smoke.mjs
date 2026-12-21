@@ -19,7 +19,11 @@ const views = [
 // cancel into unknown. Retry transient 429/5xx/timeout only, bounded
 // backoff, never assertions. Console/page errors fail, no exceptions.
 const SMOKE_DEADLINE_MS = 7 * 60_000;
-const CATALOGUE_WAIT_MS = 120_000;
+// Story 71: wait once, bounded, inside the 7-minute deadline. The
+// stale-heartbeat window alone is 180s, and a genuinely running
+// import (recent heartbeat, honest importing) needs time to finish
+// its verifying pass; 120s failed both cases (smoke 50870083685).
+const CATALOGUE_WAIT_MS = 300_000;
 const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 const started = Date.now();
 const elapsed = () => Math.round((Date.now() - started) / 1000);
@@ -115,7 +119,7 @@ try {
       while (catalogue?.state !== "complete"
              && Date.now() - waitStart < CATALOGUE_WAIT_MS) {
         checkDeadline(`${view.name} catalogue`);
-        console.log(`Smoke catalogue poll state=${catalogue?.state} reason=${catalogue?.reason} published=${catalogue?.published}/${catalogue?.total} destinations=${catalogue?.destinations} categories=${catalogue?.categories} elapsed=${elapsed()}s`);
+        console.log(`Smoke catalogue poll state=${catalogue?.state} reason=${catalogue?.reason} finished=${catalogue?.finished} lockActive=${catalogue?.lockActive} lockAge=${catalogue?.lockAge} published=${catalogue?.published}/${catalogue?.total} destinations=${catalogue?.destinations} categories=${catalogue?.categories} elapsed=${elapsed()}s`);
         await sleep(backoff);
         backoff = Math.min(backoff * 2, 30000);
         await navRetry(`${view.name} catalogue reload`, errors, () =>
