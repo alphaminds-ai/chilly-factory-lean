@@ -75,7 +75,10 @@ class Story75(unittest.TestCase):
     def test_qa_locked_clause_and_defect(self):
         self.assertIn('rec("support-ops-locked"', QA)
         clause = QA.split("STORY 75")[1].split("STORY 65")[0]
-        self.assertIn('go("/wp-admin/admin.php?page=chilly-support-inbox")', clause)
+        # Story 77 (DEF-038): fetch with redirects off, never navigate
+        # to wp-admin/wp-login where the host challenge intercepts.
+        self.assertIn('adminLockedFetch("/wp-admin/admin.php?page=chilly-support-inbox")', clause)
+        self.assertNotIn('go("/wp-admin', clause)
         self.assertIn("data-support-ops", clause)
         for banned in ("page.click", "page.fill", "request.post"):
             self.assertNotIn(banned, clause, banned)

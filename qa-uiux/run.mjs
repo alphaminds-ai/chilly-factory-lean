@@ -64,6 +64,45 @@ for (const view of views) {
   };
   const reloadRetry = () => navRetry(() =>
     page.reload({ waitUntil: "domcontentloaded", timeout: 45000 }));
+  // Story 77 (DEF-038): admin locked clauses fetch, never navigate.
+  // wp-admin redirects anonymous visitors to wp-login, where the host
+  // human challenge intercepts the browser and its console and failed
+  // requests fail every view (QA 50896140964, 280/292). A request
+  // with redirects off proves the same lock truthfully: WordPress
+  // itself answers a redirect to the same-origin /wp-login.php path
+  // and the body carries no admin data, and the challenge page is
+  // never loaded, so no console or failed-request record is created
+  // and none is exempted. A bare 403 proves only that this client was
+  // refused (host or WAF block) and never passes; a 200 answer
+  // (challenge or leaked page) never passes either. Unknown never
+  // PASS. Future admin locked clauses, including backup readiness
+  // from PR 116, reuse this helper instead of navigating to
+  // wp-admin; the Story 77 test fails if any clause navigates.
+  const adminLockedFetch = async (path) => {
+    for (let attempt = 1; ; attempt++) {
+      if (Date.now() - qaStarted > QA_DEADLINE_MS)
+        throw new Error("QA deadline exceeded");
+      try {
+        const res = await ctx.request.get(BASE + path, { maxRedirects: 0, timeout: 45000 });
+        const status = res.status();
+        if (!TRANSIENT.has(status) || attempt >= 3)
+          return { status, location: res.headers()["location"] || "", body: await res.text() };
+        console.log(`QA transient [${view.name}] status=${status} attempt=${attempt}`);
+      } catch (e) {
+        if (attempt >= 3 || !/timeout|net::|ECONN|socket/i.test(e.message)) throw e;
+        console.log(`QA transient [${view.name}] ${e.message.split("\n")[0]} attempt=${attempt}`);
+      }
+      await page.waitForTimeout(attempt === 1 ? 5000 : 15000);
+    }
+  };
+  const adminLocked = (probe, markers) => {
+    let loc;
+    try { loc = new URL(probe.location, BASE); } catch { return false; }
+    return [301, 302, 303, 307, 308].includes(probe.status)
+      && loc.origin === new URL(BASE).origin
+      && loc.pathname === "/wp-login.php"
+      && markers.every(m => m instanceof RegExp ? !m.test(probe.body) : !probe.body.includes(m));
+  };
   try {
     // HOME + catalogue state
     let r = await go("/");
@@ -763,21 +802,18 @@ for (const view of views) {
       && help3.overflow <= 1,
       JSON.stringify({ help0, help1, help2, help3 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-help-search.png` });
-    // STORY 75: support ops inbox is admin-only. Logged out, the admin
-    // URL must land on login with no inbox marker and no ticket data.
-    // QA never logs in, never resolves, never creates a ticket.
-    r = await go("/wp-admin/admin.php?page=chilly-support-inbox");
-    const supportOps = await page.evaluate(() => ({
-      text: document.body.innerText.slice(0, 4000),
-      inbox: !!document.querySelector("[data-support-ops]"),
-      resolve: document.querySelectorAll('input[name="ticket_id"]').length,
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      theme: document.documentElement.getAttribute("data-theme") }));
-    rec("support-ops-locked", view.name, r.status() < 400 && /log in|login/i.test(supportOps.text)
-      && !supportOps.inbox && supportOps.resolve === 0
-      && !/Support ticket:|Contact:/.test(supportOps.text)
-      && supportOps.overflow <= 1,
-      JSON.stringify({ ...supportOps, text: supportOps.text.slice(0, 120) }).slice(0, 380));
+    // STORY 75/77: support ops inbox is admin-only. Logged out, fetch
+    // the admin URL with redirects off (DEF-038): WordPress must
+    // answer a redirect to the same-origin /wp-login.php path with
+    // no inbox marker, no resolve input and no ticket or contact
+    // line in the body; a bare 403 or a 200 never passes. The
+    // browser never navigates to wp-admin or wp-login, so the host
+    // human challenge page never loads. QA never logs in, never
+    // resolves, never creates a ticket.
+    const supportOps = await adminLockedFetch("/wp-admin/admin.php?page=chilly-support-inbox");
+    rec("support-ops-locked", view.name,
+      adminLocked(supportOps, ["data-support-ops", /name\s*=\s*["']ticket_id["']/, "Support ticket:", "Contact:"]),
+      `status=${supportOps.status} location=${supportOps.location.slice(0, 120)} bytes=${supportOps.body.length}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
