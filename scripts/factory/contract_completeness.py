@@ -95,6 +95,16 @@ def check(text):
     return errors
 
 
+def _read_capped(path, root, cap=1024 * 1024):
+    """Capped read; symlink escaping root or oversize fails closed."""
+    resolved = path.resolve()
+    if pathlib.Path(root).resolve() not in resolved.parents:
+        return ""
+    with resolved.open("rb") as fh:
+        data = fh.read(cap + 1)
+    return data.decode(errors="ignore") if len(data) <= cap else ""
+
+
 def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
     if argv[:1] == ["--stories-dir"]:
@@ -135,7 +145,7 @@ def main(argv=None):
         # mandatory; omitting it is a fail, not a skip.
         ui = [a for a in argv
               if not re.search(r"^-\s*visual:\s*N/A\b",
-                               pathlib.Path(a).read_text(), re.M | re.I)]
+                               _read_capped(pathlib.Path(a), d), re.M | re.I)]
         manifest = d.parent / "design" / "screenshot-manifest.json"
         if ui and not manifest.is_file():
             print(f"CONTRACT INCOMPLETE {ui[0]}: UI story needs "
@@ -148,7 +158,8 @@ def main(argv=None):
         return 2
     failed = 0
     for name in argv:
-        errors = check(pathlib.Path(name).read_text())
+        errors = check(_read_capped(pathlib.Path(name),
+                                     pathlib.Path(name).parent))
         for e in errors:
             print(f"CONTRACT INCOMPLETE {name}: {e}")
         failed += bool(errors)
