@@ -92,8 +92,8 @@ class Story65(unittest.TestCase):
         self.assertIn("null === $already", HANDLER)  # unknown storage fails closed
         self.assertIn("'' !== (string) $wpdb->last_error", BLOCK)
         self.assertIn("is_wp_error( $ticket_id )", HANDLER)
-        # Failed ticket releases only its own claim token.
-        self.assertIn("DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s\", $claim_name, $token", HANDLER)
+        # Failed ticket releases only its own claim value.
+        self.assertIn("DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s\", $claim_name, $claim_value", HANDLER)
         self.assertLess(HANDLER.index("is_wp_error( $ticket_id )"),
                         HANDLER.index("delete_request=received"))
     def test_no_deletion_or_side_effects(self):
