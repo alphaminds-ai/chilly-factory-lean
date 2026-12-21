@@ -1008,7 +1008,7 @@ function chilly_dashboard_shortcode(): string {
 		. '<p>Balance: USD ' . esc_html( number_format( $balance / 100, 2 ) ) . '</p>'
 		. '<p>Ledger total: USD ' . esc_html( number_format( $ledger / 100, 2 ) ) . '</p>'
 		. '<p>Dry-run staging: checkout and provisioning are disabled, no payout is made.</p>'
-		. '<button type="button" disabled aria-disabled="true">Checkout (dry-run)</button></div>';
+		. '<button type="button" disabled aria-disabled="true">Dry-run only</button></div>';
 	if ( in_array( 'chilly_affiliate', $user->roles, true ) ) {
 		$link = add_query_arg( 'ref', $user->user_login, home_url( '/' ) );
 		$html .= '<div class="chilly-card"><h2>Affiliate</h2><p>Your link: <a href="' . esc_url( $link ) . '">' . esc_html( $link ) . '</a></p>'
