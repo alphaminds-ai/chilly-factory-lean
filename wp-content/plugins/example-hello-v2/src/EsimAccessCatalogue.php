@@ -203,16 +203,6 @@ final class EsimAccessCatalogue {
 	}
 
 	/**
-	 * Story 70: derive catalogue state truthfully. Complete only when
-	 * the import finished flag is set AND live counts are consistent
-	 * (published equals total, destinations present, categories cover
-	 * destinations). A stale importing record (no active lock) is
-	 * honest incomplete with a reason, never complete and never
-	 * importing forever. Unknown never renders complete.
-	 *
-	 * @return array{state: string, reason: string, finished: bool}
-	 */
-	/**
 	 * Story 71: the sync lock option is the writer heartbeat. It is
 	 * active only with a heartbeat age of 0 to 179 seconds (the writer
 	 * beats every 30 seconds). Absent, older, or future-dated (clock
@@ -223,7 +213,7 @@ final class EsimAccessCatalogue {
 		return $lock_at > 0 && $age >= 0 && $age < 180;
 	}
 
-	/** Story 71: live counts alone prove a complete catalogue. */
+	/** Story 71: counts are necessary, never sufficient, for complete. */
 	public static function countsComplete( int $published, int $total, int $destinations, int $categories ): bool {
 		return $total > 0 && $published === $total && $destinations > 0 && $categories >= $destinations;
 	}
@@ -232,16 +222,23 @@ final class EsimAccessCatalogue {
 	 * Story 71 reconcile decision, pure and idempotent. A writer that
 	 * finished every upsert but was killed before the final state
 	 * write left importing with finished 0 beside complete counts
-	 * (smoke 50870083685). When counts are complete, provenance still
-	 * matches the deployed snapshot and Woo state, and no heartbeat
-	 * proves a live writer, the truthful record is complete with
-	 * finished 1: promote-complete. A recent heartbeat is a genuinely
-	 * running import: none, never fake complete while it runs.
-	 * Anything else stale keeps the Story 70 demotion so the
-	 * verifying re-sync repairs it. Failed, unknown and pending
-	 * records have no proven provenance and never promote.
+	 * (smoke 50870083685). Promotion to complete with finished 1
+	 * requires ALL of: no heartbeat proving a live writer, complete
+	 * counts, snapshot/Woo provenance match, and per-package content
+	 * verification (SKU, catalogue hash, supplier, price, visibility,
+	 * dry-run) against the current supplier rows. Counts plus
+	 * provenance alone can fake complete: the sync writes the new
+	 * snapshot hash and total before the first upsert, so a same-total
+	 * snapshot change whose writer died early leaves stale content
+	 * beside matching counts; content verification is what seals it.
+	 * A recent heartbeat is a genuinely running import: none, never
+	 * fake complete while it runs. Incomplete is already honest and
+	 * the verifying re-sync owns its repair (none, so reconcile never
+	 * re-verifies on repeat requests). Failed, unknown and pending
+	 * never promote. Anything else stale demotes so the verifying
+	 * re-sync repairs it.
 	 */
-	public static function reconcileAction( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active, bool $provenance_matches ): string {
+	public static function reconcileAction( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active, bool $provenance_matches, bool $content_verified ): string {
 		if ( $lock_active ) {
 			return 'none';
 		}
@@ -249,8 +246,8 @@ final class EsimAccessCatalogue {
 			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
 			return 'none'; // Already truthful; reconcile is idempotent.
 		}
-		if ( $provenance_matches
-			&& in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Incomplete->value, CatalogueState::Complete->value ), true )
+		if ( $provenance_matches && $content_verified
+			&& in_array( $stored_state, array( CatalogueState::Importing->value, CatalogueState::Complete->value ), true )
 			&& self::countsComplete( $published, $total, $destinations, $categories ) ) {
 			return 'promote-complete';
 		}
@@ -260,6 +257,16 @@ final class EsimAccessCatalogue {
 		return 'none';
 	}
 
+	/**
+	 * Story 70: derive catalogue state truthfully. Complete only when
+	 * the import finished flag is set AND live counts are consistent
+	 * (published equals total, destinations present, categories cover
+	 * destinations). A stale importing record (no active lock) is
+	 * honest incomplete with a reason, never complete and never
+	 * importing forever. Unknown never renders complete.
+	 *
+	 * @return array{state: string, reason: string, finished: bool}
+	 */
 	public static function deriveState( string $stored_state, bool $finished, int $published, int $total, int $destinations, int $categories, bool $lock_active ): array {
 		$incomplete = static fn( string $reason ): array => array( 'state' => CatalogueState::Incomplete->value, 'reason' => $reason, 'finished' => false );
 		if ( $total <= 0 ) {

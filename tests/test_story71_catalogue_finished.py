@@ -54,16 +54,17 @@ echo "lock OK";
         out = php_out(r'''
 require "wp-content/plugins/example-hello-v2/src/EsimAccessCatalogue.php";
 use ChillyLean\EsimAccessCatalogue;
-$a = EsimAccessCatalogue::reconcileAction("importing", false, 3288, 3288, 226, 226, false, true);
+$a = EsimAccessCatalogue::reconcileAction("importing", false, 3288, 3288, 226, 226, false, true, true);
 assert($a === "promote-complete", $a);
 // After promotion the record is complete+finished: idempotent none.
-$b = EsimAccessCatalogue::reconcileAction("complete", true, 3288, 3288, 226, 226, false, true);
+$b = EsimAccessCatalogue::reconcileAction("complete", true, 3288, 3288, 226, 226, false, true, true);
 assert($b === "none", $b);
-// Demoted incomplete with counts later complete also promotes.
-$c = EsimAccessCatalogue::reconcileAction("incomplete", false, 3000, 3000, 200, 210, false, true);
-assert($c === "promote-complete", $c);
+// Demoted incomplete stays honest: the verifying re-sync, not a
+// repeated reconcile verify, owns repair back to complete.
+$c = EsimAccessCatalogue::reconcileAction("incomplete", false, 3000, 3000, 200, 210, false, true, true);
+assert($c === "none", $c);
 // Stored complete but finished flag lost promotes back truthfully.
-$d = EsimAccessCatalogue::reconcileAction("complete", false, 3288, 3288, 226, 226, false, true);
+$d = EsimAccessCatalogue::reconcileAction("complete", false, 3288, 3288, 226, 226, false, true, true);
 assert($d === "promote-complete", $d);
 echo "promote OK";
 ''')
@@ -73,7 +74,8 @@ echo "promote OK";
                       "'promote-complete'", "$stored['finished'] = 1",
                       "$stored['state'] = 'complete'", "hash_equals( $snap_hash",
                       "chilly_catalogue_derived( true )",
-                      "! $d['lock_active']"):
+                      "if ( $d['lock_active'] )",
+                      "chilly_catalogue_content_verified("):
             self.assertIn(token, rec)
         self.assertIn("add_action( 'init', 'chilly_catalogue_reconcile', 49 )", PLUGIN)
 
@@ -83,7 +85,7 @@ echo "promote OK";
         out = php_out(r'''
 require "wp-content/plugins/example-hello-v2/src/EsimAccessCatalogue.php";
 use ChillyLean\EsimAccessCatalogue;
-$a = EsimAccessCatalogue::reconcileAction("importing", false, 3288, 3288, 226, 226, true, true);
+$a = EsimAccessCatalogue::reconcileAction("importing", false, 3288, 3288, 226, 226, true, true, true);
 assert($a === "none", $a);
 $r = EsimAccessCatalogue::deriveState("importing", false, 3288, 3288, 226, 226, true);
 assert($r["state"] === "importing" && $r["reason"] === "importing" && $r["finished"] === false, json_encode($r));
@@ -113,27 +115,76 @@ echo "active OK";
 require "wp-content/plugins/example-hello-v2/src/EsimAccessCatalogue.php";
 use ChillyLean\EsimAccessCatalogue;
 $cases = [
-  // stored, finished, published, total, dest, cat, lock, provenance, want
-  ["importing", false, 3288, 3288, 226, 226, false, false, "demote-incomplete"], // hash/Woo mismatch
-  ["importing", false, 3287, 3288, 226, 226, false, true, "demote-incomplete"],  // below total
-  ["importing", false, 3289, 3288, 226, 226, false, true, "demote-incomplete"],  // exceeds total
-  ["importing", false, 3288, 3288, 0, 226, false, true, "demote-incomplete"],    // no destinations
-  ["importing", false, 3288, 3288, 226, 225, false, true, "demote-incomplete"],  // categories short
-  ["complete", true, 3287, 3288, 226, 226, false, true, "demote-incomplete"],    // complete but counts broke
-  ["failed", false, 3288, 3288, 226, 226, false, true, "none"],                  // failed never promotes
-  ["unknown", false, 3288, 3288, 226, 226, false, true, "none"],
-  ["pending", false, 3288, 3288, 226, 226, false, true, "none"],
-  ["incomplete", false, 3287, 3288, 226, 226, false, true, "none"],              // already honest, scheduler retries
+  // stored, finished, published, total, dest, cat, lock, provenance, content, want
+  ["importing", false, 3288, 3288, 226, 226, false, false, true, "demote-incomplete"], // hash/Woo mismatch
+  ["importing", false, 3287, 3288, 226, 226, false, true, true, "demote-incomplete"],  // below total
+  ["importing", false, 3289, 3288, 226, 226, false, true, true, "demote-incomplete"],  // exceeds total
+  ["importing", false, 3288, 3288, 0, 226, false, true, true, "demote-incomplete"],    // no destinations
+  ["importing", false, 3288, 3288, 226, 225, false, true, true, "demote-incomplete"],  // categories short
+  ["complete", true, 3287, 3288, 226, 226, false, true, true, "demote-incomplete"],    // complete but counts broke
+  ["failed", false, 3288, 3288, 226, 226, false, true, true, "none"],                  // failed never promotes
+  ["unknown", false, 3288, 3288, 226, 226, false, true, true, "none"],
+  ["pending", false, 3288, 3288, 226, 226, false, true, true, "none"],
+  ["incomplete", false, 3287, 3288, 226, 226, false, true, true, "none"],              // already honest, scheduler retries
+  ["importing", false, 3288, 3288, 226, 226, false, true, false, "demote-incomplete"], // same-count stale content: counts+provenance match, per-package content does not
+  ["complete", false, 3288, 3288, 226, 226, false, true, false, "demote-incomplete"],  // unfinished complete, stale content
+  ["importing", false, 3288, 3288, 226, 226, false, false, true, "demote-incomplete"], // content ok but provenance mismatch
 ];
 foreach ($cases as $i => $c) {
-  $a = EsimAccessCatalogue::reconcileAction($c[0], $c[1], $c[2], $c[3], $c[4], $c[5], $c[6], $c[7]);
-  assert($a === $c[8], "case $i: $a want {$c[8]}");
+  $a = EsimAccessCatalogue::reconcileAction($c[0], $c[1], $c[2], $c[3], $c[4], $c[5], $c[6], $c[7], $c[8]);
+  assert($a === $c[9], "case $i: $a want {$c[9]}");
 }
 echo "guard OK";
 ''')
         self.assertIn("guard OK", out)
         self.assertIn("function countsComplete", ENGINE)
         self.assertIn("function reconcileAction", ENGINE)
+
+    def test_repair_unauth_cas_content_heartbeat_docblock(self):
+        # REV71/SEC71 repair: unauthenticated visitors never write
+        # catalogue state; promotion needs per-package content proof,
+        # not counts; lock/state writes are compare-and-swap against
+        # the exact values read; heartbeat covers slug-migrate and
+        # unpublish; already-truthful complete returns before hashing
+        # the snapshot; deriveState keeps its shape docblock.
+        rec = PLUGIN.split("function chilly_catalogue_reconcile")[1].split("add_action")[0]
+        for token in ("wp_doing_cron()", "current_user_can( 'manage_options' )",
+                      "chilly_catalogue_content_verified(",
+                      "chilly_catalogue_delete_option_if(",
+                      "chilly_catalogue_cas_option("):
+            self.assertIn(token, rec)
+        self.assertNotIn("delete_option( 'chilly_catalogue_sync_lock' )", PLUGIN)
+        self.assertNotIn("update_option( 'chilly_catalogue_sync_v1', $stored )", rec)
+        # Content proof is gathered before any promote write, and the
+        # already-complete early return precedes snapshot hashing.
+        self.assertLess(rec.index("chilly_catalogue_content_verified("),
+                        rec.index("$stored['finished'] = 1"))
+        self.assertLess(rec.index("countsComplete("), rec.index("hash_file("))
+        # Per-package verification mirrors the sync fast path.
+        verify = PLUGIN.split("function chilly_catalogue_content_verified")[1].split("\nfunction ")[0]
+        for token in ("chilly_catalogue_existing_map()", "EsimAccessCatalogue::validate(",
+                      "_chilly_catalogue_hash", "_chilly_supplier", "_sku",
+                      "_regular_price", "_catalog_visibility",
+                      "_chilly_provisioning_dry_run", "'publish'"):
+            self.assertIn(token, verify)
+        # CAS helpers compare against the exact raw value read.
+        for fn in ("chilly_catalogue_option_raw", "chilly_catalogue_cas_option",
+                   "chilly_catalogue_delete_option_if", "chilly_catalogue_heartbeat"):
+            self.assertIn(f"function {fn}", PLUGIN)
+        self.assertIn("option_value = %s", PLUGIN)
+        # Heartbeat through the previously heartbeat-free phases, and
+        # sync takeover/finally never delete another writer's lock.
+        self.assertIn("chilly_destination_slug_migrate( true, $heartbeat )", PLUGIN)
+        migrate = PLUGIN.split("function chilly_destination_slug_migrate")[1].split("add_action")[0]
+        self.assertIn("$heartbeat", migrate)
+        sync = PLUGIN.split("function chilly_esimaccess_sync")[1].split("add_action")[0]
+        self.assertIn("chilly_catalogue_delete_option_if( 'chilly_catalogue_sync_lock'", sync)
+        self.assertIn("lockActive(", sync)
+        # Displaced docblock restored above deriveState (PHPStan L6).
+        shape = ENGINE.index("@return array{state: string, reason: string, finished: bool}")
+        self.assertLess(shape, ENGINE.index("function deriveState"))
+        self.assertGreater(shape, ENGINE.index("function reconcileAction"))
+        self.assertNotIn("counts alone prove", ENGINE)
 
     def test_contract_acdsp_and_def031(self):
         for token in ("## Ask Check Decide Save Pick", "Story ask:", "- ASK:",

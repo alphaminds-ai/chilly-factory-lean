@@ -75,8 +75,12 @@ echo "derive OK";
         self.assertIn("'promote-complete'", rec)
         self.assertIn("'incomplete'", rec)
         self.assertIn("$d['reason']", rec)
-        # Only a stale lock is cleared; active import untouched.
-        self.assertIn("! $d['lock_active']", rec)
+        # Only a stale lock is cleared (compare-and-delete of the
+        # exact value read); active import untouched, unauthenticated
+        # visitors never write (Story 71 repair).
+        self.assertIn("if ( $d['lock_active'] )", rec)
+        self.assertIn("chilly_catalogue_delete_option_if(", rec)
+        self.assertIn("wp_doing_cron()", rec)
         self.assertIn("add_action( 'init', 'chilly_catalogue_reconcile', 49 )", PLUGIN)
         # Scheduler runs after reconcile and retries bounded.
         self.assertIn("add_action( 'init', 'chilly_schedule_catalogue_sync', 50 )", PLUGIN)
@@ -86,8 +90,8 @@ echo "derive OK";
         for token in ("chilly_catalogue_existing_map", "_chilly_catalogue_hash",
                       "_chilly_provisioning_dry_run", "_catalog_visibility",
                       "hash_equals( $pkg_hash", "time() - $last_beat >= 30",
-                      "update_option( 'chilly_catalogue_sync_lock'",
-                      "time() - $lock_at < 180",
+                      "chilly_catalogue_heartbeat( $last_beat )",
+                      "EsimAccessCatalogue::lockActive( (int) $lock_raw, time() )",
                       "'finished'     => $complete ? 1 : 0",
                       "$live['published'] === $total",
                       "'destinations' => $live['destinations']"):
