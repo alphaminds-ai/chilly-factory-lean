@@ -145,6 +145,27 @@ function chilly_lean_plans(): string {
 }
 add_shortcode( 'chilly_plans', 'chilly_lean_plans' );
 
+/** One-day plan: validity meta starts "1 day" (Story 54). */
+function chilly_lean_one_day( mixed $validity ): bool {
+	return is_string( $validity ) && 1 === preg_match( '/^1\s+day\b/i', trim( $validity ) );
+}
+
+/**
+ * Story 55 / DEF-019: single plan-type classification, derived only
+ * from the published title and meta. Unlimited when the name says
+ * Unlimited, or when it is a one-day plan with fair-use meta (daily
+ * allowance, then continuation at the fair-use speed on the plan).
+ * Everything else is fixed, including a one-day plan with no
+ * fair-use meta. Counts and row data-plan-type both use this result.
+ */
+function chilly_lean_plan_type( string $title, mixed $validity, mixed $fup ): string {
+	if ( false !== stripos( $title, 'unlimited' ) ) {
+		return 'unlimited';
+	}
+	return chilly_lean_one_day( $validity ) && is_string( $fup ) && '' !== trim( $fup )
+		? 'unlimited' : 'fixed';
+}
+
 /**
  * Story 18 destination page: plan rows derived live from published
  * WooCommerce products in the queried product_cat term. Nothing
@@ -172,11 +193,18 @@ function chilly_lean_destination(): string {
 	if ( array() === $products ) {
 		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head . $empty . '</section>';
 	}
-	// Story 54: type and one-day eligibility derive live from published
-	// plan name + validity meta. Unlimited only when the name says so.
+	// Story 55: classify each plan once from published title/meta;
+	// the toggle counts and the row data-plan-type share the result.
 	$counts = array( 'all' => count( $products ), 'unlimited' => 0, 'fixed' => 0 );
-	foreach ( $products as $product ) {
-		$counts[ false !== stripos( get_the_title( $product ), 'unlimited' ) ? 'unlimited' : 'fixed' ]++;
+	$plan_types = array(); $one_days = array();
+	foreach ( $products as $i => $product ) {
+		$validity = get_post_meta( $product->ID, '_chilly_validity', true );
+		$one_days[ $i ] = chilly_lean_one_day( $validity );
+		$plan_types[ $i ] = chilly_lean_plan_type(
+			get_the_title( $product ), $validity,
+			get_post_meta( $product->ID, '_chilly_fup', true )
+		);
+		$counts[ $plan_types[ $i ] ]++;
 	}
 	$toggle = '<div class="chilly-data-toggle" role="group" aria-label="'
 		. esc_attr__( 'Plan type', 'chilly-lean' ) . '">';
@@ -189,14 +217,14 @@ function chilly_lean_destination(): string {
 			. esc_attr( $filter ) . '" aria-pressed="' . ( 'all' === $filter ? 'true' : 'false' ) . '">'
 			. esc_html( $filter_label ) . ' (' . esc_html( (string) $counts[ $filter ] ) . ')</button>';
 	}
-	$toggle .= '</div>';
+	$toggle .= '</div><p class="chilly-unlimited-note">'
+		. esc_html__( 'Unlimited includes daily plans that continue at the fair-use speed shown on each plan after the daily allowance.', 'chilly-lean' )
+		. '</p>';
 	$rows = ''; $first_label = ''; $first_price = '0'; $first_one_day = false;
 	foreach ( $products as $i => $product ) {
 		$price = get_post_meta( $product->ID, '_price', true );
 		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
-		$validity = get_post_meta( $product->ID, '_chilly_validity', true );
-		$one_day = is_string( $validity ) && 1 === preg_match( '/^1\s+day\b/i', trim( $validity ) );
-		$plan_type = false !== stripos( get_the_title( $product ), 'unlimited' ) ? 'unlimited' : 'fixed';
+		$one_day = $one_days[ $i ];
 		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
 			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
 		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; $first_one_day = $one_day; }
@@ -214,7 +242,7 @@ function chilly_lean_destination(): string {
 			$fine .= '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> '
 				. esc_html( is_string( $val ) && '' !== $val ? $val : __( 'not provided by supplier', 'chilly-lean' ) ) . '</span>';
 		}
-		$rows .= '<label class="chilly-plan-row" data-plan-type="' . esc_attr( $plan_type ) . '"><input type="radio" name="chilly-plan" value="'
+		$rows .= '<label class="chilly-plan-row" data-plan-type="' . esc_attr( $plan_types[ $i ] ) . '"><input type="radio" name="chilly-plan" value="'
 			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
 			. '" data-one-day="' . ( $one_day ? '1' : '0' ) . '" data-plan-title="' . esc_attr( get_the_title( $product ) )
 			. '" data-destination="' . esc_attr( $term->name ) . '"'
