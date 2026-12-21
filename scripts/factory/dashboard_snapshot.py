@@ -144,17 +144,16 @@ def run_text(r):
             f" ({r.get('branch')}) @ {r.get('sha', UNKNOWN)}") if r else UNKNOWN
 
 def _run_evidence(run, source_head, label):
-    """DEF-028: PASS/FAIL only at the full exact head. A 7-char prefix
-    (helper runs/commits) is stale-or-unknown, never exact-head proof."""
+    """Record only, never proof: status stays unknown whatever the run
+    says, because this snapshot file is builder-editable. The detail
+    names the exact run id/head/branch so a reader can check GitHub;
+    a run not at the full exact source head is labelled stale."""
     if not run:
         return ("unknown", f"no {label} run in snapshot source")
     sha = str(run.get("sha", ""))
     exact = bool(gates.FULL_HEAD.match(sha)) and sha == str(source_head or "")
-    if exact and run.get("conclusion") == "failure":
-        return ("fail", run_text(run), sha, source_head)
-    if exact and run.get("conclusion") == "success":
-        return ("pass", run_text(run), sha, source_head)
-    return ("unknown", f"stale, prefix-only or unfinished, not PASS: {run_text(run)}")
+    bound = "at exact source head" if exact else "stale/prefix-only head, not exact"
+    return ("unknown", f"record only, not proof ({bound}): {run_text(run)}")
 
 def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
                    guardrails_text, source_head, gates_policy=None):
@@ -163,7 +162,7 @@ def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
                    issues=issues, runs=runs, guardrails=guardrails_text,
                    source_head=source_head, gates=gates_policy).items()}
     failed = [r for r in runs if r.get("conclusion") in ("failure", "cancelled")] if runs else []
-    deploy = next((r for r in runs if "Staging" in r.get("name", "")), None) if runs else None
+    deploy = next((r for r in runs if r.get("name") == "Staging Deploy (test2 only)"), None) if runs else None
     ci = next((r for r in runs if r.get("name") == "CI"), None) if runs else None
     async_runs = [r for r in runs if "Async" in r.get("name", "") or "QA" in r.get("name", "")] if runs else []
     def unk(src): return [f"unknown: {src} source unavailable"]
@@ -213,7 +212,7 @@ def build_snapshot(*, now, stories, metrics, defects, prs, issues, runs,
             dead.append({"item": run_text(r), "url": r.get("url", ""), **item,
                          "auto_merge": False,
                          "trace": f"GitHub run {r['id']} @ {r.get('sha', UNKNOWN)} {r.get('url','')}"})
-    qa_run = next((r for r in runs if "QA" in r.get("name", "")), None) if runs else None
+    qa_run = next((r for r in runs if r.get("name") == "QA UIUX functional (test2 only)"), None) if runs else None
     labelled = [p["number"] for p in prs if "policy-approved" in (p.get("labels") or [])] if prs else []
     unknown_why = {"build-local-verify": "local verify result not in snapshot source",
         "reviewer": "reviewer verdict comments not in snapshot source",
