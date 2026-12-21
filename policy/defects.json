@@ -31,30 +31,30 @@
   {
    "clause": "Sohail approves story contract or named batch before build",
    "id": "DEF-005",
-   "marker": "Approved:",
+   "marker": "Approved: Sohail",
    "name": "self-approved story sequence",
-   "test": "tests/test_story19_parity.py"
+   "test": "tests/test_story23_clean_code_gates.py"
   },
   {
    "clause": "one story per lane, checkpoint counts",
    "id": "DEF-006",
-   "marker": "first-pass",
+   "marker": "test_first_pass_deletion_rename_invented_yes_fail",
    "name": "bundled stories long lane no checkpoint",
+   "test": "tests/test_story23_clean_code_gates.py"
+  },
+  {
+   "clause": "every require_once target exists in repo tree; isolated lane worktree",
+   "id": "DEF-007",
+   "marker": "test_no_contaminated_require",
+   "name": "shared local tree contamination require without source",
    "test": "tests/test_story19_parity.py"
   },
   {
-   "id": "DEF-007",
-   "name": "shared local tree contamination require without source",
-   "clause": "every require_once target exists in repo tree; isolated lane worktree",
-   "test": "tests/test_story19_parity.py",
-   "marker": "test_no_contaminated_require"
-  },
-  {
-   "id": "DEF-008",
-   "name": "reviewer keeps finding defects builder contract missed",
    "clause": "contract completeness visual/data/security/unknown/stale/behavioural checked before build; behavioural+property tests; first-pass measured",
-   "test": "tests/test_story23_clean_code_gates.py",
-   "marker": "contract completeness"
+   "id": "DEF-008",
+   "marker": "ClassEscapesRound2",
+   "name": "reviewer keeps finding defects builder contract missed",
+   "test": "tests/test_story23_clean_code_gates.py"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS. Register never shrinks.",
