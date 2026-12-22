@@ -20,7 +20,7 @@ class Story91(unittest.TestCase):
         body = block.group(1)
         for needle in ("display:inline-flex", "width:38px",
                        "height:38px", "border-radius:11px",
-                       "background-color:#FFD02E", "color:#101418"):
+                       "background-color:var(--chilly-yellow)", "color:var(--chilly-ink)"):
             self.assertIn(needle, body)
         # Restated last: after the base mark rule and Story 89 block.
         self.assertGreater(CSS.rindex(".chilly-logo>span.chilly-logo-mark"),
@@ -30,14 +30,14 @@ class Story91(unittest.TestCase):
             "{width:34px;height:34px}}", CSS)
     def test_logo_dot_contrast_both_themes(self):
         self.assertIn(
-            ".chilly-logo>span:not(.chilly-logo-mark){color:#7A4D00}", CSS)
+            ".chilly-logo>span:not(.chilly-logo-mark){color:var(--chilly-logo-accent)}", CSS)
         self.assertIn(
             ':root[data-theme="dark"] '
-            ".chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}", CSS)
+            ".chilly-logo>span:not(.chilly-logo-mark){color:var(--chilly-yellow)}", CSS)
         self.assertIn(
             "@media (prefers-color-scheme:dark)"
             "{:root:not([data-theme=\"light\"]) "
-            ".chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}}", CSS)
+            ".chilly-logo>span:not(.chilly-logo-mark){color:var(--chilly-yellow)}}", CSS)
         self.assertNotIn(".chilly-logo span{", CSS)
         self.assertNotIn('.chilly-logo-mark{color:#FFD02E}', CSS)
     def test_qa_full_detail_not_weakened(self):

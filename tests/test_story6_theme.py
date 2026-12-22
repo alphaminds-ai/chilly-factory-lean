@@ -7,7 +7,7 @@ class Theme(unittest.TestCase):
    self.assertTrue((T/p).exists(),p)
  def test_theme_json_tokens(self):
   d=json.loads((T/"theme.json").read_text()); s=json.dumps(d)
-  for c in ["#FFD02E","#101418","#FFFFFF","#F6F7F9"]: self.assertIn(c,s)
+  for c in ["#FFD02E","#101418","#FFFFFF","#E8EEF5"]: self.assertIn(c,s)
   self.assertEqual(d["version"],3)
  def test_native_blocks_only(self):
   s="".join(p.read_text() for p in T.rglob("*") if p.is_file())

@@ -21,25 +21,36 @@
         },
         {
           "slug": "paper",
-          "color": "#FFFFFF",
+          "color": "#F1F5F9",
           "name": "Paper"
         },
         {
           "slug": "mist",
-          "color": "#F6F7F9",
+          "color": "#E8EEF5",
           "name": "Mist"
         },
         {
           "slug": "line",
-          "color": "#E6E8EC",
+          "color": "#B9C6D6",
           "name": "Line"
         },
         {
           "slug": "sky",
           "color": "#EAF3FE",
           "name": "Pale Sky"
+        },
+        {
+          "slug": "surface",
+          "color": "#FFFFFF",
+          "name": "Surface"
+        },
+        {
+          "slug": "muted",
+          "color": "#4B5563",
+          "name": "Muted"
         }
-      ]
+      ],
+      "custom": false
     },
     "typography": {
       "fontFamilies": [
@@ -80,12 +91,17 @@
           "name": "Extra large"
         }
       ]
+    },
+    "custom": {
+      "radiusCard": "20px",
+      "radiusControl": "14px",
+      "elevationCard": "0 6px 18px rgb(16 20 24 / 10%)"
     }
   },
   "styles": {
     "color": {
-      "background": "#FFFFFF",
-      "text": "#101418"
+      "background": "var:preset|color|paper",
+      "text": "var:preset|color|ink"
     },
     "typography": {
       "fontFamily": "var(--wp--preset--font-family--jakarta)",

@@ -69,3 +69,13 @@ enforce the visual gate on test2, at exact head?
 - DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json decide rules, green auto-approve unchanged.
 - SAVE: pull request verdicts, run ids and DEF-071 with ids or links, no secret values.
 - PICK: merge and deploy, repair lane, next story, park or discard, named owner or lane, no idle blocked work.
+
+## Gemini review (harsh)
+Share pages returned only a sign-in shell to fetched text on
+2026-12-22, so their full content is unknown and not claimed.
+Third share 1a9hRyqHVdcm also returned only a sign-in shell; content unknown. The Tailwind token text Sohail pasted: agree semantic tokens
+(canvas, surface, border, text, accent, radius, shadow, font)
+stop hardcoded drift. Disagree adding Tailwind or React to a
+WordPress theme. Adopted: WordPress CSS semantic tokens, a
+machine ban on component hex colours outside token lines, and
+tablet views. Unproven: any other Gemini claim.
