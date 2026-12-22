@@ -968,6 +968,30 @@ for (const view of views) {
       && refund86.overflow <= 1 && refund86.theme === view.scheme,
       JSON.stringify({ terms86, refund86 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-terms-refund-86.png` });
+    // STORY 87: wrong-spelling search suggestion, labelled.
+    r = await go("/");
+    const fuzzy87 = await page.evaluate(async () => {
+      const input = document.querySelector(".chilly-search-input");
+      if (!input) return { missing: true };
+      input.focus();
+      input.value = "Japna";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(res => setTimeout(res, 300));
+      const box = document.querySelector(".chilly-search-dropdown");
+      const text = box ? box.innerText : "";
+      input.value = "zzzzqq";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(res => setTimeout(res, 300));
+      const noneText = box ? box.innerText : "";
+      return { text, noneText,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") };
+    });
+    rec("search-fuzzy-87", view.name,
+      /Did you mean:/.test(fuzzy87.text || "") && /Japan/.test(fuzzy87.text || "")
+      && /No destination matches/.test(fuzzy87.noneText || "")
+      && fuzzy87.overflow <= 1 && fuzzy87.theme === view.scheme,
+      JSON.stringify(fuzzy87).slice(0, 300));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

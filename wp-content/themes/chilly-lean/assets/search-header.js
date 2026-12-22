@@ -44,11 +44,45 @@
   }
 
   function destinations() { return Array.isArray(window.chillyDestinations) ? window.chillyDestinations : []; }
+  /* Story 87 (DEF-048): bounded wrong-spelling suggestion.
+     Only when no direct match: edit distance at most 2 (or one
+     transposition) against live destination names, best first.
+     A suggestion is labelled, never silently substituted. */
+  function editDistance(a, b) {
+    if (Math.abs(a.length - b.length) > 2) return 3;
+    var prev = [], i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
+          prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+          cur[j] = Math.min(cur[j], prev[j - 2] + 1);
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  var lastSuggestion = false;
   function matches(q) {
     q = q.trim().toLowerCase();
     var all = destinations();
+    lastSuggestion = false;
     if (!q) return all.slice(0, 8);
     var hit = all.filter(function (d) { return d.name.toLowerCase().indexOf(q) !== -1; });
+    if (!hit.length && q.length >= 3) {
+      var scored = all.map(function (d) {
+        return { d: d, dist: editDistance(q, d.name.toLowerCase()) };
+      }).filter(function (x) { return x.dist <= 2; });
+      scored.sort(function (a, b) {
+        return a.dist - b.dist || a.d.name.localeCompare(b.d.name);
+      });
+      if (scored.length) {
+        lastSuggestion = true;
+        return scored.slice(0, 3).map(function (x) { return x.d; });
+      }
+    }
     hit.sort(function (a, b) {
       var ae = a.name.toLowerCase() === q ? 0 : 1, be = b.name.toLowerCase() === q ? 0 : 1;
       return ae - be || a.name.localeCompare(b.name) || ((a.slug||a.url).length - (b.slug||b.url).length); // Story 29: plain country first
@@ -70,6 +104,14 @@
       } else if (!rows.length) {
         box.innerHTML = '<li class="chilly-search-empty" role="option" aria-disabled="true">No destination matches. Press Search for product results.</li>';
       } else {
+        if (lastSuggestion) {
+          var head = document.createElement("li");
+          head.className = "chilly-search-suggest";
+          head.setAttribute("role", "option");
+          head.setAttribute("aria-disabled", "true");
+          head.textContent = "Did you mean:";
+          box.appendChild(head);
+        }
         rows.forEach(function (d, i) {
           var li = document.createElement("li");
           li.className = "chilly-search-option"; li.setAttribute("role", "option");
