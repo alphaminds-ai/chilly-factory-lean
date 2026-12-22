@@ -16,7 +16,7 @@ delete_option( 'chilly_chatbot_api_key' );
 delete_option( 'chilly_chatbot_webhook_secret' );
 
 global $wpdb;
-// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Bounded uninstall cleanup.
+// Bounded uninstall cleanup of this plugin transients only.
 $wpdb->query(
 	$wpdb->prepare(
 		"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
