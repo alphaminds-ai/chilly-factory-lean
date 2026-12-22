@@ -496,6 +496,13 @@
    "clause": "Help bottom 12, Ask above with gap, mirror-home askHelpStacked true, Help clickable; tablet 641-1024 header mobile order logo Get eSIM one row; QA mirror-home-101 get-esim-aligned all 6 views",
    "test": "tests/test_story114_ask_help_tablet.py",
    "marker": "qa mirror-home askHelpStacked get-esim-aligned tablet"
+  },
+  {
+   "id": "DEF-075",
+   "name": "QA 51102666671 Japan unlimited visible 0 of 28, malformed span details plan markup (Story 115)",
+   "clause": "plan main and price wrap are divs, details inside div, no p inside span; QA plan-cards-110 visible equals count All Unlimited Fixed all views",
+   "test": "tests/test_story115_plan_markup.py",
+   "marker": "qa plan-cards-110 unlimited visible equals count"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
