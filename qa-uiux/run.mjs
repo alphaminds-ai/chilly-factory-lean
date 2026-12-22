@@ -864,6 +864,9 @@ for (const view of views) {
     // the viewport when it appears, with no QA scrolling to
     // reveal it; the app itself keeps it in view. Rect, panel
     // rect and a centre hit test are recorded either way.
+    // Story 104 (DEF-065): a zero rect means not rendered, so
+    // QA also records the hidden flag, computed display and
+    // button count, and requires the rect inside the panel.
     await page.waitForTimeout(200);
     const aiConfirm = await page.evaluate(() => {
       const c = document.querySelector(".chilly-ai-confirm");
@@ -876,9 +879,19 @@ for (const view of views) {
         prompt: /create a support ticket/.test(
           document.querySelector(".chilly-ai-log")?.innerText || ""),
         citations: document.querySelectorAll(".chilly-ai-log a").length,
-        confirmVisible: !!r && r.height >= 44 && r.top >= 0
+        confirmHidden: !!c?.hidden,
+        confirmDisplay: c ? getComputedStyle(c).display : "",
+        confirmCount: document.querySelectorAll(
+          ".chilly-ai-confirm").length,
+        confirmVisible: !!r && !!pr && !c.hidden
+          && getComputedStyle(c).display !== "none"
+          && document.querySelectorAll(
+            ".chilly-ai-confirm").length === 1
+          && r.height >= 44 && r.width >= 44 && r.top >= 0
           && r.bottom <= window.innerHeight && r.left >= 0
           && r.right <= window.innerWidth
+          && r.top >= pr.top && r.bottom <= pr.bottom
+          && r.left >= pr.left && r.right <= pr.right
           && (hit === c || c.contains(hit)),
         confirmRect: r ? [Math.round(r.left), Math.round(r.top),
           Math.round(r.right), Math.round(r.bottom)] : null,
@@ -913,7 +926,7 @@ for (const view of views) {
       && aiConfirm.confirmVisible === true
       && aiDone.externalSend === "0" && aiDone.overflow <= 1
       && aiDone.theme === view.scheme && aiClosed,
-      JSON.stringify({ aiClosedDefault, aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1000));
+      JSON.stringify({ aiClosedDefault, aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1200));
     for (const [label,path,re] of [["support-page","/support/",/support/i],["privacy-page","/privacy-policy/",/privacy/i],["terms-page","/terms/",/terms/i],["refund-page","/refund-policy/",/refund/i]]) {
       r = await go(path);
       const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, form: !!document.querySelector("form") }));
