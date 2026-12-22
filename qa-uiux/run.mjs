@@ -1473,6 +1473,43 @@ for (const view of views) {
       JSON.stringify({ bodyBg: cards107.bodyBg, first: cards107.first.slice(0, 2),
         unknown: cards107.unknown, total: cards107.total }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-107.png` });
+
+    // STORY 110: plan toggle counts, card attachment, no debug.
+    r = await go(search106.href || "/destinations/");
+    const plan110 = { counts: {}, visible: {}, status: r.status() };
+    for (const f of ["all", "unlimited", "fixed"]) {
+      await page.click(`.chilly-data-toggle-btn[data-filter="${f}"]`);
+      await page.waitForTimeout(250);
+      const got = await page.evaluate((filter) => {
+        const btn = document.querySelector(`.chilly-data-toggle-btn[data-filter="${filter}"]`);
+        const m = btn ? btn.textContent.match(/\((\d+)\)/) : null;
+        const rows = [...document.querySelectorAll(".chilly-plan-row")];
+        const vis = rows.filter(row => !row.hidden && row.getBoundingClientRect().height > 0);
+        return { count: m ? Number(m[1]) : -1, visible: vis.length,
+          priceInside: vis.every(row => { const p = row.querySelector(".chilly-plan-price-wrap");
+            return p && row.contains(p) && p.getBoundingClientRect().top >= row.getBoundingClientRect().top - 1
+              && p.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1; }),
+          detailsInside: vis.every(row => { const d = row.querySelector(".chilly-plan-details");
+            return !d || row.contains(d); }) };
+      }, f);
+      plan110.counts[f] = got.count; plan110.visible[f] = got.visible;
+      plan110[f] = got;
+    }
+    const misc110 = await page.evaluate(() => ({
+      debugVisible: [...document.querySelectorAll(".v2-hello")].some(e => e.getBoundingClientRect().height > 0),
+      cartLinks: [...document.querySelectorAll("header a, .chilly-header a")]
+        .filter(a => /^Cart\b/.test(a.innerText.trim())).length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("plan-cards-110", view.name,
+      plan110.status === 200
+      && ["all","unlimited","fixed"].every(f => plan110.visible[f] === plan110.counts[f]
+        && plan110[f].priceInside && plan110[f].detailsInside)
+      && !misc110.debugVisible && misc110.cartLinks <= 1
+      && misc110.overflow <= 1 && misc110.theme === view.scheme,
+      JSON.stringify({ counts: plan110.counts, visible: plan110.visible,
+        debug: misc110.debugVisible, carts: misc110.cartLinks }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-plan-cards-110.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,
     // logoMarkVisible, footerOutsideMain, overflow and theme

@@ -64,6 +64,7 @@ jobs:
         run: |
           python3 scripts/factory/policy_gate.py
           python3 scripts/factory/gates.py
+          python3 scripts/factory/acdsp_visual_gate.py
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "no base sha: changed contracts unknown, policy validator above still required";; *) python3 scripts/factory/gates.py changed "$BASE_SHA" "$HEAD_SHA";; esac
       - name: Unit tests
         run: python3 tests/run.py

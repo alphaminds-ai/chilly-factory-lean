@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.7.0
+Version: 2.8.0
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -538,3 +538,20 @@ html{scroll-padding-bottom:150px}
 .chilly-dest-meta{overflow-wrap:anywhere}
 .chilly-dest-list .chilly-flag{align-self:center}
 body{background:var(--chilly-paper)}
+
+/* Story 110 (DEF-071): one card per plan, price attached,
+   no duplicate mini-cart, even footer columns. */
+.chilly-plan-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:start;gap:14px;height:100%;box-sizing:border-box;
+  border:1.5px solid var(--chilly-line);box-shadow:0 6px 18px rgb(16 20 24/10%)}
+.chilly-plan-row:has(input:checked){border:2px solid var(--chilly-yellow);
+  outline:2px solid color-mix(in srgb,var(--chilly-yellow) 45%,transparent);outline-offset:1px}
+.chilly-plan-price-wrap{align-self:start;text-align:right;white-space:nowrap;padding-top:2px}
+.chilly-plan-details{margin-top:6px}
+.wc-block-mini-cart{display:none!important}
+@media (max-width:640px){
+  .chilly-footer-grid{grid-template-columns:1fr 1fr}
+  .chilly-footer-grid>div:first-child{grid-column:1/-1}
+  .chilly-plan-row{grid-template-columns:auto minmax(0,1fr);gap:10px}
+  .chilly-plan-price-wrap{grid-column:2;text-align:left}
+}

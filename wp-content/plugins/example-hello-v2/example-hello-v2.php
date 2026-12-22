@@ -50,7 +50,7 @@ add_action( 'plugins_loaded', 'example_hello_v2_migrate' );
 function example_hello_v2_marker(): string {
 	$stored = (int) get_option( 'example_hello_v2_schema_version', 0 );
 	$marker = get_option( 'example_hello_v2_marker', '' ) ? 'present' : 'absent';
-	return '<p class="v2-hello" data-v2-hello="1"'
+	return '<p class="v2-hello" data-v2-hello="1" hidden'
 		. ' data-code-version="' . esc_attr( (string) EXAMPLE_HELLO_V2_SCHEMA_VERSION ) . '"'
 		. ' data-stored-version="' . esc_attr( (string) $stored ) . '"'
 		. ' data-marker="' . esc_attr( $marker ) . '">'
