@@ -23,13 +23,12 @@ test2 in light and dark mode, without weakening the smoke?
 | ensures-1 | qa:smoke mobile hero height |
 ## Ask Check Decide Save Pick
 Gates: policy/gates.json, all 12 gates apply to Story 119.
-Story ask: does Story 119 fit the vanilla mobile hero within
-560 pixels on test2, at exact head?
+Story ask: does Story 119 fit the vanilla mobile hero within 560 pixels on test2, at exact head?
 - ASK: each gate names its question, who is asked, Story 119, head.
-- CHECK: CI, reviewer, security, screenshot QA, deploy and smoke evidence exact head; unknown stays unknown.
-- DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json; green auto-approve unchanged.
-- SAVE: DEF-078 record, verdicts, run ids and screenshots, no secret values.
-- PICK: merge and deploy, repair lane, next story, park or discard, named owner, no idle blocked work.
+- CHECK: CI, reviewer, security, screenshot QA, deploy and smoke evidence exact head; unknown stays unknown, stale head does not count.
+- DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json decide rules, FAIL-repair, PARK-decision; green auto-approve unchanged.
+- SAVE: DEF-078 record, verdicts, run ids and screenshots with ids or links, no secret values.
+- PICK: merge and deploy, repair lane, next story, park or discard, named owner or lane, no idle blocked work.
 Rollback: revert this pull request or redeploy tag
 theme-backup-2026-12-22-pre-rebuild to test2 only, then smoke
 must pass again.

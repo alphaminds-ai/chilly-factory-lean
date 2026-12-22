@@ -12,6 +12,7 @@ class Story119(unittest.TestCase):
         defects = json.loads((R / "policy/defects.json").read_text())["defects"]
         ids = [d["id"] for d in defects]
         self.assertEqual(ids[ids.index("DEF-078") - 1], "DEF-077")
-        self.assertEqual(defects[-1]["test"], "tests/test_story119_mobile_hero.py")
+        by_id = {d["id"]: d for d in defects}
+        self.assertEqual(by_id["DEF-078"]["test"], "tests/test_story119_mobile_hero.py")
 if __name__ == "__main__":
     unittest.main()
