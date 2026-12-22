@@ -999,6 +999,39 @@ for (const view of views) {
       && fuzzy87.submitStayed === true
       && fuzzy87.overflow <= 1 && fuzzy87.theme === view.scheme,
       JSON.stringify(fuzzy87).slice(0, 300));
+    // STORY 88: about + what-is-eSIM pages, honest, linked.
+    const about88 = {};
+    for (const [key, path] of [["about", "/about/"], ["esim", "/what-is-esim/"]]) {
+      r = await go(path);
+      about88[key] = await page.evaluate(() => ({
+        status: 0,
+        headings: [...document.querySelectorAll("h1,h2")].map(h => h.innerText).join(" | "),
+        text: document.body.innerText.slice(0, 4000),
+        links: [...document.querySelectorAll("[data-about-esim] a")].map(a => a.getAttribute("href") || ""),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") }));
+      about88[key].status = r.status();
+    }
+    rec("about-esim-88", view.name,
+      about88.about.status === 200 && about88.esim.status === 200
+      && /About/.test(about88.about.headings)
+      && /What is an eSIM/.test(about88.esim.headings)
+      && /dry-run/.test(about88.about.text) && /takes no payment/.test(about88.about.text)
+      && /no physical card/.test(about88.esim.text)
+      && /QR code/.test(about88.esim.text)
+      && /fine print decides/.test(about88.esim.text)
+      && /Unknown is never promised/.test(about88.esim.text)
+      && /takes no payment/.test(about88.esim.text)
+      && about88.esim.links.some(h => h.includes("/compatibility/"))
+      && about88.esim.links.some(h => h.includes("/shop/"))
+      && about88.esim.links.some(h => h.includes("/support/"))
+      && about88.esim.links.some(h => h.includes("/install/"))
+      && about88.about.links.some(h => h.includes("/what-is-esim/"))
+      && about88.about.overflow <= 1 && about88.esim.overflow <= 1
+      && about88.about.theme === view.scheme && about88.esim.theme === view.scheme,
+      JSON.stringify({ a: about88.about.headings, e: about88.esim.headings,
+        links: about88.esim.links }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-about-esim-88.png` });
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
