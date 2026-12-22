@@ -475,6 +475,13 @@
    "clause": "one plan card grid radio name-details price attached, selected clear, debug hidden, one Cart, footer even, Ask Check Decide Save Pick visual gate policy script CI screenshot artifact deliberate bad fixture blocks; QA plan-cards-110 toggle counts visible price details debug carts overflow theme all 4 views",
    "test": "tests/test_story110_india_visual.py",
    "marker": "qa plan-cards-110 counts visible priceInside detailsInside debug carts all 4 views"
+  },
+  {
+   "id": "DEF-072",
+   "name": "Deploy 51084159232 smoke hello marker missing after Story 110 hid debug text (Story 111)",
+   "clause": "smoke reads data-v2-hello element and requires hidden zero height, schema clauses kept; smoke helloHidden all views",
+   "test": "tests/test_story111_smoke_hello.py",
+   "marker": "smoke helloHidden marker hidden all views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

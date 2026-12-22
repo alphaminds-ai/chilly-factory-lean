@@ -82,9 +82,12 @@ try {
     if (!/noindex/i.test(header) && !/noindex/i.test(meta)) {
       throw new Error(`Smoke ${view.name}: noindex missing (staging must not be indexed)`);
     }
-    let text = await page.evaluate(() => document.body?.innerText || "");
-    if (!/hello/i.test(text)) {
-      throw new Error(`Smoke ${view.name}: hello marker missing`);
+    const helloHidden = await page.evaluate(() => {
+      const el = document.querySelector("[data-v2-hello]");
+      return !!el && el.hidden && el.getBoundingClientRect().height === 0;
+    });
+    if (!helloHidden) {
+      throw new Error(`Smoke ${view.name}: hello marker missing or visible`);
     }
     const schema = await page.evaluate(() => {
       const el = document.querySelector("[data-v2-hello]");
@@ -110,6 +113,7 @@ try {
     if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
+    let text = await page.evaluate(() => document.body?.innerText || "");
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     let catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
     if (!catalogueWaited) {
