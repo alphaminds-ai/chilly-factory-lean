@@ -489,6 +489,13 @@
    "clause": "aliases validated in WooCommerce list, combining marks stripped, index v3; plan row no height 100 percent, mobile price top right; QA flags-106 dest-cards-107 plan-cards-110 all views",
    "test": "tests/test_story113_qa_repair.py",
    "marker": "qa flags dest-cards plan-cards unknown 0 unlimited visible equals count"
+  },
+  {
+   "id": "DEF-074",
+   "name": "QA 51096476459 Ask Chilly covers Help, Help click intercepted, tablet Get eSIM below logo row (Story 114)",
+   "clause": "Help bottom 12, Ask above with gap, mirror-home askHelpStacked true, Help clickable; tablet 641-1024 header mobile order logo Get eSIM one row; QA mirror-home-101 get-esim-aligned all 6 views",
+   "test": "tests/test_story114_ask_help_tablet.py",
+   "marker": "qa mirror-home askHelpStacked get-esim-aligned tablet"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

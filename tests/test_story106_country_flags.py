@@ -19,7 +19,7 @@ class Story106(unittest.TestCase):
         self.assertIn("chilly_lean_flag_html( $term->name, $term->slug )",FN)
         self.assertIn("chilly-flag",JS); self.assertIn("d.flag",JS); self.assertIn("d.code",JS)
         self.assertIn('role="img"',SEG); self.assertIn("Flag of",SEG)
-        self.assertIn(".chilly-flag{",CSS); self.assertIn("Version: 2.9.1",CSS)
+        self.assertIn(".chilly-flag{",CSS); self.assertIn("Version: 2.9.2",CSS)
     def test_unknown_fallback_honest(self):
         self.assertIn("no country flag",SEG)
         self.assertNotIn("http://",SEG); self.assertNotIn("https://",SEG)
