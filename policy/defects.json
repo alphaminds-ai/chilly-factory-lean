@@ -43,284 +43,284 @@
    "test": "tests/test_story19_parity.py"
   },
   {
-   "clause": "every require_once target exists in repo tree; isolated lane worktree",
    "id": "DEF-007",
-   "marker": "staging smoke parity + no critical error",
    "name": "shared local tree contamination require without source",
-   "test": "tests/test_story19_parity.py"
+   "clause": "every require_once target exists in repo tree; isolated lane worktree",
+   "test": "tests/test_story19_parity.py",
+   "marker": "staging smoke parity + no critical error"
   },
   {
-   "clause": "support/legal pages return 200 published, marker counts published only",
    "id": "DEF-008",
-   "marker": "qa privacy-page + data-privacy=publish",
    "name": "draft privacy page recorded as done, 404 live",
-   "test": "tests/test_story21_parity_qa.py"
+   "clause": "support/legal pages return 200 published, marker counts published only",
+   "test": "tests/test_story21_parity_qa.py",
+   "marker": "qa privacy-page + data-privacy=publish"
   },
   {
-   "clause": "staging responses no-cache, one-time purge, anonymous shop renders products",
    "id": "DEF-009",
-   "marker": "qa shop-catalogue + destination-page",
    "name": "stale LiteSpeed cache served coming-soon after fix",
-   "test": "tests/test_story21_parity_qa.py"
+   "clause": "staging responses no-cache, one-time purge, anonymous shop renders products",
+   "test": "tests/test_story21_parity_qa.py",
+   "marker": "qa shop-catalogue + destination-page"
   },
   {
-   "clause": "frontend roles blocked from wp-admin screens, admin-post handlers reachable with nonce/role",
    "id": "DEF-010",
-   "marker": "qa login-card + dashboard-wallet",
    "name": "wp-admin block broke admin-post handlers",
-   "test": "tests/test_story20_login.py"
+   "clause": "frontend roles blocked from wp-admin screens, admin-post handlers reachable with nonce/role",
+   "test": "tests/test_story20_login.py",
+   "marker": "qa login-card + dashboard-wallet"
   },
   {
-   "clause": "destination page shows live plan rows with price, QA counts rows or links",
    "id": "DEF-011",
-   "marker": "qa destination-page + destination-plan-rows",
    "name": "QA destination clause counted product links, Story18 rows are radios",
-   "test": "tests/test_story21_parity_qa.py"
+   "clause": "destination page shows live plan rows with price, QA counts rows or links",
+   "test": "tests/test_story21_parity_qa.py",
+   "marker": "qa destination-page + destination-plan-rows"
   },
   {
-   "clause": "typing search opens destination dropdown with least published price; submit resolves destination",
    "id": "DEF-013",
-   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned",
    "name": "hero search dead / no dropdown least price",
-   "test": "tests/test_story53_search_header.py"
+   "clause": "typing search opens destination dropdown with least published price; submit resolves destination",
+   "test": "tests/test_story53_search_header.py",
+   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
   },
   {
-   "clause": "header language+currency persist and change UI/prices",
    "id": "DEF-014",
-   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned",
    "name": "language and currency selectors missing",
-   "test": "tests/test_story53_search_header.py"
+   "clause": "header language+currency persist and change UI/prices",
+   "test": "tests/test_story53_search_header.py",
+   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
   },
   {
-   "clause": "mobile header Get eSIM in viewport, centred, no overflow",
    "id": "DEF-015",
-   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned",
    "name": "mobile Get eSIM misaligned",
-   "test": "tests/test_story53_search_header.py"
+   "clause": "mobile header Get eSIM in viewport, centred, no overflow",
+   "test": "tests/test_story53_search_header.py",
+   "marker": "qa search-dropdown-least-price currency-switch language-switch get-esim-aligned"
   },
   {
-   "clause": "selected one-day plan shows days selector 1-30, breakdown unit x days = total, price per day",
    "id": "DEF-016",
-   "marker": "qa days-selector-total",
    "name": "one-day plans had no days quantity or clear total",
-   "test": "tests/test_story54_days_toggle_cart.py"
+   "clause": "selected one-day plan shows days selector 1-30, breakdown unit x days = total, price per day",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa days-selector-total"
   },
   {
-   "clause": "All/Unlimited/Fixed toggle with live counts filters rows by published plan type, honest zero state",
    "id": "DEF-017",
-   "marker": "qa data-type-toggle data-type-toggle-unlimited-live",
    "name": "destination plans had no Unlimited/Fixed filter",
-   "test": "tests/test_story54_days_toggle_cart.py"
+   "clause": "All/Unlimited/Fixed toggle with live counts filters rows by published plan type, honest zero state",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa data-type-toggle data-type-toggle-unlimited-live"
   },
   {
-   "clause": "add to dry-run cart, clear cart page with totals, checkout summary with pay disabled, no payment/provisioning/order",
    "id": "DEF-018",
-   "marker": "qa add-to-cart-dryrun cart-clear-total checkout-dryrun-summary cart-clear-empties",
    "name": "cart/checkout path missing for selected plans",
-   "test": "tests/test_story54_days_toggle_cart.py"
+   "clause": "add to dry-run cart, clear cart page with totals, checkout summary with pay disabled, no payment/provisioning/order",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa add-to-cart-dryrun cart-clear-total checkout-dryrun-summary cart-clear-empties"
   },
   {
-   "clause": "unlimited = title says Unlimited or one-day validity with non-empty fair-use meta; one classification drives counts and rows; plain fair-use note near toggle",
    "id": "DEF-019",
-   "marker": "qa data-type-toggle-daily-fup-live data-type-toggle-unlimited-live",
    "name": "unlimited toggle classified by plan name only, daily fair-use plans hidden as fixed",
-   "test": "tests/test_story55_unlimited_toggle.py"
+   "clause": "unlimited = title says Unlimited or one-day validity with non-empty fair-use meta; one classification drives counts and rows; plain fair-use note near toggle",
+   "test": "tests/test_story55_unlimited_toggle.py",
+   "marker": "qa data-type-toggle-daily-fup-live data-type-toggle-unlimited-live"
   },
   {
-   "clause": "all expected source keys present and ok, non-empty source head, future snapshot time stale/unknown never fresh",
    "id": "DEF-020",
-   "marker": "data-stale data-source-status",
    "name": "missing snapshot source keys could render fresh; empty source head and near-future time passed",
-   "test": "tests/test_story24_dashboard_admin.py"
+   "clause": "all expected source keys present and ok, non-empty source head, future snapshot time stale/unknown never fresh",
+   "test": "tests/test_story24_dashboard_admin.py",
+   "marker": "data-stale data-source-status"
   },
   {
-   "clause": "exact page type, slug, private status and shortcode required; slug occupancy checked across page+attachment including trash before inserting, occupied or unverifiable slug means insert nothing, inserted slug verified exact, no insert loop or suffixed-page write amplification; plain post slug separate namespace does not block; wrong-type/trash slug never ready and never updated",
    "id": "DEF-021",
-   "marker": "data-factory-dashboard-page",
    "name": "attachment/trash slug occupancy could be treated as dashboard page or trigger suffixed-page insert loop on every admin init",
-   "test": "tests/test_story24_dashboard_admin.py"
+   "clause": "exact page type, slug, private status and shortcode required; slug occupancy checked across page+attachment including trash before inserting, occupied or unverifiable slug means insert nothing, inserted slug verified exact, no insert loop or suffixed-page write amplification; plain post slug separate namespace does not block; wrong-type/trash slug never ready and never updated",
+   "test": "tests/test_story24_dashboard_admin.py",
+   "marker": "data-factory-dashboard-page"
   },
   {
-   "clause": "deploy ensures private dashboard page via one-time 256-bit token FTPS to protected data dir, HTTPS header, hash_equals, consumed before ensure, 15-minute expiry; wrong/absent/malformed/off-host/non-POST token writes and deletes nothing; replay denied; occupant still blocks; smoke/marker never weakened",
    "id": "DEF-022",
-   "marker": "data-factory-dashboard-page=ready + deploy-ensure status=200",
    "name": "admin-gated dashboard page ensure never ran on test2; anonymous smoke failed missing page after Story 24 deploy",
-   "test": "tests/test_story58_deploy_ensure.py"
+   "clause": "deploy ensures private dashboard page via one-time 256-bit token FTPS to protected data dir, HTTPS header, hash_equals, consumed before ensure, 15-minute expiry; wrong/absent/malformed/off-host/non-POST token writes and deletes nothing; replay denied; occupant still blocks; smoke/marker never weakened",
+   "test": "tests/test_story58_deploy_ensure.py",
+   "marker": "data-factory-dashboard-page=ready + deploy-ensure status=200"
   },
   {
-   "clause": "hand-rolled routes render template parts before wp_head so block script modules enqueue before import map; QA console/page errors name their page; zero console errors, no whitelist",
    "id": "DEF-023",
-   "marker": "qa console-errors data-compatibility-check-live",
    "name": "compatibility virtual route rendered header/footer after wp_head, navigation script module missed import map and @wordpress/interactivity failed to resolve in all QA views",
-   "test": "tests/test_story59_compatibility_console.py"
+   "clause": "hand-rolled routes render template parts before wp_head so block script modules enqueue before import map; QA console/page errors name their page; zero console errors, no whitelist",
+   "test": "tests/test_story59_compatibility_console.py",
+   "marker": "qa console-errors data-compatibility-check-live"
   },
   {
-   "clause": "new cart items record one-day or fixed; fixed cart and checkout maths makes no day claim and validity stays in fine print; travellers 1-10 multiply the total and legacy items default to 1 traveller",
    "id": "DEF-024",
-   "marker": "qa travellers-quantity travellers-legacy-cart",
    "name": "cart maths printed x 1 day for fixed multi-day plans because the stored days multiplier is 1, inventing a one-day validity",
-   "test": "tests/test_story61_travellers_quantity.py"
+   "clause": "new cart items record one-day or fixed; fixed cart and checkout maths makes no day claim and validity stays in fine print; travellers 1-10 multiply the total and legacy items default to 1 traveller",
+   "test": "tests/test_story61_travellers_quantity.py",
+   "marker": "qa travellers-quantity travellers-legacy-cart"
   },
   {
-   "clause": "QA distinguishes a missing chillyConsent function (missing, fails) from a null no-choice-yet result (consent0.choice === null strict); days/travellers stepper bounds 30/10 and the shared Math.max(1, Math.min(max, n)) clamp are asserted as the behaviour contract, never a dead literal marker; a gate failure does not hide later unit-test failures",
    "id": "DEF-025",
-   "marker": "qa cookie-consent",
    "name": "QA nullish-coalescing masked a correct null cookie choice as missing, and a string-marker test for the old days clamp hid behind an earlier gate failure until a later CI run",
-   "test": "tests/test_story54_days_toggle_cart.py"
+   "clause": "QA distinguishes a missing chillyConsent function (missing, fails) from a null no-choice-yet result (consent0.choice === null strict); days/travellers stepper bounds 30/10 and the shared Math.max(1, Math.min(max, n)) clamp are asserted as the behaviour contract, never a dead literal marker; a gate failure does not hide later unit-test failures",
+   "test": "tests/test_story54_days_toggle_cart.py",
+   "marker": "qa cookie-consent"
   },
   {
-   "clause": "counter name carries readable UTC hour bucket with IP hashed; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format and corrupt rows under the prefix in bounded batches of 100; current and previous buckets kept; 5 per hour limit unchanged; unknown or corrupt storage fails closed",
    "id": "DEF-026",
-   "marker": "unit only, no visible surface; existing support QA clause unchanged",
    "name": "support rate-counter rows in wp_options never expired; the name hid the hour bucket in a hash and the value was only a count, so one row per IP per hour accumulated forever",
-   "test": "tests/test_story66_support_rate_expiry.py"
+   "clause": "counter name carries readable UTC hour bucket with IP hashed; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format and corrupt rows under the prefix in bounded batches of 100; current and previous buckets kept; 5 per hour limit unchanged; unknown or corrupt storage fails closed",
+   "test": "tests/test_story66_support_rate_expiry.py",
+   "marker": "unit only, no visible surface; existing support QA clause unchanged"
   },
   {
-   "clause": "availability derives from is_purchasable and is_in_stock, never stock alone; Woo native Product markup corrected in place with rating and review stripped; destination BreadcrumbList and ItemList and home name/url-only Organization and real-search WebSite derived live; JSON_HEX escaping; staging noindex unchanged",
    "id": "DEF-027",
-   "marker": "qa structured-data",
    "name": "WooCommerce native Product JSON-LD mapped stock status to InStock for dry-run supplier products that are not purchasable, and destination and home pages carried no BreadcrumbList, ItemList, Organization or WebSite structured data",
-   "test": "tests/test_story67_structured_data.py"
+   "clause": "availability derives from is_purchasable and is_in_stock, never stock alone; Woo native Product markup corrected in place with rating and review stripped; destination BreadcrumbList and ItemList and home name/url-only Organization and real-search WebSite derived live; JSON_HEX escaping; staging noindex unchanged",
+   "test": "tests/test_story67_structured_data.py",
+   "marker": "qa structured-data"
   },
   {
-   "clause": "trust boundary simplified (Story 23 lesson): policy file, contract checker and dashboard snapshot are record-keeping, not proof; dashboard gate status unknown/stale only, never PASS rendered from a builder-editable repo/snapshot file, data-gate-state always unknown; snapshot run record binds exact workflow name and names run id/head/branch as record only; validator rejects unknown top-level/definition/decide keys, scans rule text, PASS clause may not cover unknown/stale/money/live/secrets/big; contracts are plain rendered markdown with no raw HTML tags (any tag fails, no hidden-tag enumeration), comments/fences stripped, changed-contract check NUL-delimited and fails deleted/renamed/non-canonical contracts; proof remains green CI plus reviewer and security verdicts on exact head",
    "id": "DEF-028",
-   "marker": "unit + CI gates changed; qa gates-acdsp unchanged",
    "name": "ACDSP gate forgery: weakened decide rules, gibberish, copied or hidden (HTML comment/code fence/pre) contract sections, SPEC sections not story-bound, renamed/deleted contracts masked by another changed file, short-prefix stale run PASS and unbound dashboard PASS passed Story 68 builds (security and reviewer FAIL PR 100); repair 3: hidden/template/noscript section, weakened rule text, unknown policy keys, PASS-on-parked-conditions clause, substring workflow-name run matching and stale data-gate-state=pass",
-   "test": "tests/test_story68_acdsp_gates.py"
+   "clause": "trust boundary simplified (Story 23 lesson): policy file, contract checker and dashboard snapshot are record-keeping, not proof; dashboard gate status unknown/stale only, never PASS rendered from a builder-editable repo/snapshot file, data-gate-state always unknown; snapshot run record binds exact workflow name and names run id/head/branch as record only; validator rejects unknown top-level/definition/decide keys, scans rule text, PASS clause may not cover unknown/stale/money/live/secrets/big; contracts are plain rendered markdown with no raw HTML tags (any tag fails, no hidden-tag enumeration), comments/fences stripped, changed-contract check NUL-delimited and fails deleted/renamed/non-canonical contracts; proof remains green CI plus reviewer and security verdicts on exact head",
+   "test": "tests/test_story68_acdsp_gates.py",
+   "marker": "unit + CI gates changed; qa gates-acdsp unchanged"
   },
   {
-   "clause": "smoke waits for the catalogue once, bounded and logged, with an internal deadline and step timeout inside the job timeout so failure is named, never cancelled/unknown; navigation and deploy-ensure retry only transient 429/500/502/503/504/timeout with bounded backoff, assertion failures never retry; deploy-ensure mints and uploads a fresh single-use token per attempt, old token consumed/expired/overwritten and deleted; concurrency cancel-in-progress false serializes deploy and QA; smoke console/page errors fail all 4 views with no whitelist; QA deadline inside job timeout",
    "id": "DEF-029",
-   "marker": "smoke catalogue poll + deadline elapsed logs; deploy-ensure status attempt logs; qa transient logs",
    "name": "deploy smoke catalogue wait ran per view up to 240 silent 5s polls plus reload, so a throttled origin hit the 10-minute job timeout and reported cancelled/unknown (runs 50853760811, 50855242420, 50858566247); deploy-ensure made one attempt and failed on one origin 500 (50841200328, 50853297444); QA failed 261/262 on one goto timeout (50852031299); smoke captured no console errors",
-   "test": "tests/test_story69_deploy_reliability.py"
+   "clause": "smoke waits for the catalogue once, bounded and logged, with an internal deadline and step timeout inside the job timeout so failure is named, never cancelled/unknown; navigation and deploy-ensure retry only transient 429/500/502/503/504/timeout with bounded backoff, assertion failures never retry; deploy-ensure mints and uploads a fresh single-use token per attempt, old token consumed/expired/overwritten and deleted; concurrency cancel-in-progress false serializes deploy and QA; smoke console/page errors fail all 4 views with no whitelist; QA deadline inside job timeout",
+   "test": "tests/test_story69_deploy_reliability.py",
+   "marker": "smoke catalogue poll + deadline elapsed logs; deploy-ensure status attempt logs; qa transient logs"
   },
   {
-   "clause": "state derives from live published, destinations as supplier categories with published products, categories, stored total and finished flag; complete only when finished and counts consistent, never fake complete; stale importing reconciles on init to incomplete with reason, clears only a stale lock and schedules idempotent test2 re-sync; bulk unchanged verification plus lock heartbeat lets re-sync finish and publish the missing product; smoke and QA require finished and reason ok with published equals total, no exact count hardcoded",
    "id": "DEF-030",
-   "marker": "smoke catalogue poll state reason published total destinations categories; qa catalogue-complete",
    "name": "catalogue marker took state and destinations from the stored sync option while published and categories were live, and destinations were written only in the final sync write, so an interrupted sync stuck at importing with published 3287 of 3288, destinations 0 beside 226 categories (smoke 50864729385, 50866185597); re-sync per-package queries and a 900 second lock with no heartbeat let a killed sync repeat without finishing",
-   "test": "tests/test_story70_catalogue_state.py"
+   "clause": "state derives from live published, destinations as supplier categories with published products, categories, stored total and finished flag; complete only when finished and counts consistent, never fake complete; stale importing reconciles on init to incomplete with reason, clears only a stale lock and schedules idempotent test2 re-sync; bulk unchanged verification plus lock heartbeat lets re-sync finish and publish the missing product; smoke and QA require finished and reason ok with published equals total, no exact count hardcoded",
+   "test": "tests/test_story70_catalogue_state.py",
+   "marker": "smoke catalogue poll state reason published total destinations categories; qa catalogue-complete"
   },
   {
-   "clause": "reconcile promotes counts-complete with matching snapshot hash and Woo provenance and stale or absent heartbeat to complete finished 1 idempotently on init; recent heartbeat (age 0-179 seconds) is an active import, never promoted or demoted, state stays honest importing; absent, stale or future-dated lock proves no live writer; smoke waits once bounded 300 seconds and QA 240 seconds with finished and lock evidence logged, assertions unchanged and never weakened",
    "id": "DEF-031",
-   "marker": "smoke catalogue poll state reason finished lockActive lockAge published total destinations categories; qa catalogue poll + catalogue-complete",
    "name": "catalogue counts complete but finished flag stuck at 0 in importing (smoke 50870083685, main 3a80fe3: published 3288 of 3288, destinations 226, categories 226); finished was set only in the sync final write, reconcile only demoted stale importing to incomplete, and the 120 second smoke wait was shorter than the 180 second stale-heartbeat window, so a writer killed after the upserts or a genuinely running import both failed smoke",
-   "test": "tests/test_story71_catalogue_finished.py"
+   "clause": "reconcile promotes counts-complete with matching snapshot hash and Woo provenance and stale or absent heartbeat to complete finished 1 idempotently on init; recent heartbeat (age 0-179 seconds) is an active import, never promoted or demoted, state stays honest importing; absent, stale or future-dated lock proves no live writer; smoke waits once bounded 300 seconds and QA 240 seconds with finished and lock evidence logged, assertions unchanged and never weakened",
+   "test": "tests/test_story71_catalogue_finished.py",
+   "marker": "smoke catalogue poll state reason finished lockActive lockAge published total destinations categories; qa catalogue poll + catalogue-complete"
   },
   {
-   "clause": "on test2, anonymous or non-admin GET/HEAD of the exact /factory-dashboard/ path with the exact private shortcode page ready returns 200 locked/login (data-factory-dashboard=locked, login link) with no pipeline, snapshot or gates data and no external assets; admin manage_options renders the dashboard as before; missing, invalid or occupied page (DEF-021), off-host, other paths and other methods keep truthful 404 with no interception; page never made public; smoke asserts anonymous 200 plus locked plus login and QA gates-acdsp asserts status 200 plus locked plus login in all 4 views, console-errors and failed-requests unchanged with no whitelist",
    "id": "DEF-032",
-   "marker": "smoke Dashboard page anonymous status=200 locked; qa gates-acdsp status=200 locked login, console-errors and failed-requests none",
    "name": "factory dashboard private page answered anonymous visitors 404 before the shortcode locked message could render, so QA 50876350380 on main d44ffea failed console-errors and failed-requests in all 4 views (276/284) while factory-dashboard-page and gates-acdsp login-text passed; smoke only asserted no pipeline-data leak and logged the status, so the 404 passed smoke",
-   "test": "tests/test_story72_dashboard_locked.py"
+   "clause": "on test2, anonymous or non-admin GET/HEAD of the exact /factory-dashboard/ path with the exact private shortcode page ready returns 200 locked/login (data-factory-dashboard=locked, login link) with no pipeline, snapshot or gates data and no external assets; admin manage_options renders the dashboard as before; missing, invalid or occupied page (DEF-021), off-host, other paths and other methods keep truthful 404 with no interception; page never made public; smoke asserts anonymous 200 plus locked plus login and QA gates-acdsp asserts status 200 plus locked plus login in all 4 views, console-errors and failed-requests unchanged with no whitelist",
+   "test": "tests/test_story72_dashboard_locked.py",
+   "marker": "smoke Dashboard page anonymous status=200 locked; qa gates-acdsp status=200 locked login, console-errors and failed-requests none"
   },
   {
-   "clause": "counter name carries readable UTC hour bucket first with identifier hashed, no raw IP or email leak; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format, corrupt and unknown-bucket rows under the chilly_rate_ prefix in bounded batches of 100, never support counters or code claim rows; current and previous buckets kept; all five active limits unchanged; unknown bucket, corrupt value or unknown storage fails closed over every limit",
    "id": "DEF-033",
-   "marker": "unit only, no visible surface; existing login-card QA clause unchanged",
    "name": "login rate-counter rows in wp_options never expired; the name hid the hour bucket in a hash and the value was only a count, so five counters (login, loginmail, verify, verifymail, codeattempt) accumulated one row per identifier per hour forever, and corrupt or unknown storage failed open as a free pass (known gap named in Story 66, verified on main 9c3426b)",
-   "test": "tests/test_story73_login_rate_expiry.py"
+   "clause": "counter name carries readable UTC hour bucket first with identifier hashed, no raw IP or email leak; hourly WP-Cron cleanup deletes expired (older than previous hour), old-format, corrupt and unknown-bucket rows under the chilly_rate_ prefix in bounded batches of 100, never support counters or code claim rows; current and previous buckets kept; all five active limits unchanged; unknown bucket, corrupt value or unknown storage fails closed over every limit",
+   "test": "tests/test_story73_login_rate_expiry.py",
+   "marker": "unit only, no visible surface; existing login-card QA clause unchanged"
   },
   {
-   "clause": "defect-register tests assert presence, uniqueness, sorted append order and anchored neighbours of their own defect only, never the exact last defect or exact register total, so later defects may always be appended; a guard test scans every test file for exact-tail and exact-total register assertions and fails if one returns",
    "id": "DEF-034",
-   "marker": "unit only; CI 50887909593 story71/72 exact-tail failures",
    "name": "Story 71 and Story 72 defect-register tests asserted DEF-032 was the exact last defect, so appending DEF-033 in Story 73 broke CI run 50887909593 on PR 110 head b93df4c with two failures unrelated to the change under test",
-   "test": "tests/test_story73_login_rate_expiry.py"
+   "clause": "defect-register tests assert presence, uniqueness, sorted append order and anchored neighbours of their own defect only, never the exact last defect or exact register total, so later defects may always be appended; a guard test scans every test file for exact-tail and exact-total register assertions and fails if one returns",
+   "test": "tests/test_story73_login_rate_expiry.py",
+   "marker": "unit only; CI 50887909593 story71/72 exact-tail failures"
   },
   {
-   "clause": "chatbot panel embeds a handoff form posting to the existing chilly_support_ticket handler with nonce and honeypot, topic and message prefilled in the browser from the user's own last question into editable fields and never in a URL or storage; explicit unchecked consent required server-side on chatbot and support forms, recorded with allowlisted source on the private ticket only; existing chilly_support_rate_count 5-per-hour IP limit shared unchanged with no duplicate endpoint, counter or store; no AI claim and no IP, account, order, URL or chat log attached; mobile and dark via theme tokens with no overflow",
    "id": "DEF-035",
-   "marker": "qa chatbot-handoff topic=Refund prefilled consent unchecked not-AI overflow, all 4 views, never submits",
    "name": "guided chatbot (labelled not AI) only linked to the support page, so creating a ticket meant leaving the chat and retyping topic and message, and no consent to create a ticket was captured on either form (verified on main ead5a9b)",
-   "test": "tests/test_story74_chatbot_handoff.py"
+   "clause": "chatbot panel embeds a handoff form posting to the existing chilly_support_ticket handler with nonce and honeypot, topic and message prefilled in the browser from the user's own last question into editable fields and never in a URL or storage; explicit unchecked consent required server-side on chatbot and support forms, recorded with allowlisted source on the private ticket only; existing chilly_support_rate_count 5-per-hour IP limit shared unchanged with no duplicate endpoint, counter or store; no AI claim and no IP, account, order, URL or chat log attached; mobile and dark via theme tokens with no overflow",
+   "test": "tests/test_story74_chatbot_handoff.py",
+   "marker": "qa chatbot-handoff topic=Refund prefilled consent unchecked not-AI overflow, all 4 views, never submits"
   },
   {
-   "clause": "admin-only (manage_options, test2 host, re-checked on render and resolve) support inbox lists private tickets bounded to 50 with pending/resolved/all filter, legacy no-status tickets count as pending and new tickets record status pending and category general; resolve is POST with per-ticket nonce, marks resolved, appends an audit note (admin id, UTC time, claim outcome) as ticket meta, sends no email, deletes no account, and clears a delete-request claim only by compare-and-delete when its value is exactly that ticket id, keeping mismatch or unknown claims with a resolved-claim-kept state; list shows no contact details and no personal data reaches any public surface or URL",
    "id": "DEF-036",
-   "marker": "qa support-ops-locked logged-out admin inbox URL lands on login, no inbox marker, resolve input, ticket or contact line, overflow, all 4 views, never logs in or resolves",
    "name": "support tickets had no admin inbox, status or category (except delete-account meta), and the chilly_delete_request claim row was never cleared, so support could not list, filter or resolve tickets and one delete-account request blocked that user from requesting again forever (verified on main 3237647)",
-   "test": "tests/test_story75_support_ops.py"
+   "clause": "admin-only (manage_options, test2 host, re-checked on render and resolve) support inbox lists private tickets bounded to 50 with pending/resolved/all filter, legacy no-status tickets count as pending and new tickets record status pending and category general; resolve is POST with per-ticket nonce, marks resolved, appends an audit note (admin id, UTC time, claim outcome) as ticket meta, sends no email, deletes no account, and clears a delete-request claim only by compare-and-delete when its value is exactly that ticket id, keeping mismatch or unknown claims with a resolved-claim-kept state; list shows no contact details and no personal data reaches any public surface or URL",
+   "test": "tests/test_story75_support_ops.py",
+   "marker": "qa support-ops-locked logged-out admin inbox URL lands on login, no inbox marker, resolve input, ticket or contact line, overflow, all 4 views, never logs in or resolves"
   },
   {
-   "clause": "admin-only (manage_options, test2 host, re-checked on render) backup readiness page shows last backup honestly unknown with no invented date, an allowlisted counts-only export manifest (catalogue published/destinations/categories, users total, dry-run orders total) with no personal data, no secret values and no download at all, a checklist that is unknown or manual only and checks nothing off by itself, and restore drill steps for a separate staging clone only; every count captures its database error immediately after its own query so an unreadable count is unknown or null, never zero; QA backup-readiness-locked reuses the Story 77 fetch pattern, never navigating to wp-admin",
    "id": "DEF-037",
-   "marker": "qa backup-readiness-locked fetch redirect to same-origin wp-login only, bare 403 and 200 never pass, no data-backup-readiness, manifest or last-backup line, all 4 views, never navigates, logs in, downloads or restores",
    "name": "no backup, restore or export code or docs existed and no last-backup time was recorded anywhere, so backup readiness was unknowable, there was no counts manifest to compare a restored clone against, and no written restore drill (verified on main 7f68e4e); old PR 116 also masked unreadable catalogue counts as zero and its own test banned a word its page used",
-   "test": "tests/test_story76_backup_readiness.py"
+   "clause": "admin-only (manage_options, test2 host, re-checked on render) backup readiness page shows last backup honestly unknown with no invented date, an allowlisted counts-only export manifest (catalogue published/destinations/categories, users total, dry-run orders total) with no personal data, no secret values and no download at all, a checklist that is unknown or manual only and checks nothing off by itself, and restore drill steps for a separate staging clone only; every count captures its database error immediately after its own query so an unreadable count is unknown or null, never zero; QA backup-readiness-locked reuses the Story 77 fetch pattern, never navigating to wp-admin",
+   "test": "tests/test_story76_backup_readiness.py",
+   "marker": "qa backup-readiness-locked fetch redirect to same-origin wp-login only, bare 403 and 200 never pass, no data-backup-readiness, manifest or last-backup line, all 4 views, never navigates, logs in, downloads or restores"
   },
   {
-   "clause": "admin locked QA clauses fetch the admin URL with redirects off and assert a redirect to the same-origin /wp-login.php path only, a bare 403 or 200 never passing, with no admin markers or data in the body, never browser-navigating to wp-admin or wp-login, so the host challenge page never loads and creates no console or failed-request record; a 200 answer never passes, console-errors and failed-requests stay zero with no whitelist, and future admin locked clauses including backup readiness (PR 116, DEF-037) reuse the same helper",
    "id": "DEF-038",
-   "marker": "qa support-ops-locked fetch redirect to same-origin wp-login only, bare 403 and 200 never pass, no data-support-ops, ticket_id, ticket or contact line, all 4 views, console-errors and failed-requests none, never navigates or logs in",
    "name": "QA support-ops-locked clause navigated the browser to wp-admin, which redirects anonymous visitors to wp-login where the host human challenge intercepts, so QA 50896140964 on main 7f68e4e failed 280/292 with support-ops-locked, console-errors and failed-requests in all 4 views even though no inbox data leaked",
-   "test": "tests/test_story77_qa_admin_locked.py"
+   "clause": "admin locked QA clauses fetch the admin URL with redirects off and assert a redirect to the same-origin /wp-login.php path only, a bare 403 or 200 never passing, with no admin markers or data in the body, never browser-navigating to wp-admin or wp-login, so the host challenge page never loads and creates no console or failed-request record; a 200 answer never passes, console-errors and failed-requests stay zero with no whitelist, and future admin locked clauses including backup readiness (PR 116, DEF-037) reuse the same helper",
+   "test": "tests/test_story77_qa_admin_locked.py",
+   "marker": "qa support-ops-locked fetch redirect to same-origin wp-login only, bare 403 and 200 never pass, no data-support-ops, ticket_id, ticket or contact line, all 4 views, console-errors and failed-requests none, never navigates or logs in"
   },
   {
-   "clause": "watchdog decision in policy/gates.json and scripts/factory/watchdog.py: no open pull request and no active lane with ready work returns start-next-lane and the hourly lane starts it in the same run; idle with no ready story or unknown state returns raise-defect, unknown never PASS; active lane or open pull request returns report-progress with no duplicate lane; parked decision items never auto-started",
    "id": "DEF-039",
-   "marker": "watchdog start-next-lane on idle with ready work, raise-defect on idle-no-ready or unknown, report-progress when active",
    "name": "line idle from about 01:36 Dubai 2026-12-22 while Story 76 rewrite and ready stories waited; hourly watchdog only reported idle and started no lane, Ask Check Decide Save Pick failed at Pick (Sohail named it)",
-   "test": "tests/test_story78_watchdog.py"
+   "clause": "watchdog decision in policy/gates.json and scripts/factory/watchdog.py: no open pull request and no active lane with ready work returns start-next-lane and the hourly lane starts it in the same run; idle with no ready story or unknown state returns raise-defect, unknown never PASS; active lane or open pull request returns report-progress with no duplicate lane; parked decision items never auto-started",
+   "test": "tests/test_story78_watchdog.py",
+   "marker": "watchdog start-next-lane on idle with ready work, raise-defect on idle-no-ready or unknown, report-progress when active"
   },
   {
-   "clause": "QA UIUX and staging deploy share one repository-wide concurrency lane staging-deploy-test2 with cancel-in-progress false, so they never run against test2 at the same time; catalogue scheduler never schedules or spawns a sync while the import heartbeat lock is active, and a stale lock still schedules the repairing re-sync; smoke/QA catalogue clauses unchanged, unknown never PASS, complete only with finished flag and consistent live counts",
    "id": "DEF-040",
-   "marker": "qa catalogue-complete complete 3288/3288 destinations 226 all 4 views; smoke catalogue complete; no overlap lane staging-deploy-test2",
    "name": "QA run 50963431762 (296/289/7) overlapped staging deploy smoke 50964040033 on test2 while catalogue sync was importing (published flipping 3287/3288, lockActive=1, total briefly 0, cart/support-ops transient 500); QA and deploy used different concurrency groups and every visitor request could schedule/spawn another sync while the import lock was active",
-   "test": "tests/test_story79_catalogue_overlap.py"
+   "clause": "QA UIUX and staging deploy share one repository-wide concurrency lane staging-deploy-test2 with cancel-in-progress false, so they never run against test2 at the same time; catalogue scheduler never schedules or spawns a sync while the import heartbeat lock is active, and a stale lock still schedules the repairing re-sync; smoke/QA catalogue clauses unchanged, unknown never PASS, complete only with finished flag and consistent live counts",
+   "test": "tests/test_story79_catalogue_overlap.py",
+   "marker": "qa catalogue-complete complete 3288/3288 destinations 226 all 4 views; smoke catalogue complete; no overlap lane staging-deploy-test2"
   },
   {
-   "clause": "service banner off by default with truthful off marker and no invented incident; only manage_options admin on test2 host views/saves via nonce admin_post re-checking capability and host, fail closed 403, sanitised plain text capped 280 chars, empty text forces off, malformed state normalises off; when on, escaped admin text role=status, 44px dismiss, session-only dismissal keyed by text hash, no cookie/tracking/money path; QA admin locked fetch redirect to same-origin wp-login only plus home banner state off or on-with-working-dismiss all 4 views",
    "id": "DEF-041",
-   "marker": "qa service-banner-locked and service-banner-state off-or-dismissible all 4 views; data-service-banner off by default",
    "name": "Saily coverage item 103 incident banner had no built story: test2 had no honest way to tell visitors about a real service problem and no banner state at all (issue 124)",
-   "test": "tests/test_story80_service_banner.py"
+   "clause": "service banner off by default with truthful off marker and no invented incident; only manage_options admin on test2 host views/saves via nonce admin_post re-checking capability and host, fail closed 403, sanitised plain text capped 280 chars, empty text forces off, malformed state normalises off; when on, escaped admin text role=status, 44px dismiss, session-only dismissal keyed by text hash, no cookie/tracking/money path; QA admin locked fetch redirect to same-origin wp-login only plus home banner state off or on-with-working-dismiss all 4 views",
+   "test": "tests/test_story80_service_banner.py",
+   "marker": "qa service-banner-locked and service-banner-state off-or-dismissible all 4 views; data-service-banner off by default"
   },
   {
-   "clause": "legal pages show Version staging-1 with the page record own last-modified date YYYY-MM-DD; cookies page date unknown stated plainly as it has no page record; malformed or missing date normalises to unknown, line added once only, escaped, named legal slugs on test2 host main loop only, no legal wording changed and no writes; QA legal-version on terms and cookies all 4 views no overflow",
    "id": "DEF-042",
-   "marker": "qa legal-version staging-1 terms date and cookies unknown all 4 views; data-legal-version once per legal page",
    "name": "Saily coverage item 113: test2 terms, privacy, refund and cookies pages showed no visible version or last-updated date when checked 2026-12-22 (issue 126)",
-   "test": "tests/test_story81_legal_version.py"
+   "clause": "legal pages show Version staging-1 with the page record own last-modified date YYYY-MM-DD; cookies page date unknown stated plainly as it has no page record; malformed or missing date normalises to unknown, line added once only, escaped, named legal slugs on test2 host main loop only, no legal wording changed and no writes; QA legal-version on terms and cookies all 4 views no overflow",
+   "test": "tests/test_story81_legal_version.py",
+   "marker": "qa legal-version staging-1 terms date and cookies unknown all 4 views; data-legal-version once per legal page"
   },
   {
-   "clause": "/hotspot-guide/ general steps only: hotspot depends on plan fine print, supplier-silent is unknown and never promised, daily/fair-use limits apply while sharing, dual-SIM keep home line for calls/texts and travel line for data, home roaming charges unknown to guide, no invented carrier/plan facts, linked from help search; QA hotspot-guide all 4 views no overflow",
    "id": "DEF-043",
-   "marker": "qa hotspot-guide live fine-print honesty all 4 views; data-hotspot-guide",
    "name": "Saily coverage items 93 and 94: only the fine-print hotspot badge existed, with no hotspot guide and no dual-SIM keep-own-number guide (issue 128)",
-   "test": "tests/test_story82_hotspot_dual_sim.py"
+   "clause": "/hotspot-guide/ general steps only: hotspot depends on plan fine print, supplier-silent is unknown and never promised, daily/fair-use limits apply while sharing, dual-SIM keep home line for calls/texts and travel line for data, home roaming charges unknown to guide, no invented carrier/plan facts, linked from help search; QA hotspot-guide all 4 views no overflow",
+   "test": "tests/test_story82_hotspot_dual_sim.py",
+   "marker": "qa hotspot-guide live fine-print honesty all 4 views; data-hotspot-guide"
   },
   {
-   "clause": "anonymous REST /wp/v2/users routes removed (404, no username/slug/avatar hash), author archives 404, avatars render nothing so Gravatar stays off, generator meta removed, signed-in REST access kept, nothing deleted; readme.html/license.txt static hosting files named unknown follow-up; QA user-enumeration-locked all 4 views",
    "id": "DEF-044",
-   "marker": "qa user-enumeration-locked users 404 author 404 no generator all 4 views",
    "name": "Bug Hunter 2026-12-22: anonymous /wp-json/wp/v2/users returned 200 with admin username, slug and Gravatar hash; /?author=1 redirected to author archive; generator meta named exact WordPress/WooCommerce versions (issue 130)",
-   "test": "tests/test_story83_user_enumeration.py"
+   "clause": "anonymous REST /wp/v2/users routes removed (404, no username/slug/avatar hash), author archives 404, avatars render nothing so Gravatar stays off, generator meta removed, signed-in REST access kept, nothing deleted; readme.html/license.txt static hosting files named unknown follow-up; QA user-enumeration-locked all 4 views",
+   "test": "tests/test_story83_user_enumeration.py",
+   "marker": "qa user-enumeration-locked users 404 author 404 no generator all 4 views"
   },
   {
-   "clause": "exact default slug+title pairs hello-world/Hello world! and sample-page/Sample Page move publish to draft once on test2 only, edited titles never touched, nothing deleted, uncategorized category archive 404; QA default-content-404 all 4 views",
    "id": "DEF-045",
-   "marker": "qa default-content-404 hello-world sample-page uncategorized 404 all 4 views",
    "name": "Bug Hunter 2026-12-22: default WordPress content published on test2 - /hello-world/, /sample-page/ and /category/uncategorized/ all answered 200 (issue 132)",
-   "test": "tests/test_story84_default_content.py"
+   "clause": "exact default slug+title pairs hello-world/Hello world! and sample-page/Sample Page move publish to draft once on test2 only, edited titles never touched, nothing deleted, uncategorized category archive 404; QA default-content-404 all 4 views",
+   "test": "tests/test_story84_default_content.py",
+   "marker": "qa default-content-404 hello-world sample-page uncategorized 404 all 4 views"
   },
   {
-   "clause": "eyebrow yellow token on dark pill both themes; fine print strips one duplicate label prefix with label-only guard to not provided; cart/checkout one dry-run panel only; QA visual-defects-85 eyebrow colour, no duplicate labels, single cart empty message all 4 views",
    "id": "DEF-046",
-   "marker": "qa visual-defects-85 contrast no-duplicate-labels single-cart all 4 views",
    "name": "E2E visual QA screenshots run 50977620992: hero eyebrow dark-on-dark low contrast, destination fine print duplicate labels Fair use: Fair use: and Network: Network:, cart page dry-run panel plus Woo empty cart duplicate (issue 134)",
-   "test": "tests/test_story85_visual_defects.py"
+   "clause": "eyebrow yellow token on dark pill both themes; fine print strips one duplicate label prefix with label-only guard to not provided; cart/checkout one dry-run panel only; QA visual-defects-85 eyebrow colour, no duplicate labels, single cart empty message all 4 views",
+   "test": "tests/test_story85_visual_defects.py",
+   "marker": "qa visual-defects-85 contrast no-duplicate-labels single-cart all 4 views"
   },
   {
-   "clause": "checkout terms checkbox unchecked+required with Terms and Refund policy links, ticking never enables dry-run payment; refund-policy page structured request form (email, optional order reference pattern, allowlisted reason, message, consent) reusing support nonce/honeypot/rate limit/private ticket with refund category, request-only honesty, no order lookup or refund payment; QA terms-refund-86 all 4 views",
    "id": "DEF-047",
-   "marker": "qa terms-refund-86 tick-box refund-form all 4 views",
    "name": "Saily 61/80 gap: checkout had no terms tick-box and refund was only a support topic with no structured request flow (issue 136)",
-   "test": "tests/test_story86_terms_refund.py"
+   "clause": "checkout terms checkbox unchecked+required with Terms and Refund policy links, ticking never enables dry-run payment; refund-policy page structured request form (email, optional order reference pattern, allowlisted reason, message, consent) reusing support nonce/honeypot/rate limit/private ticket with refund category, request-only honesty, no order lookup or refund payment; QA terms-refund-86 all 4 views",
+   "test": "tests/test_story86_terms_refund.py",
+   "marker": "qa terms-refund-86 tick-box refund-form all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
