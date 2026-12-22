@@ -14,5 +14,5 @@ class Story114(unittest.TestCase):
         self.assertEqual(ids[ids.index("DEF-074")-1],"DEF-073")
     def test_tablet_header_order(self):
         self.assertIn("@media (min-width:641px) and (max-width:1024px)",CSS)
-        self.assertIn("Version: 2.9.3",CSS)
+        self.assertIn("Version: 2.9.4",CSS)
 if __name__=="__main__": unittest.main()

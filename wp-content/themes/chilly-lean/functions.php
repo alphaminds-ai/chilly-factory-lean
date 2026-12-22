@@ -563,6 +563,19 @@ function chilly_lean_destination(): string {
 		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: adding to cart takes no payment and provisions no eSIM.', 'chilly-lean' ) . '</p></form></section>';
 }
 add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
+/**
+ * Story 117 (DEF-076): the shortcode block autop-wraps output,
+ * inserting paragraph tags inside plan labels so browsers nest
+ * cards inside cards and Unlimited rows hide inside Fixed rows.
+ * Render our destination shortcode raw, never autop-wrapped.
+ */
+function chilly_lean_destination_no_autop( string $content, array $block ): string {
+	if ( 'core/shortcode' !== ( $block['blockName'] ?? '' ) ) { return $content; }
+	$inner = trim( (string) ( $block['innerHTML'] ?? '' ) );
+	if ( '[chilly_destination]' !== $inner ) { return $content; }
+	return do_shortcode( $inner );
+}
+add_filter( 'render_block', 'chilly_lean_destination_no_autop', 10, 2 );
 
 /**
  * Story 53: destination search index derived live from published
