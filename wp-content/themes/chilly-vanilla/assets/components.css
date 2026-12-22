@@ -283,3 +283,11 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-get-esim { padding: 8px 10px; font-size: 0.85rem; }
   .chilly-header { gap: 4px; }
 }
+
+@media (max-width: 1024px) {
+  .chilly-header .wp-block-navigation li:nth-child(4) { display: none; }
+}
+@media (max-width: 640px) {
+  .chilly-ai-btn { left: 16px; right: auto; bottom: 110px; }
+  .chilly-chat-btn { left: 16px; right: auto; bottom: 170px; }
+}

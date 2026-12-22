@@ -61,7 +61,7 @@ for (const view of views) {
   const go = async (path) => {
     const r = await navRetry(() =>
       page.goto(BASE + path, { waitUntil: "domcontentloaded", timeout: 45000 }));
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(400);
     return r;
   };
   const reloadRetry = () => navRetry(() =>
