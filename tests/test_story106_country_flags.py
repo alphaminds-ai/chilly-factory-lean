@@ -37,6 +37,7 @@ class Story106Executed(unittest.TestCase):
         php=shutil.which("php")
         if not php: self.skipTest("php missing")
         code=r"""
+define("ABSPATH","/tmp/");
 function add_action(...$a) {} function add_shortcode(...$a) {} function add_filter(...$a) {}
 function __($s,$d=null){return $s;} function esc_html__($s,$d=null){return $s;}
 function esc_attr__($s,$d=null){return $s;} function esc_html($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
