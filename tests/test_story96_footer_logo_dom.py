@@ -92,8 +92,8 @@ class Story96(unittest.TestCase):
         self.assertIn("String(detail).slice(0, 1200)", QA)
         self.assertNotIn("String(detail).slice(0, 200)", QA)
     def test_theme_version_bumped_old_test_moved(self):
-        self.assertIn("Version: 2.4.1", CSS)
-        self.assertIn('self.assertIn("Version: 2.4.1", CSS)', OLD94)
+        self.assertIn("Version: 2.4.2", CSS)
+        self.assertIn('self.assertIn("Version: 2.4.2", CSS)', OLD94)
         self.assertNotIn("Version: 2.4.0", OLD94)
         self.assertIn("Story ask: does Story 96", STORY)
         acdsp = STORY[STORY.index("## Ask Check Decide Save Pick"):]
