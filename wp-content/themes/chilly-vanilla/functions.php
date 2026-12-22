@@ -35,7 +35,7 @@ function chilly_vanilla_assets(): void {
 	$base = (string) wp_get_theme()->get( 'Version' );
 	$version = static function ( string $file ) use ( $base ): string {
 		$path = get_theme_file_path( $file );
-		$time = is_string( $path ) && file_exists( $path )
+		$time = file_exists( $path )
 			? (string) filemtime( $path ) : '0';
 		return $base . '.' . $time;
 	};
