@@ -87,7 +87,8 @@ class Story100(unittest.TestCase):
         self.assertNotIn("0.1.1", PHP)
         self.assertIn('" * Version: 0.1.2"', OLD95)
         self.assertIn("'0.1.2'", OLD95)
-        self.assertNotIn("0.1.1\", PHP)", OLD95)
+        self.assertNotIn('" * Version: 0.1.1"', OLD95)
+        self.assertNotIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.1' )", OLD95)
         self.assertIn("Story ask: does Story 100", STORY)
         acdsp = STORY[STORY.index("## Ask Check Decide Save Pick"):]
         self.assertNotRegex(acdsp, r"<[a-z/][^>]*>")
