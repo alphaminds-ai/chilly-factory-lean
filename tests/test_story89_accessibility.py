@@ -11,14 +11,17 @@ STORY = (R / "stories/STORY-89-accessibility.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
 class Story89(unittest.TestCase):
     def test_skip_link_and_main_landmark(self):
-        self.assertTrue(HEADER.startswith('<!-- wp:html --><a class="chilly-skip-link" href="#chilly-main">Skip to main content</a>'))
+        # Story 90 (DEF-051): native WordPress skip link only, no
+        # duplicate theme link in the header.
+        self.assertNotIn("chilly-skip-link", HEADER)
+        self.assertNotIn(".chilly-skip-link", CSS)
+        self.assertIn("#wp-skip-link:focus{", CSS)
         for name in ("front-page", "index", "page", "single", "404", "taxonomy-product_cat"):
             tpl = (T / f"templates/{name}.html").read_text()
             self.assertEqual(tpl.count('<main id="chilly-main" tabindex="-1">'), 1, name)
             self.assertEqual(tpl.count("</main>"), 1, name)
             self.assertLess(tpl.index("</main>"),
                             tpl.index('"slug":"footer"'), name)
-        self.assertIn(".chilly-skip-link:focus{top:12px}", CSS)
         self.assertIn("DEF-050", STORY)
     def test_focus_visible_both_themes(self):
         self.assertIn(":root{--chilly-focus:#101418}", CSS)
