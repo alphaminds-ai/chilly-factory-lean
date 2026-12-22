@@ -74,7 +74,7 @@ class Story75(unittest.TestCase):
         self.assertIn("admin.php?page=chilly-support-inbox&support_ops=' . $state", RESOLVE)
     def test_qa_locked_clause_and_defect(self):
         self.assertIn('rec("support-ops-locked"', QA)
-        clause = QA.split("STORY 75")[1].split("STORY 65")[0]
+        clause = QA.split("STORY 75")[1].split("STORY 80")[0]
         # Story 77 (DEF-038): fetch with redirects off, never navigate
         # to wp-admin/wp-login where the host challenge intercepts.
         self.assertIn('adminLockedFetch("/wp-admin/admin.php?page=chilly-support-inbox")', clause)

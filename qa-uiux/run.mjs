@@ -823,6 +823,32 @@ for (const view of views) {
     rec("backup-readiness-locked", view.name,
       adminLocked(backupReadiness, ["data-backup-readiness", "data-backup-manifest", "data-last-backup", "Last backup:"]),
       `status=${backupReadiness.status} location=${backupReadiness.location.slice(0, 120)} bytes=${backupReadiness.body.length}`);
+    // STORY 80: service banner admin page is locked for anonymous
+    // visitors (Story 77 fetch pattern) and the home banner state
+    // is truthful: off marker, or on with a 44px dismiss that
+    // hides it for the session. QA never logs in or saves.
+    const serviceBanner = await adminLockedFetch("/wp-admin/admin.php?page=chilly-service-banner");
+    rec("service-banner-locked", view.name,
+      adminLocked(serviceBanner, ["data-service-banner-admin", "banner_text", "Show the banner"]),
+      `status=${serviceBanner.status} location=${serviceBanner.location.slice(0, 120)} bytes=${serviceBanner.body.length}`);
+    r = await go("/");
+    const banner0 = await page.evaluate(() => {
+      const b = document.querySelector("[data-service-banner]");
+      const d = document.querySelector("[data-service-banner-dismiss]");
+      return { state: b?.dataset.serviceBanner || "missing",
+        visible: !!b && !b.hidden && b.getBoundingClientRect().height > 0,
+        dismissH: d ? d.getBoundingClientRect().height : 0,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    let bannerOk = banner0.overflow <= 1 && (
+      (banner0.state === "off" && !banner0.visible) ||
+      (banner0.state === "on" && banner0.visible && banner0.dismissH >= 44));
+    if (bannerOk && banner0.state === "on") {
+      await page.click("[data-service-banner-dismiss]"); await page.waitForTimeout(300);
+      bannerOk = await page.evaluate(() =>
+        document.querySelector("[data-service-banner=on]")?.hidden === true);
+    }
+    rec("service-banner-state", view.name, bannerOk, JSON.stringify(banner0));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
