@@ -22,9 +22,12 @@ Guardrails, enforced in code, not in prose:
 - Token values must be hex colours. Raw colours outside token
   declarations fail validation. Template, part and pattern content
   is allowlist-validated native block markup, size-capped: no
-  wp:html, no script, iframe, form or event-handler attributes, no
-  javascript: or data: URLs, and patterns carry only the required
-  PHP header comment plus block markup, never executable PHP.
+  script, iframe, form or event-handler attributes, no
+  javascript: or data: URLs. Patterns carry the required PHP
+  header comment plus block markup, with one exact exception
+  per DEF-077: at most one wp:html do_shortcode echo of an
+  allowlisted shortcode. Every other PHP or wp:html shape is
+  refused.
   Style values are validated recursively, nested objects included,
   and custom CSS (styles.css) is refused.
 - Preview is a plan only: it queues nothing and says so.
@@ -57,8 +60,9 @@ RAW_COLOUR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(")
 # Allowlist, not denylist (repair of reviewer/security FAIL on
 # PR 183): only these native blocks, tags, attributes and plugin
 # shortcodes may appear in template, part or pattern content.
-# wp:html is refused outright, so raw HTML cannot smuggle event
-# handlers or dangerous URLs past the block allowlist.
+# wp:html is refused except the one exact DEF-077 pattern
+# shortcode echo, so raw HTML cannot smuggle event handlers or
+# dangerous URLs past the block allowlist.
 ALLOWED_BLOCKS = {
     "group", "columns", "column", "heading", "paragraph", "buttons",
     "button", "navigation", "navigation-link", "site-title",
