@@ -34,11 +34,11 @@ function __($s,$d=null){return $s;} function esc_html__($s,$d=null){return $s;}
 function esc_attr__($s,$d=null){return $s;} function esc_html($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
 function esc_attr($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
 function esc_url($s){return $s;} function home_url($p="/"){return $p;}
-class FakeCountries{function get_countries(){return ["BN"=>"Brunei","CN"=>"China","CI"=>"Côte d’Ivoire","CW"=>"Curaçao","CD"=>"Congo (the Democratic Republic of the)","CG"=>"Congo (the Republic of the)","TR"=>"Türkiye","HK"=>"Hong Kong","AX"=>"Åland Islands","BQ"=>"Bonaire, Sint Eustatius and Saba","VA"=>"Vatican City State","VG"=>"Virgin Islands (British)"];}}
+class FakeCountries{function get_countries(){return ["BN"=>"Brunei","CN"=>"China","CI"=>"Côte d’Ivoire","CW"=>"Curaçao","CD"=>"Congo (the Democratic Republic of the)","CG"=>"Congo (the Republic of the)","TR"=>"Türkiye","HK"=>"Hong Kong","AX"=>"Åland Islands","BQ"=>"Bonaire, Sint Eustatius and Saba","VA"=>"Vatican City State","VG"=>"Virgin Islands (British)","VI"=>"Virgin Islands (U.S.)","KP"=>"Korea (the Democratic People's Republic of)","KR"=>"Korea (the Republic of)","MF"=>"Saint Martin (French part)"];}}
 class FakeWC{public $countries;function __construct(){$this->countries=new FakeCountries();}}
 function WC(){static $w=null;if(!$w)$w=new FakeWC();return $w;}
 require "wp-content/themes/chilly-lean/functions.php";
-$cases=["Brunei Darussalam"=>"BN","China mainland"=>"CN","Cote d'Ivoire"=>"CI","Curaçao"=>"CW","Democratic Republic of the Congo"=>"CD","Republic of the Congo"=>"CG","Turkey"=>"TR","Hong Kong (China)"=>"HK","Aland Islands"=>"AX","Bonaire"=>"BQ","Vatican City"=>"VA","Virgin Islands- British"=>"VG","Europe"=>""];
+$cases=["Brunei Darussalam"=>"BN","China mainland"=>"CN","Cote d'Ivoire"=>"CI","Curaçao"=>"CW","Democratic Republic of the Congo"=>"CD","Republic of the Congo"=>"CG","Turkey"=>"TR","Hong Kong (China)"=>"HK","Aland Islands"=>"AX","Bonaire"=>"BQ","Vatican City"=>"VA","Virgin Islands- British"=>"VG","Virgin Islands- US"=>"VI","North Korea"=>"KP","South Korea"=>"KR","French Saint Martin"=>"MF","Europe"=>""];
 foreach($cases as $n=>$c){assert(chilly_lean_country_code($n)===$c,$n." expected ".$c);}
 echo "flag matching OK";
 """

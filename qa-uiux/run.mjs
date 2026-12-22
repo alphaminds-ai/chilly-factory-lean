@@ -1432,6 +1432,14 @@ for (const view of views) {
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-flags-106.png` });
 
     // STORY 107: destination card contrast and alignment.
+    r = await go("/");
+    const pop107 = await page.evaluate(() => {
+      const a = document.querySelector("[data-popular-destinations] .chilly-dest-list a");
+      if (!a) return { ok: false };
+      const cs = getComputedStyle(a);
+      return { ok: cs.display === "grid" && cs.backgroundColor !== getComputedStyle(document.body).backgroundColor
+        && cs.boxShadow !== "none" };
+    });
     r = await go("/destinations/");
     const cards107 = await page.evaluate(() => {
       const cards = [...document.querySelectorAll("[data-all-destinations] .chilly-dest-list a")];
@@ -1441,7 +1449,7 @@ for (const view of views) {
         const meta = a.querySelector(".chilly-dest-meta");
         const flag = a.querySelector(".chilly-flag");
         return { bg: cs.backgroundColor, border: cs.borderTopColor,
-          borderWidth: parseFloat(cs.borderTopWidth), display: cs.display,
+          borderWidth: parseFloat(cs.borderTopWidth), shadow: cs.boxShadow, display: cs.display,
           cols: cs.gridTemplateColumns.split(" ").length,
           nameLeft: name ? Math.round(name.getBoundingClientRect().left) : -1,
           metaLeft: meta ? Math.round(meta.getBoundingClientRect().left) : -1,
@@ -1455,12 +1463,12 @@ for (const view of views) {
     });
     cards107.status = r.status();
     rec("dest-cards-107", view.name,
-      cards107.status === 200 && cards107.total >= 50
-      && cards107.first.every(c => c.bg !== cards107.bodyBg && c.borderWidth >= 1
+      cards107.status === 200 && pop107.ok && cards107.total >= 50
+      && cards107.first.every(c => c.bg !== cards107.bodyBg && c.border !== c.bg && c.shadow !== "none" && c.borderWidth >= 1
         && c.display === "grid" && c.cols === 3
         && (c.metaLeft === -1 || Math.abs(c.nameLeft - c.metaLeft) <= 1))
       && ["US","GB","BN","CN","CI","CW","CD"].every(c => cards107.codes.includes(c))
-      && cards107.unknown <= 5
+      && cards107.unknown === 0
       && cards107.overflow <= 1 && cards107.theme === view.scheme,
       JSON.stringify({ bodyBg: cards107.bodyBg, first: cards107.first.slice(0, 2),
         unknown: cards107.unknown, total: cards107.total }).slice(0, 380));
