@@ -356,6 +356,13 @@
    "clause": "logo mark and dot restated last in style.css with explicit high-specificity selectors .chilly-logo>span.chilly-logo-mark background-color #FFD02E color #101418 both themes and dot contrast colour both themes; QA accessibility-89 detail slice 1000 and record slice 1200 so logoMarks/logoMarkVisible/footerOutsideMain/overflow/theme always visible on failure; no QA assertion weakened; QA accessibility-89 all 4 views",
    "test": "tests/test_story91_logo_mark.py",
    "marker": "qa accessibility-89 logo-mark-visible footer-outside-main overflow theme full-detail all 4 views"
+  },
+  {
+   "id": "DEF-053",
+   "name": "Sohail direction: no separate grounded chatbot plugin; only the guided Help widget exists, no website-only AI answers, no ticket hook for a future free SaaS provider (Story 92)",
+   "clause": "separate wp-content/plugins/chilly-chatbot plugin, disabled and dry-run by default, API key and webhook secret in admin settings only never rendered or logged, retrieval from published products/categories/pages/fine print only, honest unknown with no AI call, labelled guided fallback without key, bounded OpenAI-compatible call with citations and same-site links only, nonce consent rate limit and no chat storage, ticket keyword confirmation unless explicit, provider filter and signed webhook hooks with email hook only after provider ticket id plus consented email, no internal ticketing and no plugin email, test2 dry-run preview beside guided widget, deploy uploads chilly-chatbot, QA chatbot-plugin-92 all 4 views",
+   "test": "tests/test_story92_chatbot.py",
+   "marker": "qa chatbot-plugin-92 widget consent unknown-no-key ticket-confirm dry-run no-external-send overflow theme all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
