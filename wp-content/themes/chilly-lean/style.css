@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.9.1
+Version: 2.9.2
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -581,7 +581,24 @@ body{background:var(--chilly-paper)}
 .chilly-header{background:var(--bg-canvas);border-bottom:1px solid var(--border-default)}
 .chilly-footer{background:var(--bg-canvas);color:var(--fg-primary);
   border-top:1px solid var(--border-default)}
-.chilly-chat{bottom:88px}
-@media(max-width:640px){.chilly-chat{bottom:84px;right:12px}
+.chilly-chat{bottom:12px;right:12px}
+@media(max-width:640px){.chilly-chat{bottom:12px;right:12px}
   .chilly-plan-row{grid-template-columns:auto minmax(0,1fr) auto}
   .chilly-plan-price-wrap{grid-column:3;text-align:right}}
+
+/* Story 114 (DEF-074): Ask Chilly sits above Help with a gap,
+   never covering it; tablet header uses the mobile order so
+   logo and Get eSIM share one centred row. */
+.chilly-chat{bottom:12px;right:12px;z-index:9990}
+@media (min-width:641px) and (max-width:1024px){
+  .chilly-header{gap:6px;row-gap:8px;justify-content:flex-start;
+    padding-left:12px!important;padding-right:12px!important}
+  .chilly-logo{order:1;flex:none}
+  .chilly-header .wp-block-buttons{order:2;flex:none;margin:0 0 0 auto}
+  .chilly-header .wp-block-navigation{order:3;flex:none;margin:0}
+  .chilly-header-controls{order:4;flex:0 1 auto;min-width:0;
+    justify-content:flex-start;gap:4px}
+  .chilly-header .wp-block-woocommerce-customer-account{order:5;flex:none}
+  .chilly-header .wc-block-mini-cart{order:6;flex:none}
+  .chilly-theme-toggle{order:7;flex:none}
+}

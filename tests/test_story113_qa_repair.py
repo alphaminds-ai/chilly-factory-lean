@@ -16,6 +16,6 @@ class Story113(unittest.TestCase):
         self.assertEqual(ids[ids.index("DEF-073")-1],"DEF-072")
     def test_plan_card_height_and_mobile_price(self):
         self.assertNotIn("gap:14px;height:100%",CSS)
-        self.assertIn("Version: 2.9.1",CSS)
+        self.assertIn("Version: 2.9.2",CSS)
         self.assertGreaterEqual(CSS.count(".chilly-plan-price-wrap{grid-column:3;text-align:right}"),2)
 if __name__=="__main__": unittest.main()
