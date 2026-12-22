@@ -643,6 +643,12 @@ function chilly_catalogue_live_counts_nullable(): array {
 	);
 }
 
+/**
+ * Integer wrapper for existing callers; unknown reads as 0 here.
+ * Backup manifest uses the nullable counts directly.
+ *
+ * @return array{published: int, destinations: int, categories: int}
+ */
 function chilly_catalogue_live_counts(): array {
 	$counts = chilly_catalogue_live_counts_nullable();
 	return array(
@@ -2246,7 +2252,7 @@ function chilly_backup_manifest(): array {
 	global $wpdb;
 	$catalogue = chilly_catalogue_live_counts_nullable();
 	$users = count_users();
-	$users_ok = '' === chilly_db_last_error() && is_array( $users ) && is_int( $users['total_users'] ?? null ) && $users['total_users'] >= 0;
+	$users_ok = '' === chilly_db_last_error() && $users['total_users'] >= 0;
 	$orders = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}chilly_orders WHERE id > %d", 0 ) );
 	$orders_ok = '' === chilly_db_last_error() && null !== $orders && is_numeric( $orders );
 	return chilly_backup_manifest_counts(
