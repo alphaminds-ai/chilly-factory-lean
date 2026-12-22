@@ -17,7 +17,10 @@ class Story105(unittest.TestCase):
     def test_links_only_existing_guides(self):
         for href in ("/what-is-esim/","/compatibility/","/install/","/hotspot-guide/","/support/"):
             self.assertIn(href, SEG)
-        self.assertNotIn("http", SEG.split("home_url")[0][-200:])
+        self.assertNotIn("http://", SEG); self.assertNotIn("https://", SEG)
+        import re as _re
+        self.assertEqual(_re.findall(r"'(/[a-z-]+/)'", SEG),
+            ["/what-is-esim/","/compatibility/","/install/","/hotspot-guide/","/support/"])
     def test_honesty_no_invented_facts(self):
         self.assertIn("dry-run", SEG)
         self.assertIn("takes no payment", SEG)

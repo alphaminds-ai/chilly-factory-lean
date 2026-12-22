@@ -1358,16 +1358,17 @@ for (const view of views) {
     const guides105 = await page.evaluate(() => ({
       status: 0,
       text: document.body.innerText.slice(0, 4000),
-      links: [...document.querySelectorAll("[data-guides-index] a")].map(a => a.getAttribute("href") || ""),
+      h1: (document.querySelector("[data-guides-index] h1") || {}).innerText || "",
+      links: [...document.querySelectorAll("[data-guides-index] a")].map(a => new URL(a.href).pathname),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       theme: document.documentElement.getAttribute("data-theme") }));
     guides105.status = r.status();
     rec("guides-index-105", view.name,
-      guides105.status === 200 && /Guides/.test(guides105.text)
+      guides105.status === 200 && guides105.h1.trim() === "Guides"
       && /dry-run/.test(guides105.text) && /takes no payment/.test(guides105.text)
       && /fine print decides/.test(guides105.text)
-      && ["/what-is-esim/","/compatibility/","/install/","/hotspot-guide/","/support/"]
-        .every(h => guides105.links.some(x => x.includes(h)))
+      && JSON.stringify(guides105.links) === JSON.stringify(
+        ["/what-is-esim/","/compatibility/","/install/","/hotspot-guide/","/support/"])
       && guides105.overflow <= 1 && guides105.theme === view.scheme,
       JSON.stringify({ status: guides105.status, links: guides105.links,
         overflow: guides105.overflow, theme: guides105.theme }).slice(0, 380));
