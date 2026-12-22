@@ -9,7 +9,7 @@ const OUT = new URL(".", import.meta.url).pathname;
 mkdirSync(OUT + "screenshots", { recursive: true });
 const results = [];
 const rec = (clause, view, pass, detail) => {
-  results.push({ clause, view, pass: !!pass, detail: String(detail).slice(0, 400) });
+  results.push({ clause, view, pass: !!pass, detail: String(detail).slice(0, 1200) });
   console.log(`${pass ? "PASS" : "FAIL"} [${view}] ${clause} :: ${String(detail).slice(0, 200)}`);
 };
 const views = [
@@ -1033,6 +1033,9 @@ for (const view of views) {
         links: about88.esim.links }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-about-esim-88.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
+    // Story 91 (DEF-052): detail slice 1000 so logoMarks,
+    // logoMarkVisible, footerOutsideMain, overflow and theme
+    // are never truncated out of a failing result again.
     r = await go("/");
     await page.keyboard.press("Tab");
     const a11y89 = await page.evaluate(async () => {
@@ -1111,7 +1114,7 @@ for (const view of views) {
       && a11y89.logoMarkVisible === true
       && a11y89.footerOutsideMain === true
       && a11y89.overflow <= 1 && a11y89.theme === view.scheme,
-      JSON.stringify(a11y89).slice(0, 380));
+      JSON.stringify(a11y89).slice(0, 1000));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

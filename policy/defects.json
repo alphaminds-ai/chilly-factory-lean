@@ -349,6 +349,13 @@
    "clause": "exactly one skip link and it is WordPress native a#wp-skip-link href=#chilly-main, no theme .chilly-skip-link in header or CSS; #wp-skip-link:focus visible at least 44px tall with 3px solid focus-token outline in light and dark; QA accessibility-89 first Tab lands on native skip, visible on focus, outline solid/3px, click focuses main#chilly-main and sets hash, all 4 views",
    "test": "tests/test_story90_skip_link.py",
    "marker": "qa accessibility-89 native-wp-skip-link first-tab visible outline click-main no-duplicate all 4 views"
+  },
+  {
+   "id": "DEF-052",
+   "name": "QA run 51001263222 accessibility-89 FAIL all 4 views (TOTAL 340 PASS 336 FAIL 4): skip fields true after Story 90, detail truncated at logoMark; artifact screenshots show header logo mark as plain glyph with no yellow box and dot in text colour in every view, so computed background transparent and logoMarkVisible false; footer single element outside main, overflow 0 and theme correct in neighbouring clauses (issue 146)",
+   "clause": "logo mark and dot restated last in style.css with explicit high-specificity selectors .chilly-logo>span.chilly-logo-mark background-color #FFD02E color #101418 both themes and dot contrast colour both themes; QA accessibility-89 detail slice 1000 and record slice 1200 so logoMarks/logoMarkVisible/footerOutsideMain/overflow/theme always visible on failure; no QA assertion weakened; QA accessibility-89 all 4 views",
+   "test": "tests/test_story91_logo_mark.py",
+   "marker": "qa accessibility-89 logo-mark-visible footer-outside-main overflow theme full-detail all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

@@ -416,3 +416,17 @@ select:focus,textarea:focus,[tabindex]:focus-visible{
 :root[data-theme="dark"] .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}}
 .chilly-footer-grid h2{margin:0;font-size:1rem}
+/* Story 91 (DEF-052): logo mark rendered as a plain glyph with
+   transparent background in QA run 51001263222 screenshots, all
+   views, so accessibility-89 logoMarkVisible failed although the
+   base .chilly-logo-mark rule sets a yellow background. Restate
+   mark and dot with explicit high-specificity selectors and
+   explicit colours, last in the sheet, both themes. The mark is
+   decorative (aria-hidden); ink on yellow keeps contrast. */
+.chilly-logo>span.chilly-logo-mark{display:inline-flex;align-items:center;
+  justify-content:center;width:38px;height:38px;border-radius:11px;
+  background-color:#FFD02E;color:#101418;font-size:1.25rem;line-height:1}
+@media (max-width:640px){.chilly-logo>span.chilly-logo-mark{width:34px;height:34px}}
+.chilly-logo>span:not(.chilly-logo-mark){color:#7A4D00}
+:root[data-theme="dark"] .chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}}
