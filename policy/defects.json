@@ -321,6 +321,13 @@
    "clause": "checkout terms checkbox unchecked+required with Terms and Refund policy links, ticking never enables dry-run payment; refund-policy page structured request form (email, optional order reference pattern, allowlisted reason, message, consent) reusing support nonce/honeypot/rate limit/private ticket with refund category, request-only honesty, no order lookup or refund payment; QA terms-refund-86 all 4 views",
    "test": "tests/test_story86_terms_refund.py",
    "marker": "qa terms-refund-86 tick-box refund-form all 4 views"
+  },
+  {
+   "id": "DEF-048",
+   "name": "Coverage item 3: wrong-spelling destination search gave no result at all (issue 138)",
+   "clause": "no direct match and 3+ letters suggests up to 3 live destinations within edit distance 2, labelled Did you mean, never auto-substituted; direct matches unchanged; nonsense keeps honest no-match; QA search-fuzzy-87 Japna to Japan all 4 views",
+   "test": "tests/test_story87_search_fuzzy.py",
+   "marker": "qa search-fuzzy-87 did-you-mean all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
