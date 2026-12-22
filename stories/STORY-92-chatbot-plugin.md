@@ -23,28 +23,40 @@ integrated later through hooks; no ticketing system is built.
   a nonce checked clear action exists. Base URL and webhook URL
   are https allowlist validated, model is bounded, enabled
   defaults off and dry-run defaults on.
-- requires-3: retrieval is server side over published products,
-  product categories and pages only, with bounded excerpts and
+- requires-3: retrieval is server side over published,
+  non-password-protected products (WooCommerce hidden visibility
+  exclude-from-search and exclude-from-catalog excluded in the
+  query and per post), product categories and pages only, with bounded excerpts and
   fine-print meta included only when present. Context carries
   source titles and same-site urls. No relevant source means an
   honest unknown with support guidance and no AI call. No key
   or dry-run means a labelled guided fallback, never fake AI.
 - requires-4: the AI call is wp_remote_post to the configured
   OpenAI compatible chat completions path with timeout, low
-  temperature, bounded tokens and a system prompt limiting
+  temperature, bounded tokens, redirection 0 and
+  reject_unsafe_urls true (same on the ticket webhook, so the
+  API key and ticket payload are never forwarded on a redirect
+  or to an unsafe address), and a system prompt limiting
   answers to the sources with citations, refusing unknown and
-  personal data. Responses are validated and bounded, non
-  source urls are stripped, and output is textContent in the
-  browser with citations from server sources only.
+  personal data. Sources and question are delimited as
+  untrusted data the model must never obey as instructions.
+  Responses are validated and bounded; non-source full urls,
+  markdown links, bare domains and email addresses are
+  stripped, and output is textContent in the browser with
+  citations from server sources only.
 - requires-5: REST endpoint checks nonce, consent, message
   length cap and a per hashed IP rate limit with expiring
-  transients. No chat is stored by default. The widget carries
-  consent and privacy text and warns against secrets.
+  transients. No chat is stored by default. The widget consent
+  names both the AI provider and, for a ticket, sharing the
+  message and email with the configured ticket provider and
+  emailing the customer about the ticket; it carries privacy
+  text and warns against secrets.
 - requires-6: ticket keywords ask confirmation in the widget
   unless the customer explicitly asks to create a ticket. On
   confirmation the plugin fires the chilly_chatbot_ticket_requested
   action and the chilly_chatbot_ticket_provider_result filter,
-  or posts a signed bounded webhook when configured. With no
+  or posts a signed bounded webhook when configured; a webhook
+  without a signing secret is refused and nothing is posted. With no
   provider it says so honestly and creates nothing. The
   chilly_chatbot_ticket_email action fires only when a provider
   returns a ticket id and the customer gave an email with
