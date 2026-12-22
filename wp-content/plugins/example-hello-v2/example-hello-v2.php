@@ -622,17 +622,39 @@ function chilly_catalogue_meta( int $id, \ChillyLean\EsimPackage $pkg ): void {
  * used to leave destinations missing and the marker rendered 0
  * beside 226 live categories.
  *
+ * @return array{published: int|null, destinations: int|null, categories: int|null}
+ */
+function chilly_catalogue_live_counts_nullable(): array {
+	global $wpdb;
+	// Story 76 rewrite (DEF-037): capture the database error after
+	// EACH query. A later successful query clears last_error, so one
+	// check at the end can mask an unreadable count as zero. An
+	// unreadable count is null (unknown), never zero.
+	$published = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE p.post_type = %s AND p.post_status = %s", '_chilly_supplier', 'esimaccess', 'product', 'publish' ) );
+	$published_ok = '' === chilly_db_last_error() && null !== $published && is_numeric( $published );
+	$categories = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product_cat' ) );
+	$categories_ok = '' === chilly_db_last_error() && null !== $categories && is_numeric( $categories );
+	$destinations = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s INNER JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id INNER JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = %s AND p.post_status = %s INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product', 'publish', '_chilly_supplier', 'esimaccess', 'product_cat' ) );
+	$destinations_ok = '' === chilly_db_last_error() && null !== $destinations && is_numeric( $destinations );
+	return array(
+		'published'    => $published_ok ? (int) $published : null,
+		'destinations' => $destinations_ok ? (int) $destinations : null,
+		'categories'   => $categories_ok ? (int) $categories : null,
+	);
+}
+
+/**
+ * Integer wrapper for existing callers; unknown reads as 0 here.
+ * Backup manifest uses the nullable counts directly.
+ *
  * @return array{published: int, destinations: int, categories: int}
  */
 function chilly_catalogue_live_counts(): array {
-	global $wpdb;
-	$published = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE p.post_type = %s AND p.post_status = %s", '_chilly_supplier', 'esimaccess', 'product', 'publish' ) );
-	$categories = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product_cat' ) );
-	$destinations = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT tt.term_id) FROM {$wpdb->term_taxonomy} tt INNER JOIN {$wpdb->termmeta} tm ON tm.term_id = tt.term_id AND tm.meta_key = %s INNER JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id INNER JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = %s AND p.post_status = %s INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s WHERE tt.taxonomy = %s", '_chilly_location_code', 'product', 'publish', '_chilly_supplier', 'esimaccess', 'product_cat' ) );
+	$counts = chilly_catalogue_live_counts_nullable();
 	return array(
-		'published'    => (int) $published,
-		'destinations' => (int) $destinations,
-		'categories'   => (int) $categories,
+		'published'    => (int) ( $counts['published'] ?? 0 ),
+		'destinations' => (int) ( $counts['destinations'] ?? 0 ),
+		'categories'   => (int) ( $counts['categories'] ?? 0 ),
 	);
 }
 
@@ -2134,3 +2156,164 @@ function chilly_support_ops_resolve(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_support_ops_resolve', 'chilly_support_ops_resolve' );
+
+/**
+ * Story 76 (DEF-037): backup restore readiness admin view, helper-only.
+ * Audit (main 7f68e4e): no backup, restore or export code or docs
+ * exist in this repo and no last-backup time is recorded anywhere,
+ * so readiness was unknowable and a restore drill had no checklist.
+ * This adds an admin-only dry-run status page: last backup stays
+ * unknown, the export manifest carries counts only, and the restore
+ * drill is written steps for a staging clone. It makes no backup,
+ * downloads nothing and restores nothing.
+ */
+
+/** Pure: the readiness page shows only for an admin on the test2 host. */
+function chilly_backup_readiness_decision( bool $can_manage, bool $host_ok ): string {
+	return $can_manage && $host_ok ? 'show' : 'forbidden';
+}
+
+/**
+ * Pure: last backup is unknown. Nothing on this site records a backup
+ * time, so no date is shown and unknown never reads as ready.
+ *
+ * @return array{status: string, detail: string}
+ */
+function chilly_backup_last_backup(): array {
+	return array(
+		'status' => 'unknown',
+		'detail' => 'No backup time is recorded by this site. Check the hosting panel backup list by hand and record what you find outside this page.',
+	);
+}
+
+/**
+ * Pure: manifest counts are allowlisted keys with non-negative integer
+ * values only. Anything else, including any extra key a caller adds,
+ * becomes unknown or is dropped, so personal data and secret values
+ * cannot ride along in the manifest.
+ *
+ * @param array<string, mixed> $raw Raw count values by key.
+ * @return array<string, int|null>
+ */
+function chilly_backup_manifest_counts( array $raw ): array {
+	$counts = array();
+	foreach ( array( 'catalogue_published', 'catalogue_destinations', 'catalogue_categories', 'users_total', 'dry_run_orders_total' ) as $key ) {
+		$value          = $raw[ $key ] ?? null;
+		$counts[ $key ] = is_int( $value ) && $value >= 0 ? $value : null;
+	}
+	return $counts;
+}
+
+/**
+ * Pure: readiness checklist. Every item is unknown or manual; this
+ * page checks nothing off by itself and nothing here is a PASS.
+ *
+ * @return array<int, array{item: string, state: string}>
+ */
+function chilly_backup_checklist(): array {
+	return array(
+		array( 'item' => 'A recent backup exists in the hosting panel (files and database)', 'state' => 'unknown' ),
+		array( 'item' => 'The backup is stored away from this hosting account', 'state' => 'unknown' ),
+		array( 'item' => 'Manifest counts on this page were noted before the drill', 'state' => 'manual' ),
+		array( 'item' => 'Restore drill was done on a staging clone, never over the live site', 'state' => 'manual' ),
+		array( 'item' => 'Catalogue, user and order counts on the clone match the manifest', 'state' => 'manual' ),
+		array( 'item' => 'Login, search, cart and dry-run checkout were verified on the clone', 'state' => 'manual' ),
+		array( 'item' => 'Keys and passwords were rotated after any real restore', 'state' => 'manual' ),
+	);
+}
+
+/**
+ * Pure: restore drill steps, dry-run wording only. The drill runs on
+ * a staging clone by hand in the hosting panel; this page performs
+ * no step and no step overwrites the live site.
+ *
+ * @return string[]
+ */
+function chilly_backup_restore_drill_steps(): array {
+	return array(
+		'Note the manifest counts and the time on this page.',
+		'In the hosting panel, pick the newest backup and restore it into a separate staging clone with its own database.',
+		'Point the clone at its own address and keep search engines and payments off.',
+		'Compare catalogue, user and order counts on the clone with the manifest; a mismatch or an unknown count stops the drill.',
+		'Check login, destination search, cart and dry-run checkout on the clone.',
+		'Write down what was restored, when, and every mismatch found; unknown stays unknown.',
+		'Remove the clone when the drill is finished. Never restore over the live site as a drill.',
+	);
+}
+
+/**
+ * Live manifest counts, read only. Catalogue counts reuse the Story 70
+ * live counts, users use the core counter, orders count the dry-run
+ * order table. A storage error makes that count unknown, never zero.
+ *
+ * @return array<string, int|null>
+ */
+function chilly_backup_manifest(): array {
+	global $wpdb;
+	$catalogue = chilly_catalogue_live_counts_nullable();
+	$users = count_users();
+	$users_ok = '' === chilly_db_last_error() && $users['total_users'] >= 0;
+	$orders = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}chilly_orders WHERE id > %d", 0 ) );
+	$orders_ok = '' === chilly_db_last_error() && null !== $orders && is_numeric( $orders );
+	return chilly_backup_manifest_counts(
+		array(
+			'catalogue_published'    => $catalogue['published'],
+			'catalogue_destinations' => $catalogue['destinations'],
+			'catalogue_categories'   => $catalogue['categories'],
+			'users_total'            => $users_ok ? $users['total_users'] : null,
+			'dry_run_orders_total'   => $orders_ok ? (int) $orders : null,
+		)
+	);
+}
+
+/** Register the readiness page for administrators on the test2 host only. */
+function chilly_backup_readiness_menu(): void {
+	if ( ! chilly_catalogue_host_ok() ) { return; }
+	add_menu_page( 'Backup readiness', 'Backup readiness', 'manage_options', 'chilly-backup-readiness', 'chilly_backup_readiness_render', 'dashicons-backup', 27 );
+}
+add_action( 'admin_menu', 'chilly_backup_readiness_menu' );
+
+/** Admin-only status, manifest counts, checklist and drill steps. */
+function chilly_backup_readiness_render(): void {
+	if ( 'show' !== chilly_backup_readiness_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok() ) ) {
+		wp_die( esc_html__( 'Not allowed.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$last = chilly_backup_last_backup();
+	$counts = chilly_backup_manifest();
+	$labels = array(
+		'catalogue_published'    => 'Catalogue published products',
+		'catalogue_destinations' => 'Catalogue destinations',
+		'catalogue_categories'   => 'Catalogue categories',
+		'users_total'            => 'Users total',
+		'dry_run_orders_total'   => 'Dry-run orders total',
+	);
+	$manifest = array(
+		'generated_at_utc' => gmdate( 'Y-m-d H:i:s' ),
+		'last_backup'      => $last['status'],
+		'dry_run'          => true,
+		'counts'           => $counts,
+	);
+	$json = wp_json_encode( $manifest, JSON_PRETTY_PRINT );
+	echo '<div class="wrap" data-backup-readiness="status"><h1>' . esc_html__( 'Backup readiness', 'chilly-lean' ) . '</h1>';
+	echo '<p>' . esc_html__( 'Dry-run only. This page makes no backup, downloads nothing and restores nothing. The manifest below carries counts only, no personal data and no secret values.', 'chilly-lean' ) . '</p>';
+	echo '<h2>' . esc_html__( 'Last backup', 'chilly-lean' ) . '</h2>';
+	echo '<p data-last-backup="' . esc_attr( $last['status'] ) . '">' . esc_html( 'Last backup: ' . $last['status'] . '. ' . $last['detail'] ) . '</p>';
+	echo '<h2>' . esc_html__( 'Export manifest (counts only)', 'chilly-lean' ) . '</h2>';
+	echo '<table class="widefat striped"><thead><tr><th>Count</th><th>Value</th></tr></thead><tbody>';
+	foreach ( $labels as $key => $label ) {
+		$value = $counts[ $key ] ?? null;
+		echo '<tr><td>' . esc_html( $label ) . '</td><td>' . esc_html( null === $value ? 'unknown' : (string) $value ) . '</td></tr>';
+	}
+	echo '</tbody></table>';
+	echo '<p>' . esc_html__( 'Copy this manifest by hand if you need it. A null count means unknown, never zero. There is no download on this page.', 'chilly-lean' ) . '</p>';
+	echo '<pre data-backup-manifest="counts">' . esc_html( is_string( $json ) ? $json : 'unknown' ) . '</pre>';
+	echo '<h2>' . esc_html__( 'Readiness checklist', 'chilly-lean' ) . '</h2><ul>';
+	foreach ( chilly_backup_checklist() as $row ) {
+		echo '<li>' . esc_html( $row['item'] . ' (' . $row['state'] . ')' ) . '</li>';
+	}
+	echo '</ul><h2>' . esc_html__( 'Restore drill steps', 'chilly-lean' ) . '</h2><ol>';
+	foreach ( chilly_backup_restore_drill_steps() as $step ) {
+		echo '<li>' . esc_html( $step ) . '</li>';
+	}
+	echo '</ol></div>';
+}
