@@ -395,10 +395,14 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 :root{--chilly-focus:#101418}
 :root[data-theme="dark"]{--chilly-focus:#FFD02E}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chilly-focus:#FFD02E}}
-.chilly-skip-link{position:absolute;left:16px;top:-96px;z-index:300;
-  min-height:48px;display:inline-flex;align-items:center;padding:0 20px;
-  border-radius:999px;background:#101418;color:#FFD02E;font-weight:800}
-.chilly-skip-link:focus{top:12px}
+/* Story 90 (DEF-051): WordPress native #wp-skip-link is the only
+   skip link; theme only styles its focus state, both themes. */
+#wp-skip-link:focus{position:absolute;left:16px;top:12px;z-index:300;
+  width:auto;height:auto;min-height:48px;clip:auto;overflow:visible;
+  white-space:normal;display:inline-flex;align-items:center;
+  padding:0 20px;box-sizing:border-box;border-radius:999px;
+  background:#101418;color:#FFD02E;font-weight:800;text-decoration:none;
+  outline:3px solid var(--chilly-focus);outline-offset:2px}
 #chilly-main:focus{outline:none}
 a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible,
 select:focus,textarea:focus,[tabindex]:focus-visible{
