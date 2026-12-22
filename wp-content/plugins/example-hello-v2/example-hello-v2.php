@@ -2844,6 +2844,7 @@ function chilly_vanilla_guided_help_assets(): void {
 	if ( 'chilly-vanilla' !== get_stylesheet() ) {
 		return;
 	}
+	wp_enqueue_script( 'chilly-help-search', plugins_url( 'assets/help-search.js', __FILE__ ), array(), '1', array( 'strategy' => 'defer', 'in_footer' => true ) );
 	wp_enqueue_script(
 		'chilly-guided-help',
 		plugins_url( 'assets/guided-help.js', __FILE__ ),
@@ -3043,7 +3044,7 @@ function chilly_vanilla_destination(): string {
 	}
 	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
 		. esc_attr( (string) count( $products ) ) . '" data-plan-picker="1">' . $crumb . $head
-		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'example-hello-v2' ) . '</p>'
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'example-hello-v2' ) . ' <a href="' . esc_url( home_url( '/compatibility/' ) ) . '">' . esc_html__( 'Check phone compatibility', 'example-hello-v2' ) . '</a></p>'
 		. $toggle
 		. '<form class="chilly-plan-form"><ul class="chilly-plan-grid">' . $cards . '</ul>'
 		. '<p class="chilly-plan-empty chilly-no-matching-plans chilly-empty" hidden>'
@@ -3054,6 +3055,326 @@ function chilly_vanilla_destination(): string {
 }
 add_shortcode( 'chilly_destination', 'chilly_vanilla_destination' );
 add_shortcode( 'chilly_plan_picker', 'chilly_vanilla_destination' );
+
+/** Story 124: compatibility and cookie pages in vanilla theme. */
+function chilly_vanilla_compatibility(): string {
+	$cards = array(
+		array( __( '1. Is your phone carrier-unlocked?', 'example-hello-v2' ),
+			__( 'An eSIM from Chilly only works in a carrier-unlocked phone. If your phone is locked to one carrier, another carrier eSIM will not activate. Ask your carrier whether your phone is unlocked, or test with a SIM from a different carrier. Paying off the phone does not always unlock it automatically.', 'example-hello-v2' ) ),
+		array( __( '2. Does your phone support eSIM?', 'example-hello-v2' ),
+			__( 'Open Settings and search for eSIM. On iPhone, look under Mobile Data or Cellular for Add eSIM. On Android, look under Network, Connections or SIMs for Add eSIM; the exact menu varies by brand. If there is no Add eSIM option anywhere, your phone probably does not support eSIM.', 'example-hello-v2' ) ),
+		array( __( '3. Dial *#06# and look for an EID', 'example-hello-v2' ),
+			__( 'Open the phone dialler and dial *#06#. If the screen lists an EID number as well as the IMEI, that is a strong sign the phone has eSIM hardware. If no EID is listed, go back to the settings check in step 2. Do not share your EID or IMEI with anyone — Chilly never asks for them.', 'example-hello-v2' ) ),
+		array( __( 'General brand and model guidance', 'example-hello-v2' ),
+			__( 'As general guidance only: many iPhone models from the XS and XR generation onwards, many Google Pixel models from the Pixel 3 generation onwards, and many recent Samsung Galaxy S, Note and Z models include eSIM. This is not a complete device list and not a guarantee: region and carrier variants differ, and some models sold in some countries have no eSIM. Always check the manufacturer or your carrier for your exact model before buying.', 'example-hello-v2' ) ),
+	);
+	$html = '<section class="chilly-compat" data-compatibility-check="live">'
+		. '<h1>' . esc_html__( 'Check your phone before you buy', 'example-hello-v2' ) . '</h1>'
+		. '<p class="chilly-compat-sub">' . esc_html__( 'Two things decide whether a Chilly eSIM can work on your phone: it must be carrier-unlocked, and it must support eSIM. These three checks take a minute and need no account.', 'example-hello-v2' ) . '</p><div class="chilly-compat-grid">';
+	foreach ( $cards as $card ) {
+		$code = str_contains( $card[0], '*#06#' ) ? '<p class="chilly-compat-code" aria-label="Dial star, hash, zero, six, hash">*#06#</p>' : '';
+		$html .= '<article class="chilly-compat-card"><h2>' . esc_html( $card[0] ) . '</h2>' . $code . '<p>' . esc_html( $card[1] ) . '</p></article>';
+	}
+	$html .= '</div><div class="chilly-compat-unknown"><h2>' . esc_html__( 'Still not sure? The honest answer is unknown.', 'example-hello-v2' ) . '</h2><p>'
+		. esc_html__( 'We cannot check your exact phone from this website, and this page collects nothing from you: there is no form and nothing is sent or stored. If any check above is unclear, treat compatibility as unknown and ask the manufacturer or your carrier before buying, rather than guessing.', 'example-hello-v2' )
+		. '</p><p><a class="chilly-compat-cta" href="' . esc_url( home_url( '/shop/' ) ) . '">' . esc_html__( 'Browse destinations', 'example-hello-v2' ) . '</a></p></div></section>';
+	return $html;
+}
+add_shortcode( 'chilly_compatibility', 'chilly_vanilla_compatibility' );
+/** Story 57: serve /compatibility/ from the theme, no DB page needed. */
+function chilly_vanilla_compatibility_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'compatibility' !== $path || 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	// Render the parts before wp_head(): rendering enqueues block
+	// script modules (navigation imports @wordpress/interactivity),
+	// and wp_head prints the import map for modules enqueued by
+	// then. Rendering after wp_head left the module unresolvable.
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Phone compatibility check', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>';
+	echo $header;
+	echo '<main class="chilly-section">' . chilly_vanilla_compatibility() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_compatibility_page' );
+function chilly_vanilla_cookies(): string {
+	$rows = array(
+		array( 'chilly_cookie_consent', __( 'Necessary. Remembers your accept or reject choice for 180 days.', 'example-hello-v2' ) ),
+		array( __( 'WordPress login and shop session cookies', 'example-hello-v2' ), __( 'Necessary. Set only when you sign in or use the basket, so the shop knows it is you.', 'example-hello-v2' ) ),
+		array( 'chilly_ref', __( 'Optional, affiliate attribution for 30 days. Set only after you accept optional cookies and arrive through an affiliate link; rejecting clears it.', 'example-hello-v2' ) ),
+		array( 'chilly-theme, chilly-currency, chilly-language, chilly-dryrun-cart', __( 'Functional browser storage on your device, set only by your own choices (theme, currency, language, dry-run basket). Not sent to us as tracking.', 'example-hello-v2' ) ),
+	);
+	$html = '<section class="chilly-cookies" data-cookie-page="live"><h1>'
+		. esc_html__( 'Cookies and browser storage', 'example-hello-v2' ) . '</h1><p>'
+		. esc_html__( 'No analytics or advertising cookies are currently used, and no optional tracking runs before you accept. If that ever changes, this page will name it first and it will still wait for your acceptance.', 'example-hello-v2' )
+		. '</p><p role="status" data-cookie-status></p><div class="chilly-cookie-actions">'
+		. '<button type="button" class="chilly-cookie-btn" data-cookie-choice="accepted">' . esc_html__( 'Accept optional', 'example-hello-v2' ) . '</button>'
+		. '<button type="button" class="chilly-cookie-btn" data-cookie-choice="rejected">' . esc_html__( 'Reject optional', 'example-hello-v2' ) . '</button></div><ul class="chilly-cookie-list">';
+	foreach ( $rows as $row ) {
+		$html .= '<li><strong>' . esc_html( $row[0] ) . '</strong> — ' . esc_html( $row[1] ) . '</li>';
+	}
+	return $html . '</ul><p><a href="' . esc_url( home_url( '/privacy-policy/' ) ) . '">'
+		. esc_html__( 'Privacy policy', 'example-hello-v2' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_cookies', 'chilly_vanilla_cookies' );
+/** Story 60: serve /cookies/ from the theme, no DB page needed. */
+function chilly_vanilla_cookies_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'cookies' !== $path || 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Cookies', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_vanilla_cookies() . '</main>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in chilly_legal_version_line.
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_cookies_page' );
+
+/** Story 124: cookie settings reopen button, vanilla only. */
+function chilly_vanilla_cookie_settings_button(): void {
+	if ( 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	echo '<button type="button" class="chilly-cookie-settings" data-cookie-settings>'
+		. esc_html__( 'Cookie settings', 'example-hello-v2' ) . '</button>';
+}
+add_action( 'wp_footer', 'chilly_vanilla_cookie_settings_button' );
+
+/** Story 124: install, hotspot, guides, help search in vanilla. */
+function chilly_vanilla_install_guides(): string {
+	$sections = array(
+		array( __( 'Before you start', 'example-hello-v2' ), 'ul', array(
+			__( 'Your phone must be carrier-unlocked and must support eSIM. If you are not sure, check first and treat an unclear answer as unknown.', 'example-hello-v2' ),
+			__( 'Keep your install details private. Do not share your EID, IMEI or QR code with anyone.', 'example-hello-v2' ),
+			__( 'Menu names vary by maker, model and software version. If the wording on your phone differs, look for an Add eSIM option in the mobile or SIM settings.', 'example-hello-v2' ),
+		) ),
+		array( __( 'Install on iPhone', 'example-hello-v2' ), 'ol', array(
+			__( 'Open Settings, then Mobile Data or Cellular. The name varies.', 'example-hello-v2' ),
+			__( 'Tap Add eSIM.', 'example-hello-v2' ),
+			__( 'Scan the QR code if one is provided, or enter the details manually if manual details are provided.', 'example-hello-v2' ),
+			__( 'Follow the steps on the screen, then give the new line a clear label, for example Travel.', 'example-hello-v2' ),
+		) ),
+		array( __( 'Install on Android', 'example-hello-v2' ), 'ol', array(
+			__( 'Open Settings, then Network or Connections. The name varies by maker.', 'example-hello-v2' ),
+			__( 'Open SIMs or SIM manager, then tap Add eSIM. The wording varies by maker.', 'example-hello-v2' ),
+			__( 'Scan the QR code if one is provided, or enter the details manually if manual details are provided.', 'example-hello-v2' ),
+			__( 'Follow the steps on the screen, then give the new line a clear label, for example Travel.', 'example-hello-v2' ),
+		) ),
+		array( __( 'After you install', 'example-hello-v2' ), 'ul', array(
+			__( 'Choose the new line for mobile data when you want to use the plan.', 'example-hello-v2' ),
+			__( 'Turn on data roaming for the new line only if the fine print for your plan says to. Not every plan needs the same setting, so check the fine print rather than guessing.', 'example-hello-v2' ),
+			__( 'Check the fine print for when the plan starts and how long it lasts. This guide cannot state that for your plan.', 'example-hello-v2' ),
+		) ),
+		array( __( 'No signal? Try these checks', 'example-hello-v2' ), 'ul', array(
+			__( 'Restart the phone.', 'example-hello-v2' ),
+			__( 'Check the new line is turned on and is the line chosen for mobile data.', 'example-hello-v2' ),
+			__( 'Check the plan validity and activation wording in the fine print.', 'example-hello-v2' ),
+			__( 'Check the phone is still carrier-unlocked and supports eSIM.', 'example-hello-v2' ),
+			__( 'If it still does not work, contact support. Never send your EID, IMEI or QR code.', 'example-hello-v2' ),
+		) ),
+	);
+	$html = '<section class="chilly-install" data-install-guides="live"><h1>'
+		. esc_html__( 'Install your eSIM', 'example-hello-v2' ) . '</h1>'
+		. '<p class="chilly-install-note">' . esc_html__( 'On this test site today, checkout is a dry-run: no payment is taken, no eSIM is provisioned and no QR code is delivered yet. This guide explains the general steps you will use when a plan is delivered to you. It does not promise how delivery will happen.', 'example-hello-v2' ) . '</p>';
+	foreach ( $sections as $index => $section ) {
+		$html .= '<h2>' . esc_html( $section[0] ) . '</h2><' . $section[1] . ' class="chilly-install-list">';
+		foreach ( $section[2] as $item ) {
+			$html .= '<li>' . esc_html( $item ) . '</li>';
+		}
+		$html .= '</' . $section[1] . '>';
+		if ( 0 === $index ) {
+			$html .= '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/compatibility/' ) ) . '">'
+				. esc_html__( 'Check phone compatibility', 'example-hello-v2' ) . '</a></p>';
+		}
+	}
+	return $html . '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Contact support', 'example-hello-v2' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_install_guides', 'chilly_vanilla_install_guides' );
+/** Story 63: serve /install/ from the theme, no DB page needed. */
+function chilly_vanilla_install_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'install' !== $path || 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	// Header/footer parts first, as on /compatibility/ (Story 59).
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Install your eSIM', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_vanilla_install_guides() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_install_page' );
+function chilly_vanilla_hotspot_guide(): string {
+	$sections = array(
+		array( __( 'First check your plan', 'example-hello-v2' ), array(
+			__( 'Hotspot sharing depends on your plan. Check the hotspot line in the fine print before you buy and before you travel.', 'example-hello-v2' ),
+			__( 'If the fine print says hotspot is not provided by the supplier, treat that as unknown. Do not assume sharing will work.', 'example-hello-v2' ),
+			__( 'Sharing uses your plan data faster. A daily limit or fair-use speed in the fine print still applies while sharing.', 'example-hello-v2' ),
+		) ),
+		array( __( 'Turn on hotspot sharing', 'example-hello-v2' ), array(
+			__( 'Make sure the travel eSIM line is turned on and is the line chosen for mobile data.', 'example-hello-v2' ),
+			__( 'Open Settings and look for Personal Hotspot, Hotspot or Tethering. The name varies by maker and model.', 'example-hello-v2' ),
+			__( 'Set a strong hotspot password that you do not use anywhere else, then turn sharing on.', 'example-hello-v2' ),
+			__( 'Connect the other device to your hotspot name and enter that password. Turn sharing off when you finish to save battery and data.', 'example-hello-v2' ),
+		) ),
+		array( __( 'Keep your own number with dual SIM', 'example-hello-v2' ), array(
+			__( 'Keep your home line on for calls and text messages if you need your own number, and choose the travel eSIM line for mobile data.', 'example-hello-v2' ),
+			__( 'Give each line a clear label, for example Home and Travel, so you can see which line is doing what.', 'example-hello-v2' ),
+			__( 'Your home carrier may charge for roaming calls, texts or data. Check your home plan before you travel; this guide cannot state those charges.', 'example-hello-v2' ),
+			__( 'If you do not need your home line while travelling, you may turn it off. Some phones and plans behave differently, so check your phone settings first.', 'example-hello-v2' ),
+		) ),
+	);
+	$html = '<section class="chilly-install" data-hotspot-guide="live"><h1>'
+		. esc_html__( 'Hotspot and dual SIM guide', 'example-hello-v2' ) . '</h1>'
+		. '<p class="chilly-install-note">' . esc_html__( 'General steps only. Menu names vary by phone, and whether hotspot sharing is allowed depends on your plan fine print.', 'example-hello-v2' ) . '</p>';
+	foreach ( $sections as $section ) {
+		$html .= '<h2>' . esc_html( $section[0] ) . '</h2><ul class="chilly-install-list">';
+		foreach ( $section[1] as $item ) {
+			$html .= '<li>' . esc_html( $item ) . '</li>';
+		}
+		$html .= '</ul>';
+	}
+	return $html . '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/install/' ) ) . '">'
+		. esc_html__( 'Install your eSIM', 'example-hello-v2' ) . '</a> <a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Contact support', 'example-hello-v2' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_hotspot_guide', 'chilly_vanilla_hotspot_guide' );
+/** Story 82: serve /hotspot-guide/ from the theme, no DB page. */
+function chilly_vanilla_hotspot_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'hotspot-guide' !== $path || 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Hotspot and dual SIM guide', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_vanilla_hotspot_guide() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_hotspot_page' );
+
+
+/**
+ * Story 105 (DEF-066): guides index. Links only guides that
+ * already exist; no blog article or fact is invented.
+ */
+function chilly_vanilla_guides_index(): string {
+	$guides = array(
+		array( __( 'What is an eSIM?', 'example-hello-v2' ), '/what-is-esim/', __( 'A SIM built into your phone, with no physical card to insert.', 'example-hello-v2' ) ),
+		array( __( 'Phone compatibility check', 'example-hello-v2' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'example-hello-v2' ) ),
+		array( __( 'Install your eSIM', 'example-hello-v2' ), '/install/', __( 'General iPhone and Android steps to add an eSIM.', 'example-hello-v2' ) ),
+		array( __( 'Hotspot and dual SIM guide', 'example-hello-v2' ), '/hotspot-guide/', __( 'Share data if your plan allows it, and keep your own number.', 'example-hello-v2' ) ),
+	);
+	$html = '<section class="chilly-install" data-guides-index="live"><h1>'
+		. esc_html__( 'Guides', 'example-hello-v2' ) . '</h1><p class="chilly-install-note">'
+		. esc_html__( 'Start here. Each guide below already exists on this site. This is a staging site in dry-run mode: it takes no payment and provisions no eSIM. The plan fine print decides data, validity, hotspot and fair-use limits; unknown is never promised.', 'example-hello-v2' )
+		. '</p><ul class="chilly-help-list">';
+	foreach ( $guides as $guide ) {
+		$html .= '<li><a href="' . esc_url( home_url( $guide[1] ) ) . '"><strong>'
+			. esc_html( $guide[0] ) . '</strong><span>' . esc_html( $guide[2] ) . '</span></a></li>';
+	}
+	return $html . '</ul><p><a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Still stuck? Contact support', 'example-hello-v2' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_guides_index', 'chilly_vanilla_guides_index' );
+/** Story 105: serve /guides/ from the theme, no DB page. */
+function chilly_vanilla_guides_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'guides' !== $path || 'chilly-vanilla' !== get_stylesheet() ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Guides', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_vanilla_guides_index() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_guides_page' );
+function chilly_vanilla_help_search(): string {
+	$topics = array(
+		array( __( 'Phone compatibility check', 'example-hello-v2' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'example-hello-v2' ), 'phone esim unlocked eid imei carrier device' ),
+		array( __( 'Install your eSIM', 'example-hello-v2' ), '/install/', __( 'General iPhone and Android steps to add an eSIM, plus what to check if there is no signal.', 'example-hello-v2' ), 'install setup qr scan iphone android add esim signal roaming' ),
+		array( __( 'Hotspot and dual SIM guide', 'example-hello-v2' ), '/hotspot-guide/', __( 'Share data if your plan allows it, and keep your own number on a second line.', 'example-hello-v2' ), 'hotspot tethering share dual sim second line own number wifi' ),
+		array( __( 'Cookies and cookie settings', 'example-hello-v2' ), '/cookies/', __( 'See the cookies this site uses and accept or reject optional cookies.', 'example-hello-v2' ), 'cookie consent tracking storage accept reject settings' ),
+		array( __( 'Refund policy', 'example-hello-v2' ), '/refund-policy/', __( 'Read when a refund may be requested through support.', 'example-hello-v2' ), 'refund return money back cancel' ),
+		array( __( 'Terms', 'example-hello-v2' ), '/terms/', __( 'Read the staging terms shown before checkout.', 'example-hello-v2' ), 'terms legal conditions rules' ),
+		array( __( 'Privacy policy', 'example-hello-v2' ), '/privacy-policy/', __( 'Read what account and order details are collected and why.', 'example-hello-v2' ), 'privacy personal data legal' ),
+		array( __( 'Common questions and guided help', 'example-hello-v2' ), '/#faq', __( 'Read common questions, or use the guided Help assistant button on any page. Guided links, not AI.', 'example-hello-v2' ), 'faq questions chatbot assistant help' ),
+		array( __( 'Find a destination plan', 'example-hello-v2' ), '/shop/', __( 'Browse and search destinations. Price and plan details are shown on each plan.', 'example-hello-v2' ), 'destination country plan search browse data esim' ),
+		array( __( 'Account and login', 'example-hello-v2' ), '/login/', __( 'Sign in or register with an email code to see your account.', 'example-hello-v2' ), 'account login sign in register email code' ),
+		array( __( 'Cart and checkout (dry-run)', 'example-hello-v2' ), '/cart/', __( 'Staging dry-run: no payment is taken, no eSIM is provisioned and no order is created.', 'example-hello-v2' ), 'cart basket checkout pay payment order dry-run' ),
+		array( __( 'Open a support ticket', 'example-hello-v2' ), '/support/#chilly-support-form', __( 'Use the support form on this page if no topic above answers your question.', 'example-hello-v2' ), 'support ticket contact message form help' ),
+	);
+	$html = '<section class="chilly-help-search" data-help-search="live"><h2>'
+		. esc_html__( 'Search help topics', 'example-hello-v2' ) . '</h2><p>'
+		. esc_html__( 'Search only the help pages that exist on this site. If nothing matches, open a support ticket below.', 'example-hello-v2' )
+		. '</p><div class="chilly-help-controls"><label for="chilly-help-input">'
+		. esc_html__( 'Search help', 'example-hello-v2' ) . '</label><input id="chilly-help-input"'
+		. ' class="chilly-help-input" type="search" autocomplete="off" maxlength="80" placeholder="'
+		. esc_attr__( 'Try refund, cookies or phone', 'example-hello-v2' ) . '" />'
+		. '<button type="button" class="chilly-help-clear" data-help-clear hidden>'
+		. esc_html__( 'Clear search', 'example-hello-v2' ) . '</button></div>'
+		. '<p class="chilly-help-count" data-help-count role="status" aria-live="polite"></p>'
+		. '<ul class="chilly-help-list">';
+	foreach ( $topics as $topic ) {
+		$search = strtolower( $topic[0] . ' ' . $topic[2] . ' ' . $topic[3] );
+		$html  .= '<li data-help-topic data-search="' . esc_attr( $search ) . '"><a href="'
+			. esc_url( home_url( $topic[1] ) ) . '"><strong>' . esc_html( $topic[0] )
+			. '</strong><span>' . esc_html( $topic[2] ) . '</span></a></li>';
+	}
+	return $html . '</ul><p class="chilly-help-empty" data-help-empty hidden>'
+		. esc_html__( 'No help topic matches your search. Try a shorter word, or', 'example-hello-v2' )
+		. ' <a href="' . esc_url( home_url( '/support/#chilly-support-form' ) ) . '">'
+		. esc_html__( 'open a support ticket', 'example-hello-v2' ) . '</a>.</p></section>';
+}
+add_shortcode( 'chilly_help_search', 'chilly_vanilla_help_search' );
+/** Story 62: show help search above the existing support form only. */
+function chilly_vanilla_help_search_on_support( string $content ): string {
+	static $done = false;
+	if ( $done || 'chilly-vanilla' !== get_stylesheet() || ! is_main_query() || ! in_the_loop() || ! is_page( 'support' ) ) {
+		return $content;
+	}
+	$done = true;
+	return chilly_vanilla_help_search() . $content;
+}
+add_filter( 'the_content', 'chilly_vanilla_help_search_on_support' );
 
 /**
  * Story 75 (DEF-036): support operations admin view, helper-only.
@@ -3620,5 +3941,6 @@ function chilly_default_category_404(): void {
 	nocache_headers();
 }
 add_action( 'template_redirect', 'chilly_default_category_404', 1 );
+
 
 

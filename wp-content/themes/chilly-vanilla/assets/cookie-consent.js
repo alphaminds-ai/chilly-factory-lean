@@ -20,11 +20,16 @@
       document.cookie = "chilly_ref=; Max-Age=0; Path=/; SameSite=Lax" + secure;
     }
     show(false);
+    var st=document.querySelector("[data-cookie-status]");
+    if(st)st.textContent="Current choice: "+choice+".";
     document.dispatchEvent(new CustomEvent("chilly:consent", { detail: choice }));
     if (choice === "accepted" && /[?&]ref=/.test(location.search)) location.reload();
   }
   document.querySelectorAll("[data-cookie-choice]").forEach(function (btn) {
     btn.addEventListener("click", function () { choose(btn.dataset.cookieChoice); });
   });
+  var st=document.querySelector("[data-cookie-status]");
+  if(st)st.textContent="Current choice: "+(read()||"rejected")+".";
+  document.querySelectorAll("[data-cookie-settings]").forEach(function(b){b.addEventListener("click",function(){show(true);});});
   if (!read()) show(true);
 })();

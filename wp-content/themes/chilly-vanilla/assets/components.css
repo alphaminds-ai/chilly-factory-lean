@@ -250,12 +250,11 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
   .chilly-logo { font-size: 1.375rem; }
 }
 
-@media (max-width: 640px) {
-  .chilly-autocomplete { max-height: 240px; }
-}
+.chilly-compat-cta { display: inline-flex; align-items: center; min-height: 48px; }
+@media (max-width: 640px) { .chilly-autocomplete { max-height: 160px; } }
 @media (max-width: 1024px) {
-  .chilly-header { gap: 6px; }
-  .chilly-header nav a { font-size: 0.9rem; }
-  .chilly-language-select, .chilly-currency-select { max-width: 96px; }
-  .chilly-get-esim { padding: 10px 14px; }
+  .chilly-header { flex-wrap: nowrap; }
+  .chilly-language-select, .chilly-currency-select { max-width: 84px; }
+  .chilly-logo { font-size: 1.25rem; }
 }
+.chilly-install-link,.chilly-guides-link,.chilly-hotspot-link{display:inline-flex;align-items:center;min-height:44px}
