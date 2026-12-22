@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Chilly Chatbot
  * Description: Grounded help chatbot answering only from published site content, with a ticket hook for a future free SaaS provider. Dry-run by default; no internal ticketing system.
- * Version: 0.1.1
+ * Version: 0.1.2
  * Requires at least: 6.5
  * Requires PHP: 8.3
  * WC requires at least: 8.0
@@ -12,7 +12,7 @@
  * @package chilly_chatbot
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
-define( 'CHILLY_CHATBOT_VERSION', '0.1.1' );
+define( 'CHILLY_CHATBOT_VERSION', '0.1.2' );
 
 /** Declare WooCommerce HPOS compatibility; this plugin stores no orders. */
 add_action( 'before_woocommerce_init', static function (): void {
@@ -582,19 +582,27 @@ add_action( 'wp_enqueue_scripts', 'chilly_chatbot_assets' );
  * Story 95 (DEF-056): closed by default must not block page clicks,
  * so the fixed container takes no pointer events and only the
  * button and the open panel do; a closed panel is display none.
+ * Story 100 (DEF-061): the panel is a grid of header, scrolling
+ * log and pinned form, capped to the viewport height above the
+ * button, so Send and Confirm ticket stay visible on mobile
+ * instead of sitting below the fold of one scrolling panel. The
+ * log scrolls internally; on very short screens the form row can
+ * shrink and scroll, and the script scrolls Confirm into view
+ * when it appears, as a chat app would.
  */
 function chilly_chatbot_css(): string {
 	return '.chilly-ai{position:fixed;left:12px;bottom:12px;z-index:9990;color:#101418;pointer-events:none}'
 		. '.chilly-ai-btn,.chilly-ai-panel{pointer-events:auto}'
 		. '.chilly-ai-panel[hidden]{display:none}'
 		. '.chilly-ai-btn{min-height:44px;padding:10px 16px;border:0;border-radius:999px;background:#101418;color:#FFD02E;cursor:pointer}'
-		. '.chilly-ai-panel{position:absolute;left:0;bottom:56px;width:min(360px,calc(100vw - 24px));max-height:min(70vh,560px);overflow:auto;box-sizing:border-box;padding:14px;border-radius:16px;background:#fff;color:#101418;border:1px solid #d8dde3;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
+		. '.chilly-ai-panel{position:absolute;left:0;bottom:56px;display:grid;grid-template-rows:auto minmax(48px,1fr) minmax(0,auto);gap:8px;width:min(360px,calc(100vw - 24px));max-height:min(720px,calc(100vh - 76px));max-height:min(720px,calc(100dvh - 76px));overflow:hidden;box-sizing:border-box;padding:14px;border-radius:16px;background:#fff;color:#101418;border:1px solid #d8dde3;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
 		. '.chilly-ai-panel header{display:flex;gap:8px;align-items:center}'
 		. '.chilly-ai-panel header span{flex:1;font-size:.85em}'
 		. '.chilly-ai-close{min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer}'
-		. '.chilly-ai-form{display:grid;gap:8px}'
+		. '.chilly-ai-log{min-height:0;overflow-y:auto;overscroll-behavior:contain}'
+		. '.chilly-ai-form{display:grid;gap:8px;min-height:0;overflow-y:auto;overscroll-behavior:contain}'
 		. '.chilly-ai-form input[type=text],.chilly-ai-form input[type=email]{min-height:44px;box-sizing:border-box;width:100%;padding:8px;border:1px solid #98a2ad;border-radius:10px;background:inherit;color:inherit}'
-		. '.chilly-ai-send,.chilly-ai-confirm{min-height:44px;border:0;border-radius:10px;background:#FFD02E;color:#101418;cursor:pointer}'
+		. '.chilly-ai-send,.chilly-ai-confirm{min-height:44px;border:0;border-radius:10px;background:#FFD02E;color:#101418;cursor:pointer;scroll-margin-bottom:8px}'
 		. '.chilly-ai-log p{overflow-wrap:anywhere}'
 		. ':root[data-theme="dark"] .chilly-ai-panel{background:#171c24;color:#f2f4f7;border-color:#39424e}'
 		. '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-ai-panel{background:#171c24;color:#f2f4f7;border-color:#39424e}}';
@@ -632,7 +640,8 @@ body:JSON.stringify({message:message,mode:mode,email:email.value,consent:consent
 .then(function(r){return r.json();}).then(function(d){
 root.setAttribute('data-external-send',d.external_send?'1':'0');
 say(d.answer||'I do not know.',d.sources||[]);
-if(d.type==='ticket_confirm'){pending=message;confirm.hidden=false;}
+if(d.type==='ticket_confirm'){pending=message;confirm.hidden=false;
+confirm.scrollIntoView({block:'nearest'});confirm.focus({preventScroll:true});}
 else{confirm.hidden=true;pending='';}})
 .catch(function(){say('I could not reach the help service. Please use the support page.',[]);});}
 form.addEventListener('submit',function(e){e.preventDefault();
