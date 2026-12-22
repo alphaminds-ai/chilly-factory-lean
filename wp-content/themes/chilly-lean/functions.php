@@ -569,11 +569,13 @@ add_shortcode( 'chilly_destination', 'chilly_lean_destination' );
  * cards inside cards and Unlimited rows hide inside Fixed rows.
  * Render our destination shortcode raw, never autop-wrapped.
  */
+/**
+ * @param array<string, mixed> $block Block being rendered.
+ */
 function chilly_lean_destination_no_autop( string $content, array $block ): string {
 	if ( 'core/shortcode' !== ( $block['blockName'] ?? '' ) ) { return $content; }
-	$inner = trim( (string) ( $block['innerHTML'] ?? '' ) );
-	if ( '[chilly_destination]' !== $inner ) { return $content; }
-	return do_shortcode( $inner );
+	if ( ! str_contains( $content, 'chilly-plan-form' ) ) { return $content; }
+	return do_shortcode( '[chilly_destination]' );
 }
 add_filter( 'render_block', 'chilly_lean_destination_no_autop', 10, 2 );
 

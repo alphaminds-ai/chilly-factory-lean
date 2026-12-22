@@ -8,7 +8,8 @@ class Story117(unittest.TestCase):
     def test_no_autop_filter(self):
         self.assertIn("chilly_lean_destination_no_autop",FN)
         self.assertIn("'core/shortcode' !== ( $block['blockName'] ?? '' )",FN)
-        self.assertIn("'[chilly_destination]' !== $inner",FN)
+        self.assertIn("str_contains( $content, 'chilly-plan-form' )",FN)
+        self.assertIn("@param array<string, mixed> $block",FN)
         self.assertIn("add_filter( 'render_block', 'chilly_lean_destination_no_autop', 10, 2 )",FN)
         self.assertIn("Version: 2.9.4",CSS)
         ids=[d["id"] for d in DEFECTS["defects"]]
