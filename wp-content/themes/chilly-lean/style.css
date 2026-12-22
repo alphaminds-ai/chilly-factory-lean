@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.4.1
+Version: 2.4.2
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -438,3 +438,38 @@ select:focus,textarea:focus,[tabindex]:focus-visible{
 .chilly-logo>span:not(.chilly-logo-mark){color:#7A4D00}
 :root[data-theme="dark"] .chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo>span:not(.chilly-logo-mark){color:#FFD02E}}
+
+/* Story 98 (DEF-059): mobile header repair. QA 51022896429
+   mobile light/dark failed get-esim-aligned (getCentred false):
+   the live header also carries WooCommerce account and mini-cart
+   blocks, so with the old mobile order the logo, account, cart
+   and theme toggle filled row one and Get eSIM wrapped to row
+   two, below the logo line. Row one is now logo, Get eSIM and
+   the WordPress menu button, vertically centred together;
+   language, currency, cart link, account, mini-cart and theme
+   toggle share row two. The menu button keeps its native
+   aria-label "Open menu" and gains a 44px tap target, so the
+   collapsed navigation (Destinos after a language switch) is
+   reachable and visible on mobile, not hidden text. */
+@media (max-width:640px){
+  .chilly-header{gap:6px;row-gap:8px;justify-content:flex-start;
+    padding-left:12px!important;padding-right:12px!important}
+  .chilly-logo{order:1;flex:none}
+  .chilly-header .wp-block-buttons{order:2;flex:none;margin:0 0 0 auto}
+  .chilly-header .wp-block-navigation{order:3;flex:none;margin:0}
+  .chilly-header .wp-block-navigation__responsive-container-open,
+  .chilly-header .wp-block-navigation__responsive-container-close{
+    min-width:44px;min-height:44px;display:inline-flex;
+    align-items:center;justify-content:center;cursor:pointer}
+  .chilly-header-controls{order:4;flex:0 1 auto;min-width:0;
+    justify-content:flex-start;gap:4px}
+  .chilly-language-select,.chilly-currency-select{padding:0 4px}
+  .chilly-cart-link{padding:0 10px}
+  .chilly-header .wp-block-woocommerce-customer-account{order:5;flex:none}
+  .chilly-header .wc-block-mini-cart{order:6;flex:none}
+  .chilly-theme-toggle{order:7;flex:none}
+  .chilly-header .wc-block-customer-account__link,
+  .chilly-header .wc-block-mini-cart__button{min-width:44px;
+    min-height:44px;display:inline-flex;align-items:center;
+    justify-content:center}
+}
