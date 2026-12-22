@@ -86,6 +86,7 @@ function chilly_lean_country_code( string $name, string $slug = '' ): string {
 	// China mainland). Normalise both sides the same way.
 	$norm = static function ( string $value ): string {
 		if ( function_exists( 'remove_accents' ) ) { $value = remove_accents( $value ); }
+		$value = (string) preg_replace( '/\p{Mn}+/u', '', $value );
 		$value = strtr( $value, array( '’' => "'", '‘' => "'", 'ô' => 'o', 'ç' => 'c', 'ã' => 'a', 'å' => 'a', 'é' => 'e', 'ü' => 'u', 'Å' => 'a', 'Ô' => 'o', 'Ç' => 'c', 'Ã' => 'a', 'É' => 'e', 'Ü' => 'u' ) );
 		$value = strtolower( $value );
 		$value = (string) preg_replace( '/[^a-z0-9]+/', ' ', $value );
@@ -122,6 +123,10 @@ function chilly_lean_country_code( string $name, string $slug = '' ): string {
 		'north korea' => 'KP',
 		'south korea' => 'KR',
 		'virgin islands us' => 'VI',
+		'united states' => 'US',
+		'cote d ivoire' => 'CI',
+		'curacao' => 'CW',
+		'saint barthelemy' => 'BL',
 	);
 	if ( isset( $aliases[ $wanted ] ) && isset( $countries[ $aliases[ $wanted ] ] ) ) {
 		return $aliases[ $wanted ];
@@ -570,7 +575,7 @@ function chilly_lean_destination_index(): array {
 	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
 		return array();
 	}
-	$cached = get_transient( 'chilly_destination_index_v2' );
+	$cached = get_transient( 'chilly_destination_index_v3' );
 	if ( is_array( $cached ) ) {
 		return $cached;
 	}
@@ -603,7 +608,7 @@ function chilly_lean_destination_index(): array {
 			);
 		}
 	}
-	set_transient( 'chilly_destination_index_v2', $index, HOUR_IN_SECONDS );
+	set_transient( 'chilly_destination_index_v3', $index, HOUR_IN_SECONDS );
 	return $index;
 }
 function chilly_lean_destination_index_script(): void {
@@ -656,7 +661,7 @@ add_action( 'template_redirect', 'chilly_lean_search_redirect' );
 
 /** Story 53: least-price index must not serve stale prices. */
 function chilly_lean_destination_index_flush(): void {
-	delete_transient( 'chilly_destination_index_v2' );
+	delete_transient( 'chilly_destination_index_v3' );
 	delete_transient( 'chilly_destination_index_v1' );
 }
 add_action( 'save_post_product', 'chilly_lean_destination_index_flush' );
