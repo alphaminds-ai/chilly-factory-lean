@@ -3144,6 +3144,8 @@ function chilly_vanilla_cookies_page(): void {
 	wp_footer();
 	echo '</body></html>';
 	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_cookies_page' );
 
 /** Story 124: cookie settings reopen button, vanilla only. */
 function chilly_vanilla_cookie_settings_button(): void {
