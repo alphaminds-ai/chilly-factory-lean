@@ -12,7 +12,7 @@ QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-77-qa-admin-locked.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
 HELPER = QA.split("Story 77 (DEF-038)")[1].split("STORY 75/77")[0]
-CLAUSE = QA.split("STORY 75/77")[1].split("STORY 65")[0]
+CLAUSE = QA.split("STORY 75/77")[1].split("STORY 80")[0]
 
 class Story77(unittest.TestCase):
     def test_helper_redirect_to_same_origin_login_only(self):

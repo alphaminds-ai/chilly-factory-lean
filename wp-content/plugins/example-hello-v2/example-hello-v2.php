@@ -2326,3 +2326,87 @@ function chilly_backup_readiness_render(): void {
 	}
 	echo '</ol></div>';
 }
+
+/**
+ * Story 80 (DEF-041): service problem banner, admin-set only.
+ * Off by default. No incident is invented: visitors see a banner
+ * only when an admin on test2 saved honest text and turned it on.
+ * Dismissal is session-only storage keyed by the text hash, so a
+ * new message shows again. No cookie and no tracking; no
+ * money path is touched.
+ *
+ * @return array{enabled:bool,text:string} Normalised banner state.
+ */
+function chilly_service_banner_normalize( mixed $raw ): array {
+	$enabled = is_array( $raw ) && ( true === ( $raw['enabled'] ?? null ) || '1' === ( $raw['enabled'] ?? null ) );
+	$text    = is_array( $raw ) && is_string( $raw['text'] ?? null ) ? sanitize_text_field( $raw['text'] ) : '';
+	$text    = function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 280 ) : substr( $text, 0, 280 );
+	return array( 'enabled' => $enabled && '' !== $text, 'text' => $text );
+}
+
+/** Pure: only a manage_options admin on test2 may view or save. */
+function chilly_service_banner_decision( bool $can_manage, bool $host_ok ): string {
+	return $can_manage && $host_ok ? 'show' : 'forbidden';
+}
+
+/** Current banner state from the single stored option. */
+function chilly_service_banner_state(): array {
+	return chilly_service_banner_normalize( get_option( 'chilly_service_banner', array() ) );
+}
+
+function chilly_service_banner_menu(): void {
+	add_menu_page( 'Service banner', 'Service banner', 'manage_options', 'chilly-service-banner', 'chilly_service_banner_render', 'dashicons-megaphone', 28 );
+}
+add_action( 'admin_menu', 'chilly_service_banner_menu' );
+
+function chilly_service_banner_render(): void {
+	if ( 'show' !== chilly_service_banner_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok() ) ) {
+		wp_die( esc_html__( 'Forbidden.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$state = chilly_service_banner_state();
+	$saved = isset( $_GET['service_banner'] ) && is_string( $_GET['service_banner'] ) ? sanitize_text_field( wp_unslash( $_GET['service_banner'] ) ) : '';
+	echo '<div class="wrap" data-service-banner-admin="status"><h1>' . esc_html__( 'Service banner', 'chilly-lean' ) . '</h1>';
+	echo '<p>' . esc_html__( 'Off by default. Only turn this on for a real service problem, with honest words a visitor can act on. Never invent an incident.', 'chilly-lean' ) . '</p>';
+	if ( 'saved' === $saved ) {
+		echo '<p data-service-banner-saved="1">' . esc_html__( 'Saved.', 'chilly-lean' ) . '</p>';
+	}
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+	echo wp_nonce_field( 'chilly_service_banner_save', '_wpnonce', true, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- nonce field markup.
+	echo '<input type="hidden" name="action" value="chilly_service_banner_save" />';
+	echo '<p><label><input type="checkbox" name="banner_enabled" value="1"' . checked( $state['enabled'], true, false ) . ' /> ' . esc_html__( 'Show the banner to visitors', 'chilly-lean' ) . '</label></p>';
+	echo '<p><label>' . esc_html__( 'Banner text (280 characters maximum)', 'chilly-lean' ) . '<br /><textarea name="banner_text" rows="3" cols="70" maxlength="280">' . esc_textarea( $state['text'] ) . '</textarea></label></p>';
+	echo '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save banner', 'chilly-lean' ) . '</button></p></form></div>';
+}
+
+function chilly_service_banner_save(): void {
+	check_admin_referer( 'chilly_service_banner_save' );
+	if ( 'show' !== chilly_service_banner_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok() ) ) {
+		wp_die( esc_html__( 'Forbidden.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$raw = array(
+		'enabled' => isset( $_POST['banner_enabled'] ) && is_string( $_POST['banner_enabled'] ) ? sanitize_text_field( wp_unslash( $_POST['banner_enabled'] ) ) : '',
+		'text'    => isset( $_POST['banner_text'] ) && is_string( $_POST['banner_text'] ) ? sanitize_text_field( wp_unslash( $_POST['banner_text'] ) ) : '',
+	);
+	update_option( 'chilly_service_banner', chilly_service_banner_normalize( $raw ), false );
+	wp_safe_redirect( admin_url( 'admin.php?page=chilly-service-banner&service_banner=saved' ) );
+	exit;
+}
+add_action( 'admin_post_chilly_service_banner_save', 'chilly_service_banner_save' );
+
+/** Visitor banner: truthful off marker, or the admin text with dismiss. */
+function chilly_service_banner_footer(): void {
+	if ( ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	$state = chilly_service_banner_state();
+	if ( ! $state['enabled'] ) {
+		echo '<span hidden data-service-banner="off"></span>';
+		return;
+	}
+	$key = 'chilly-banner-' . substr( wp_hash( $state['text'] ), 0, 16 );
+	echo '<div data-service-banner="on" role="status" aria-live="polite" style="position:fixed;inset:0 0 auto 0;z-index:9999;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 16px;background:#111;color:#fff;border-bottom:3px solid #f5c518;font-size:15px;line-height:1.4;text-align:center;box-sizing:border-box;max-width:100vw">';
+	echo '<span style="overflow-wrap:anywhere">' . esc_html( $state['text'] ) . '</span>';
+	echo '<button type="button" data-service-banner-dismiss="1" aria-label="' . esc_attr__( 'Dismiss service message', 'chilly-lean' ) . '" style="min-width:44px;min-height:44px;padding:8px 14px;background:#fff;color:#111;border:0;border-radius:999px;cursor:pointer">' . esc_html__( 'Dismiss', 'chilly-lean' ) . '</button></div>';
+	echo '<script>(function(){var b=document.querySelector("[data-service-banner=on]");if(!b)return;var k=' . wp_json_encode( $key ) . ';try{if(sessionStorage.getItem(k)){b.hidden=true;}}catch(e){}var d=b.querySelector("[data-service-banner-dismiss]");if(d){d.addEventListener("click",function(){b.hidden=true;try{sessionStorage.setItem(k,"1");}catch(e){}});}})();</script>';
+}
+add_action( 'wp_footer', 'chilly_service_banner_footer', 1 );

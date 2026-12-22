@@ -272,6 +272,13 @@
    "clause": "QA UIUX and staging deploy share one repository-wide concurrency lane staging-deploy-test2 with cancel-in-progress false, so they never run against test2 at the same time; catalogue scheduler never schedules or spawns a sync while the import heartbeat lock is active, and a stale lock still schedules the repairing re-sync; smoke/QA catalogue clauses unchanged, unknown never PASS, complete only with finished flag and consistent live counts",
    "test": "tests/test_story79_catalogue_overlap.py",
    "marker": "qa catalogue-complete complete 3288/3288 destinations 226 all 4 views; smoke catalogue complete; no overlap lane staging-deploy-test2"
+  },
+  {
+   "id": "DEF-041",
+   "name": "Saily coverage item 103 incident banner had no built story: test2 had no honest way to tell visitors about a real service problem and no banner state at all (issue 124)",
+   "clause": "service banner off by default with truthful off marker and no invented incident; only manage_options admin on test2 host views/saves via nonce admin_post re-checking capability and host, fail closed 403, sanitised plain text capped 280 chars, empty text forces off, malformed state normalises off; when on, escaped admin text role=status, 44px dismiss, session-only dismissal keyed by text hash, no cookie/tracking/money path; QA admin locked fetch redirect to same-origin wp-login only plus home banner state off or on-with-working-dismiss all 4 views",
+   "test": "tests/test_story80_service_banner.py",
+   "marker": "qa service-banner-locked and service-banner-state off-or-dismissible all 4 views; data-service-banner off by default"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

@@ -10,7 +10,7 @@ P = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-76-backup-readiness.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
-BLOCK = P.split("Story 76 (DEF-037): backup restore readiness")[1]
+BLOCK = P.split("Story 76 (DEF-037): backup restore readiness")[1].split("Story 80 (DEF-041)")[0]
 RENDER = BLOCK.split("function chilly_backup_readiness_render")[1]
 
 class Story76(unittest.TestCase):
@@ -72,7 +72,7 @@ class Story76(unittest.TestCase):
             self.assertNotIn(banned, BLOCK, banned)
     def test_qa_locked_clause_and_defect(self):
         self.assertIn('rec("backup-readiness-locked"', QA)
-        clause = QA.split("STORY 76")[1].split("STORY 65")[0]
+        clause = QA.split("STORY 76")[1].split("STORY 80")[0]
         # Story 77 pattern: fetch with redirects off, never navigate.
         self.assertIn('adminLockedFetch("/wp-admin/admin.php?page=chilly-backup-readiness")', clause)
         self.assertIn("adminLocked(backupReadiness", clause)
