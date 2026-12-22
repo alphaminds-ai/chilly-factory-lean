@@ -662,17 +662,24 @@ for (const view of views) {
     // Widget opens, consent required, cited guided fallback without
     // a key, honest unknown, ticket confirmation then dry-run with
     // no external send, Escape closes, overflow and theme checked.
+    // Story 95 (DEF-056): closed by default must not block clicks,
+    // and QA checks the specific visible consent checkbox inside
+    // the open panel, never a hidden box by bare class.
+    const aiClosedDefault = await page.evaluate(() =>
+      document.querySelector(".chilly-ai-panel")?.hidden === true
+      && getComputedStyle(document.querySelector(".chilly-ai-panel")).display === "none"
+      && document.querySelector(".chilly-ai-btn")?.getAttribute("aria-expanded") === "false");
     await page.click(".chilly-ai-btn");
-    await page.waitForTimeout(200);
+    await page.waitForSelector(".chilly-ai-panel:not([hidden]) .chilly-ai-consent-box", { state: "visible" });
     const aiOpen = await page.evaluate(() => ({
       open: !document.querySelector(".chilly-ai-panel")?.hidden,
-      consent: !!document.querySelector(".chilly-ai-consent-box")?.required,
-      consentChecked: !!document.querySelector(".chilly-ai-consent-box")?.checked,
+      consent: !!document.querySelector(".chilly-ai-panel:not([hidden]) .chilly-ai-consent-box")?.required,
+      consentChecked: !!document.querySelector(".chilly-ai-panel:not([hidden]) .chilly-ai-consent-box")?.checked,
       dryRun: document.querySelector("[data-chilly-chatbot-plugin]")?.dataset.dryRun || "",
       labelled: /Answers only from this website/.test(
         document.querySelector(".chilly-ai-panel")?.innerText || ""),
     }));
-    await page.check(".chilly-ai-consent-box");
+    await page.check(".chilly-ai-panel:not([hidden]) .chilly-ai-consent-box");
     await page.fill(".chilly-ai-input", "refund policy");
     await page.click(".chilly-ai-send");
     await page.waitForFunction(() =>
@@ -712,12 +719,12 @@ for (const view of views) {
       document.querySelector(".chilly-ai-panel")?.hidden === true
       && document.activeElement?.classList.contains("chilly-ai-btn"));
     rec("chatbot-plugin-92", view.name,
-      aiOpen.open && aiOpen.consent && !aiOpen.consentChecked
+      aiClosedDefault && aiOpen.open && aiOpen.consent && !aiOpen.consentChecked
       && aiOpen.dryRun === "1" && aiOpen.labelled
       && aiConfirm.prompt && aiConfirm.citations >= 1
       && aiDone.externalSend === "0" && aiDone.overflow <= 1
       && aiDone.theme === view.scheme && aiClosed,
-      JSON.stringify({ aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1000));
+      JSON.stringify({ aiClosedDefault, aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1000));
     for (const [label,path,re] of [["support-page","/support/",/support/i],["privacy-page","/privacy-policy/",/privacy/i],["terms-page","/terms/",/terms/i],["refund-page","/refund-policy/",/refund/i]]) {
       r = await go(path);
       const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, form: !!document.querySelector("form") }));

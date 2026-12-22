@@ -370,6 +370,13 @@
    "clause": "accessibility-89 counts logo mark elements (logoMarkCount at least 2, every glyph colour differs from its own non-transparent background, identical pairs count twice, no dedupe, detail not truncated); metering from GitHub issue/pull request/merge/verdict timestamps only with tokens and human minutes unknown; hourly cron body unknown in repo with exact required text recorded, never claimed applied without evidence; first-pass checklist in policy: story ask anchor, ACDSP no HTML, old tests version bump and defect tail, PHPStan, QA detail not truncated, security SSRF visibility consent; plugin split plan documented, no refactor",
    "test": "tests/test_story93_lean_truth.py",
    "marker": "qa accessibility-89 logoMarkCount element count identical pairs all 4 views; metrics.csv stories 86-92; watchdog cron unknown"
+  },
+  {
+   "id": "DEF-056",
+   "name": "QA run 51012863087 TOTAL 228 PASS 224 FAIL 4: view-exception page.check timeout 30000ms on .chilly-ai-consent-box in all 4 views after Story 92 chatbot deploy; not an overlay intercepting terms or plan controls, the inline widget script prints before the wp_footer markup, finds no .chilly-ai root, returns with no click handler, so Ask Chilly never opens the panel and the consent checkbox stays hidden and invisible",
+   "clause": "chatbot widget init waits for DOMContentLoaded while loading and runs immediately otherwise so handlers attach wherever WordPress prints the inline script; closed by default cannot block page clicks (panel hidden display none, fixed container pointer-events none, button and open panel pointer-events auto); QA chatbot-plugin-92 records closed default hidden display none aria-expanded false, waits for and page.checks the specific visible consent checkbox inside the not-hidden panel, no assertion weakened, consent required and unchecked; plugin version 0.1.1; QA chatbot-plugin-92 all 4 views",
+   "test": "tests/test_story95_chatbot_qa_repair.py",
+   "marker": "qa chatbot-plugin-92 closed-default visible-consent widget-opens all 4 views"
   }
 
  ],
