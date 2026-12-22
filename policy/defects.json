@@ -398,6 +398,13 @@
    "clause": "mobile header row one is logo, Get eSIM and the native WordPress Open menu button vertically centred together (44px tap target, aria-label kept), with language, currency, cart link, account, mini-cart and theme toggle on row two and no overflow; QA get-esim-aligned also requires logoAligned within 6px and records getCentre, logoCentre, headerTop, headerHeight and menu button state; QA language-switch opens the collapsed menu as a user does before and after reload and requires Destinos visibly rendered (navVisible, menuOpen on mobile) beside Obtener, never Obtener alone and never hidden text; theme Version 2.4.2 with Story 94 and 96 version assertions moved; QA get-esim-aligned and language-switch all 4 views",
    "test": "tests/test_story98_mobile_header.py",
    "marker": "qa get-esim-aligned logoAligned language-switch Destinos navVisible menuOpen all 4 views"
+  },
+  {
+   "id": "DEF-061",
+   "name": "QA run 51030117521 TOTAL 318 PASS 317 FAIL 1: only mobile-dark failed, view-exception page.click .chilly-ai-confirm timeout element is not visible after chatbot, chatbot-handoff and chatbot-close passed; the panel was one scrolling box capped at min(70vh, 560px), so after three exchanges the log pushed the form and the unhidden Confirm ticket button below the panel fold on a 390x844 phone (Story 100)",
+   "clause": "chatbot panel is a grid of header, internally scrolling log and pinned form capped at min(720px, calc(100dvh - 76px)) so Send and Confirm ticket stay visibly rendered on mobile; the widget scrolls Confirm into view and focuses it when ticket_confirm unhides it; QA chatbot-plugin-92 requires confirmVisible (rect at least 44px fully inside the viewport, centre hit test on the button, confirmRect, panelRect and viewport recorded) before clicking, with no QA scrollIntoView, and clicks only when visible so a hidden Confirm fails closed with rects instead of a click timeout; chatbot plugin Version 0.1.2 with the Story 95 version assertion moved; QA chatbot-plugin-92 confirmVisible all 4 views",
+   "test": "tests/test_story100_chatbot_confirm_visible.py",
+   "marker": "qa chatbot-plugin-92 confirmVisible confirmRect panelRect all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
