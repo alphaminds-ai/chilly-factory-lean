@@ -38,7 +38,7 @@ class Story75(unittest.TestCase):
     def test_new_tickets_carry_status(self):
         handler = P.split("function chilly_support_ticket")[1].split("function chilly_chatbot")[0]
         self.assertIn("add_post_meta( $ticket_id, '_chilly_ticket_status', 'pending', true )", handler)
-        self.assertIn("add_post_meta( $ticket_id, '_chilly_ticket_category', 'general', true )", handler)
+        self.assertIn("'refund' === $source ? 'refund' : 'general'", handler)  # Story 86 refund category, else general
     def test_resolve_decision_and_nonce(self):
         self.assertIn("if ( ! $can_manage || ! $host_ok ) { return 'forbidden'; }", BLOCK)
         self.assertIn("if ( ! $is_ticket ) { return 'not-ticket'; }", BLOCK)

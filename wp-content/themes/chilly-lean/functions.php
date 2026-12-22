@@ -508,7 +508,19 @@ function chilly_lean_cart_checkout_panel( string $content ): string {
 			. '<a class="chilly-go-checkout" href="' . esc_url( home_url( '/checkout/?chilly-dry-run=1' ) ) . '">'
 			. esc_html__( 'Go to checkout', 'chilly-lean' ) . '</a></p>';
 	} else {
-		$panel .= '<p><button type="button" class="chilly-pay-btn" disabled aria-disabled="true" data-dry-run="1">'
+		// Story 86 (DEF-047): terms tick-box before pay,
+		// unchecked by default. Ticking never enables payment on
+		// this dry-run staging site; the pay button stays disabled.
+		$panel .= '<label class="chilly-terms-consent" data-terms-consent="1">'
+			. '<input type="checkbox" name="chilly_terms_accept" value="1" required aria-describedby="chilly-terms-note" /> '
+			. esc_html__( 'I have read and agree to the', 'chilly-lean' ) . ' '
+			. '<a href="' . esc_url( home_url( '/terms/' ) ) . '">' . esc_html__( 'Terms', 'chilly-lean' ) . '</a> '
+			. esc_html__( 'and', 'chilly-lean' ) . ' '
+			. '<a href="' . esc_url( home_url( '/refund-policy/' ) ) . '">' . esc_html__( 'Refund policy', 'chilly-lean' ) . '</a>.'
+			. '</label>'
+			. '<p class="chilly-terms-note" id="chilly-terms-note" data-terms-state="unticked" aria-live="polite">'
+			. esc_html__( 'Tick the box to confirm you accept the terms. Payment stays disabled on this dry-run staging site either way.', 'chilly-lean' ) . '</p>'
+			. '<p><button type="button" class="chilly-pay-btn" disabled aria-disabled="true" data-dry-run="1">'
 			. esc_html__( 'Pay (dry-run disabled)', 'chilly-lean' ) . '</button></p>'
 			. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment is taken, no eSIM is provisioned and no order is created.', 'chilly-lean' ) . '</p>';
 	}

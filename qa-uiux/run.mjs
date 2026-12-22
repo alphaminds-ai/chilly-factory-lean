@@ -931,6 +931,43 @@ for (const view of views) {
       && (cartText.match(/Your cart is empty/g) || []).length <= 1
       && !/New in store/.test(cartText),
       `eyebrow=${eyebrow} fine=${fineText.slice(0, 120)}`);
+    // STORY 86: checkout terms tick-box + refund request form.
+    // Never submit either form; ticking must not enable payment.
+    r = await go("/checkout/?chilly-dry-run=1");
+    const terms86 = await page.evaluate(() => {
+      const box = document.querySelector('input[name="chilly_terms_accept"]');
+      const pay = document.querySelector(".chilly-pay-btn");
+      const before = box ? box.checked : null;
+      if (box) { box.click(); }
+      const note = document.querySelector(".chilly-terms-note");
+      return { before, after: box ? box.checked : null,
+        required: box ? box.required : false,
+        termsLink: !!document.querySelector('[data-terms-consent] a[href$="/terms/"]'),
+        refundLink: !!document.querySelector('[data-terms-consent] a[href$="/refund-policy/"]'),
+        payDisabled: pay ? pay.disabled : false,
+        state: note ? note.getAttribute("data-terms-state") : "missing",
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") };
+    });
+    r = await go("/refund-policy/");
+    const refund86 = await page.evaluate(() => ({
+      form: !!document.querySelector('[data-refund-request="1"] form'),
+      email: !!document.querySelector('input[name="support_email"]'),
+      orderRef: !!document.querySelector('input[name="refund_order_ref"]'),
+      reasons: document.querySelectorAll('select[name="refund_reason"] option').length,
+      consent: !!document.querySelector('[data-refund-request="1"] input[name="support_consent"][required]'),
+      honest: /does not approve or pay a refund/.test(document.body.innerText),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("terms-refund-86", view.name,
+      terms86.before === false && terms86.after === true && terms86.required
+      && terms86.termsLink && terms86.refundLink && terms86.payDisabled
+      && terms86.state === "ticked" && terms86.overflow <= 1
+      && refund86.form && refund86.email && refund86.orderRef
+      && refund86.reasons === 5 && refund86.consent && refund86.honest
+      && refund86.overflow <= 1 && refund86.theme === view.scheme,
+      JSON.stringify({ terms86, refund86 }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-terms-refund-86.png` });
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

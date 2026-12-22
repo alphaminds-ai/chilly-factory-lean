@@ -314,6 +314,13 @@
    "clause": "eyebrow yellow token on dark pill both themes; fine print strips one duplicate label prefix with label-only guard to not provided; cart/checkout one dry-run panel only; QA visual-defects-85 eyebrow colour, no duplicate labels, single cart empty message all 4 views",
    "test": "tests/test_story85_visual_defects.py",
    "marker": "qa visual-defects-85 contrast no-duplicate-labels single-cart all 4 views"
+  },
+  {
+   "id": "DEF-047",
+   "name": "Saily 61/80 gap: checkout had no terms tick-box and refund was only a support topic with no structured request flow (issue 136)",
+   "clause": "checkout terms checkbox unchecked+required with Terms and Refund policy links, ticking never enables dry-run payment; refund-policy page structured request form (email, optional order reference pattern, allowlisted reason, message, consent) reusing support nonce/honeypot/rate limit/private ticket with refund category, request-only honesty, no order lookup or refund payment; QA terms-refund-86 all 4 views",
+   "test": "tests/test_story86_terms_refund.py",
+   "marker": "qa terms-refund-86 tick-box refund-form all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
