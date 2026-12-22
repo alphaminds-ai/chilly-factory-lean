@@ -131,7 +131,7 @@ class Story92(unittest.TestCase):
         self.assertIn(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", PHP)
         self.assertIn(r"/!?\[([^\]]*)\]\([^)]*\)/", PHP)
     def test_deploy_includes_chatbot_plugin(self):
-        self.assertIn('d.name in ("chilly-vanilla", "chilly-chatbot")', DEPLOY)  # Story 116: chilly-lean parked
+        self.assertIn('d.name in ("chilly-vanilla", "chilly-chatbot", "chilly-autocomplete")', DEPLOY)  # Story 116: chilly-lean parked
     def test_qa_clause_chatbot_plugin_92(self):
         self.assertIn('rec("chatbot-plugin-92"', QA)
         for needle in ("aiOpen.consent && !aiOpen.consentChecked",
