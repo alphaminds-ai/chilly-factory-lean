@@ -336,7 +336,7 @@ for (const view of views) {
     // STORY 53: type in hero search, dropdown least price, header controls
     await page.click(".chilly-search-input");
     await page.fill(".chilly-search-input", "Japan");
-    await page.waitForTimeout(600);
+    await page.waitForSelector(".chilly-autocomplete li", { timeout: 10000 });
     const dd = await page.evaluate(() => {
       const box = document.querySelector(".chilly-autocomplete");
       const first = box?.querySelector(".chilly-search-link");
@@ -439,7 +439,7 @@ for (const view of views) {
           await page.waitForTimeout(300);
         }
       }
-      return { ...before, menuOpened, navVisible: after.navVisible,
+      return { ...before, text: after.text, menuOpened, navVisible: after.navVisible,
         menuOpen: after.menuOpen, textAfter: after.text };
     };
     const lang1 = await langSnapshot();
