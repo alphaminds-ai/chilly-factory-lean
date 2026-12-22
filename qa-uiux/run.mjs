@@ -1416,7 +1416,7 @@ for (const view of views) {
     });
     rec("search-fuzzy-87", view.name,
       /Did you mean:/.test(fuzzy87.text || "") && /Japan/.test(fuzzy87.text || "")
-      && /No destinations match/.test(fuzzy87.noneText || "")
+      && /No destination matches|No destinations match/.test(fuzzy87.noneText || "")
       && fuzzy87.submitStayed === true
       && fuzzy87.overflow <= 1 && fuzzy87.theme === view.scheme,
       JSON.stringify(fuzzy87).slice(0, 300));
