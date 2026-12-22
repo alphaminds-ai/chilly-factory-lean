@@ -524,6 +524,13 @@
    "clause": "mobile hero height at most 560 in smoke mobile light and dark; vanilla mobile hero and card padding reduced, no smoke limit change",
    "test": "tests/test_story119_mobile_hero.py",
    "marker": "smoke mobile hero height"
+  },
+  {
+   "id": "DEF-079",
+   "name": "Smoke 51127470254 vanilla CSS change hidden by fixed ver=1.0.0 cache, mobile hero still 566 (Story 120)",
+   "clause": "vanilla asset version follows file change time for tokens, components and toggle script; smoke mobile hero at most 560 after deploy",
+   "test": "tests/test_story120_asset_version.py",
+   "marker": "smoke mobile hero height asset version"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
