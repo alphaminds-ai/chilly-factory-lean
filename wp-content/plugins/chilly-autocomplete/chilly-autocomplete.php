@@ -57,6 +57,21 @@ function chilly_vanilla_autocomplete( WP_REST_Request $request ): WP_REST_Respon
 			$scored[] = array( $score, $dest, $code );
 		}
 	}
+	if ( array() === $scored && strlen( $query ) >= 4 ) {
+		$best = null;
+		foreach ( chilly_vanilla_destinations_deduped() as $dest ) {
+			if ( $dest['min_price'] <= 0 ) {
+				continue;
+			}
+			$distance = levenshtein( strtolower( $query ), strtolower( $dest['name'] ) );
+			if ( $distance <= 2 && ( null === $best || $distance < $best[0] ) ) {
+				$best = array( $distance, $dest, chilly_vanilla_country_code( $dest['name'], $dest['slug'] ) );
+			}
+		}
+		if ( null !== $best ) {
+			$scored[] = array( 4, $best[1], $best[2] );
+		}
+	}
 	usort(
 		$scored,
 		static fn( array $a, array $b ): int =>
@@ -71,6 +86,7 @@ function chilly_vanilla_autocomplete( WP_REST_Request $request ): WP_REST_Respon
 			'min_price' => $row[1]['min_price'],
 			'currency'  => 'USD',
 			'url'       => $row[1]['url'],
+			'suggestion' => 4 === $row[0],
 		);
 	}
 	$response = new WP_REST_Response( array( 'results' => $results ), 200 );

@@ -27,7 +27,18 @@
         li.setAttribute("role", "option");
         li.setAttribute("aria-selected", "false");
         var name = document.createElement("span");
-        name.textContent = item.name + (item.code ? " (" + item.code + ")" : "");
+        name.textContent = (item.suggestion ? "Did you mean: " : "")
+          + item.name + (item.code ? " (" + item.code + ")" : "");
+        if (item.code && /^[A-Z]{2}$/.test(item.code)) {
+          var flag = document.createElement("span");
+          flag.className = "chilly-flag";
+          flag.setAttribute("data-country-code", item.code);
+          flag.setAttribute("aria-label", item.name + " flag");
+          flag.textContent = String.fromCodePoint(
+            0x1F1E6 + item.code.charCodeAt(0) - 65,
+            0x1F1E6 + item.code.charCodeAt(1) - 65);
+          li.appendChild(flag);
+        }
         var meta = document.createElement("span");
         meta.className = "chilly-autocomplete-meta";
         meta.textContent = item.plans + " plans · from USD " +
