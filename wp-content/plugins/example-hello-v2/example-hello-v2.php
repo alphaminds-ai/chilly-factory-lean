@@ -2349,7 +2349,11 @@ function chilly_service_banner_decision( bool $can_manage, bool $host_ok ): stri
 	return $can_manage && $host_ok ? 'show' : 'forbidden';
 }
 
-/** Current banner state from the single stored option. */
+/**
+ * Current banner state from the single stored option.
+ *
+ * @return array{enabled:bool,text:string} Normalised banner state.
+ */
 function chilly_service_banner_state(): array {
 	return chilly_service_banner_normalize( get_option( 'chilly_service_banner', array() ) );
 }
