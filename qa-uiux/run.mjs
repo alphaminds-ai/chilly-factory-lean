@@ -428,6 +428,31 @@ for (const view of views) {
         textAfter: lang1.textAfter.slice(0, 160) },
         lang2: { ...lang2, text: lang2.text.slice(0, 160),
         textAfter: lang2.textAfter.slice(0, 160) } }).slice(0, 1000));
+    const rtl = await page.evaluate(() => {
+      const sel = document.querySelector(".chilly-language-select");
+      sel.value = "ar"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+      const dir = document.documentElement.dir;
+      sel.value = "en"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+      return dir;
+    });
+    let drawerOk = true;
+    if (view.width <= 782) {
+      const openBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
+      await openBtn.click(); await page.waitForTimeout(500);
+      drawerOk = await page.evaluate(() => {
+        const d = document.querySelector(".chilly-drawer-controls.is-in-drawer");
+        const r = d?.getBoundingClientRect();
+        return !!d && !!r && r.width > 0
+          && !!d.querySelector(".chilly-language-select")
+          && !!d.querySelector(".chilly-theme-toggle")
+          && !!d.querySelector(".chilly-drawer-get");
+      });
+      await page.screenshot({ path: `${OUT}screenshots/${view.name}-drawer-open.png` });
+      const closeBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
+      if (await closeBtn.isVisible().catch(() => false)) { await closeBtn.click(); await page.waitForTimeout(300); }
+    }
+    rec("drawer-locale-123", view.name, rtl === "rtl" && drawerOk,
+      JSON.stringify({ rtl, drawerOk }));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist

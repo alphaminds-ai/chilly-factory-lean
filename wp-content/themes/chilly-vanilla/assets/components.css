@@ -233,7 +233,6 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
   .chilly-header-controls, .chilly-header > .wp-block-buttons { display: none; }
   .chilly-header .wp-block-navigation { margin-left: auto; }
   .chilly-cart-link { order: 2; }
-  .wp-block-navigation__responsive-container.is-menu-open .chilly-drawer-controls,
-  .wp-block-navigation__responsive-container.has-modal-open .chilly-drawer-controls { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; padding: 16px 0; }
+  .chilly-drawer-controls.is-in-drawer { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; padding: 16px; }
 }
 [dir="rtl"] .chilly-header .wp-block-navigation { margin-left: 0; margin-right: auto; }

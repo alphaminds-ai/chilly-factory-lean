@@ -22,8 +22,10 @@
     document.querySelectorAll(".chilly-header a").forEach(function (a) {
       if (!a.dataset.chillyEn) { a.dataset.chillyEn = a.textContent.trim(); }
       var en = a.dataset.chillyEn;
-      if (dict[lang] && dict[lang][en]) { a.textContent = dict[lang][en]; }
-      else if (lang === "en") { a.textContent = en; }
+      var node = [...a.childNodes].find(function (n) { return n.nodeType === 3 && n.textContent.trim(); });
+      if (!node) { return; }
+      if (dict[lang] && dict[lang][en]) { node.textContent = dict[lang][en] + " "; }
+      else if (lang === "en") { node.textContent = en + " "; }
     });
     document.querySelectorAll(".chilly-language-select").forEach(function (s) { s.value = lang; });
   }
@@ -47,4 +49,27 @@
       }
     });
   }
+
+  /* Move drawer controls into the native navigation overlay when
+   * it opens, and back when it closes. PHP never runs in template
+   * parts, so controls are real shortcode blocks moved by script. */
+  var drawer = document.querySelector(".chilly-drawer-controls");
+  var header = document.querySelector(".chilly-header");
+  if (drawer && header) {
+    var home = drawer.parentNode, next = drawer.nextSibling;
+    new MutationObserver(function () {
+      var overlay = document.querySelector(
+        ".wp-block-navigation__responsive-container.is-menu-open, "
+        + ".wp-block-navigation__responsive-container.has-modal-open");
+      if (overlay && drawer.parentNode !== overlay) {
+        overlay.appendChild(drawer);
+        drawer.classList.add("is-in-drawer");
+      } else if (!overlay && drawer.parentNode !== home) {
+        home.insertBefore(drawer, next);
+        drawer.classList.remove("is-in-drawer");
+      }
+    }).observe(document.body, { attributes: true, subtree: true,
+      attributeFilter: ["class"] });
+  }
+
 })();
