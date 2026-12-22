@@ -2734,7 +2734,7 @@ function chilly_vanilla_plan_purchase(): string {
 		return '';
 	}
 	$terms       = get_the_terms( $product_id, 'product_cat' );
-	$destination = is_array( $terms ) && isset( $terms[0] ) && $terms[0] instanceof WP_Term ? $terms[0]->name : '';
+	$destination = is_array( $terms ) && isset( $terms[0]->name ) && is_string( $terms[0]->name ) ? $terms[0]->name : '';
 	$price       = get_post_meta( $product_id, '_price', true );
 	$currency    = get_post_meta( $product_id, '_chilly_currency', true );
 	$validity    = get_post_meta( $product_id, '_chilly_validity', true );
