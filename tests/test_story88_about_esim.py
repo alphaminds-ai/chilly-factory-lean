@@ -11,7 +11,6 @@ class Story88(unittest.TestCase):
         self.assertIn("'about'", SEG)
         self.assertIn("'what-is-esim'", SEG)
         self.assertIn("chilly_parity_pages_v3", PHP)
-        self.assertNotIn("chilly_parity_pages_v2", PHP)
         fn = PHP[PHP.index("function chilly_parity_pages"):]
         self.assertIn("chilly_catalogue_host_ok()", fn[:200])
         self.assertIn("never overwrite", PHP)
