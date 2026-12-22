@@ -528,10 +528,10 @@ function chilly_lean_destination(): string {
 			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
 			. '" data-one-day="' . ( $one_day ? '1' : '0' ) . '" data-plan-title="' . esc_attr( get_the_title( $product ) )
 			. '" data-destination="' . esc_attr( $term->name ) . '" data-fine-print="' . esc_attr( chilly_lean_fine_print( (int) $product->ID, true ) ) . '"'
-			. ( 0 === $i ? ' checked' : '' ) . ' /><span class="chilly-plan-main"><strong>'
+			. ( 0 === $i ? ' checked' : '' ) . ' /><div class="chilly-plan-main"><strong>'
 			. esc_html( get_the_title( $product ) ) . '</strong>' . $fine
-			. '</span><span class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
-			. ( $one_day ? '<span class="chilly-per-day">/' . esc_html__( 'day', 'chilly-lean' ) . '</span>' : '' ) . '</span></label>';
+			. '</div><div class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
+			. ( $one_day ? '<span class="chilly-per-day">/' . esc_html__( 'day', 'chilly-lean' ) . '</span>' : '' ) . '</div></label>';
 	}
 	$days = '<span class="chilly-days-selector"' . ( $first_one_day ? '' : ' hidden' ) . '>'
 		. '<span class="chilly-days-label">' . esc_html__( 'Days', 'chilly-lean' ) . '</span>'
