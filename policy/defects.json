@@ -503,6 +503,13 @@
    "clause": "plan main and price wrap are divs, details inside div, no p inside span; QA plan-cards-110 visible equals count All Unlimited Fixed all views",
    "test": "tests/test_story115_plan_markup.py",
    "marker": "qa plan-cards-110 unlimited visible equals count"
+  },
+  {
+   "id": "DEF-076",
+   "name": "QA 51110227322 wpautop paragraph tags inside plan labels nest cards, click timeout (Story 117)",
+   "clause": "destination shortcode block rendered raw via render_block filter, exact shortcode only; QA plan-cards-110 visible equals count, plan row click works all views",
+   "test": "tests/test_story117_no_autop.py",
+   "marker": "qa plan-cards-110 destination click no view-exception"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

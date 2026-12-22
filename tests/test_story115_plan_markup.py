@@ -10,7 +10,7 @@ class Story115(unittest.TestCase):
         self.assertIn('<div class="chilly-plan-price-wrap">',FN)
         self.assertNotIn('<span class="chilly-plan-main">',FN)
         self.assertNotIn('<span class="chilly-plan-price-wrap">',FN)
-        self.assertIn("Version: 2.9.3",CSS)
+        self.assertIn("Version: 2.9.4",CSS)
         ids=[d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(ids[ids.index("DEF-075")-1],"DEF-074")
 if __name__=="__main__": unittest.main()
