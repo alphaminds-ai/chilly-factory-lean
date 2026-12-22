@@ -50,7 +50,7 @@
      A suggestion is labelled, never silently substituted. */
   function editDistance(a, b) {
     if (Math.abs(a.length - b.length) > 2) return 3;
-    var prev = [], i, j;
+    var prev = [], prevPrev = [], i, j;
     for (j = 0; j <= b.length; j++) prev[j] = j;
     for (i = 1; i <= a.length; i++) {
       var cur = [i];
@@ -58,9 +58,9 @@
         cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
           prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
         if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
-          cur[j] = Math.min(cur[j], prev[j - 2] + 1);
+          cur[j] = Math.min(cur[j], prevPrev[j - 2] + 1);
       }
-      prev = cur;
+      prevPrev = prev; prev = cur;
     }
     return prev[b.length];
   }
@@ -145,7 +145,14 @@
     });
     form.addEventListener("submit", function (e) {
       var rows = matches(input.value);
-      if (input.value.trim() && rows.length) { e.preventDefault(); window.location.href = rows[0].url; }
+      /* Story 87 repair: a guessed suggestion never auto-redirects
+         on submit. Only a direct match navigates; a suggestion
+         stays labelled in the dropdown for the user to choose. */
+      if (input.value.trim() && rows.length && !lastSuggestion) {
+        e.preventDefault(); window.location.href = rows[0].url;
+      } else if (lastSuggestion) {
+        e.preventDefault(); render();
+      }
     });
     document.addEventListener("click", function (e) { if (!form.contains(e.target)) close(); });
   });

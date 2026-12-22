@@ -983,13 +983,20 @@ for (const view of views) {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await new Promise(res => setTimeout(res, 300));
       const noneText = box ? box.innerText : "";
-      return { text, noneText,
+      input.value = "Japna";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const beforeUrl = location.href;
+      input.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise(res => setTimeout(res, 300));
+      const submitStayed = location.href === beforeUrl;
+      return { text, noneText, submitStayed,
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         theme: document.documentElement.getAttribute("data-theme") };
     });
     rec("search-fuzzy-87", view.name,
       /Did you mean:/.test(fuzzy87.text || "") && /Japan/.test(fuzzy87.text || "")
       && /No destination matches/.test(fuzzy87.noneText || "")
+      && fuzzy87.submitStayed === true
       && fuzzy87.overflow <= 1 && fuzzy87.theme === view.scheme,
       JSON.stringify(fuzzy87).slice(0, 300));
     // STORY 65: delete-account request, logged out only. Never submit

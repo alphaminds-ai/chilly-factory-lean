@@ -14,6 +14,8 @@ class Story87(unittest.TestCase):
     def test_suggestion_labelled(self):
         self.assertIn('"Did you mean:"', JS)
         self.assertIn("lastSuggestion", JS)
+        self.assertIn("rows.length && !lastSuggestion", JS)
+        self.assertIn("prevPrev[j - 2] + 1", JS)
     def test_direct_match_first(self):
         self.assertIn("if (!hit.length", JS)
         self.assertIn("indexOf(q) !== -1", JS)
