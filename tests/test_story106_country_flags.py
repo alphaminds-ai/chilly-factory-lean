@@ -13,13 +13,13 @@ class Story106(unittest.TestCase):
         self.assertIn("get_countries()",SEG)
         self.assertIn("$norm",SEG)  # Story 107 normalised matching
         self.assertIn("'code'",FN); self.assertIn("'flag'",FN)
-        self.assertIn("chilly_destination_index_v2",FN)
+        self.assertIn("chilly_destination_index_v3",FN)
     def test_flags_on_cards_search_destination(self):
         self.assertIn("chilly_lean_flag_html( $entry['name'], $entry['slug'] )",FN)
         self.assertIn("chilly_lean_flag_html( $term->name, $term->slug )",FN)
         self.assertIn("chilly-flag",JS); self.assertIn("d.flag",JS); self.assertIn("d.code",JS)
         self.assertIn('role="img"',SEG); self.assertIn("Flag of",SEG)
-        self.assertIn(".chilly-flag{",CSS); self.assertIn("Version: 2.9.0",CSS)
+        self.assertIn(".chilly-flag{",CSS); self.assertIn("Version: 2.9.1",CSS)
     def test_unknown_fallback_honest(self):
         self.assertIn("no country flag",SEG)
         self.assertNotIn("http://",SEG); self.assertNotIn("https://",SEG)

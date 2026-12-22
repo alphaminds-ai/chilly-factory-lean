@@ -482,6 +482,13 @@
    "clause": "smoke reads data-v2-hello element and requires hidden zero height, schema clauses kept; smoke helloHidden all views",
    "test": "tests/test_story111_smoke_hello.py",
    "marker": "smoke helloHidden marker hidden all views"
+  },
+  {
+   "id": "DEF-073",
+   "name": "QA 51087857440 flags unknown US CI CW BL and Japan unlimited visible 0, mobile plan card huge empty price bottom (Story 113)",
+   "clause": "aliases validated in WooCommerce list, combining marks stripped, index v3; plan row no height 100 percent, mobile price top right; QA flags-106 dest-cards-107 plan-cards-110 all views",
+   "test": "tests/test_story113_qa_repair.py",
+   "marker": "qa flags dest-cards plan-cards unknown 0 unlimited visible equals count"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
