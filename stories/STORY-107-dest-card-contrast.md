@@ -53,7 +53,7 @@ lead_time: unknown
 tokens: unknown
 ## Ask Check Decide Save Pick
 Gates: policy/gates.json, all 12 gates apply to Story 107.
-Story ask: do destination cards stand out from the background
+Story ask: does Story 107 make destination cards stand out from the background
 with aligned flag, name and price on test2, at exact head?
 - ASK: each gate names its question, who is asked, Story 107, head.
 - CHECK: CI, reviewer, security, QA and deploy evidence exact head; unknown stays unknown, stale head does not count.
