@@ -286,6 +286,13 @@
    "clause": "legal pages show Version staging-1 with the page record own last-modified date YYYY-MM-DD; cookies page date unknown stated plainly as it has no page record; malformed or missing date normalises to unknown, line added once only, escaped, named legal slugs on test2 host main loop only, no legal wording changed and no writes; QA legal-version on terms and cookies all 4 views no overflow",
    "test": "tests/test_story81_legal_version.py",
    "marker": "qa legal-version staging-1 terms date and cookies unknown all 4 views; data-legal-version once per legal page"
+  },
+  {
+   "id": "DEF-043",
+   "name": "Saily coverage items 93 and 94: only the fine-print hotspot badge existed, with no hotspot guide and no dual-SIM keep-own-number guide (issue 128)",
+   "clause": "/hotspot-guide/ general steps only: hotspot depends on plan fine print, supplier-silent is unknown and never promised, daily/fair-use limits apply while sharing, dual-SIM keep home line for calls/texts and travel line for data, home roaming charges unknown to guide, no invented carrier/plan facts, linked from help search; QA hotspot-guide all 4 views no overflow",
+   "test": "tests/test_story82_hotspot_dual_sim.py",
+   "marker": "qa hotspot-guide live fine-print honesty all 4 views; data-hotspot-guide"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

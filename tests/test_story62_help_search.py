@@ -16,6 +16,7 @@ ROUTES = {
     "/compatibility/": F.split("Story 62")[0],       # Story 57 virtual route
     "/cookies/": F.split("Story 62")[0],             # Story 60 virtual route
     "/install/": F.split("Story 62")[0] + FOOTER,             # Story 63 virtual route
+    "/hotspot-guide/": F.split("Story 62")[0],        # Story 82 virtual route
     "/refund-policy/": PLUGIN + FOOTER + CHAT,       # parity page
     "/terms/": PLUGIN + FOOTER,
     "/privacy-policy/": PLUGIN + FOOTER,
