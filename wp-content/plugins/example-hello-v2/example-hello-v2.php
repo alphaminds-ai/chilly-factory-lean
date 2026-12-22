@@ -2783,6 +2783,7 @@ add_shortcode( 'chilly_cart_link', 'chilly_vanilla_cart_link' );
  * currencies with verified prices are enabled. Others are shown
  * disabled with the reason, never converted from an unproven
  * rate and never a USD value under another currency label. */
+/** @return array{languages: array<string,string>, currencies: array<string,bool>} */
 function chilly_locale_config(): array {
 	$config = apply_filters( 'chilly_locale_config', array(
 		'languages' => array( 'en' => 'English', 'ar' => 'العربية', 'hi' => 'हिन्दी', 'es' => 'Español' ),
