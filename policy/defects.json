@@ -258,6 +258,13 @@
    "clause": "admin locked QA clauses fetch the admin URL with redirects off and assert a redirect to the same-origin /wp-login.php path only, a bare 403 or 200 never passing, with no admin markers or data in the body, never browser-navigating to wp-admin or wp-login, so the host challenge page never loads and creates no console or failed-request record; a 200 answer never passes, console-errors and failed-requests stay zero with no whitelist, and future admin locked clauses including backup readiness (PR 116, DEF-037) reuse the same helper",
    "test": "tests/test_story77_qa_admin_locked.py",
    "marker": "qa support-ops-locked fetch redirect to same-origin wp-login only, bare 403 and 200 never pass, no data-support-ops, ticket_id, ticket or contact line, all 4 views, console-errors and failed-requests none, never navigates or logs in"
+  },
+  {
+   "id": "DEF-039",
+   "name": "line idle from about 01:36 Dubai 2026-12-22 while Story 76 rewrite and ready stories waited; hourly watchdog only reported idle and started no lane, Ask Check Decide Save Pick failed at Pick (Sohail named it)",
+   "clause": "watchdog decision in policy/gates.json and scripts/factory/watchdog.py: no open pull request and no active lane with ready work returns start-next-lane and the hourly lane starts it in the same run; idle with no ready story or unknown state returns raise-defect, unknown never PASS; active lane or open pull request returns report-progress with no duplicate lane; parked decision items never auto-started",
+   "test": "tests/test_story78_watchdog.py",
+   "marker": "watchdog start-next-lane on idle with ready work, raise-defect on idle-no-ready or unknown, report-progress when active"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
