@@ -1036,12 +1036,16 @@ for (const view of views) {
     r = await go("/");
     await page.keyboard.press("Tab");
     const a11y89 = await page.evaluate(async () => {
-      const skip = document.querySelector(".chilly-skip-link");
+      const skip = document.querySelector("a#wp-skip-link");
       const main = document.querySelector("main#chilly-main");
       const out = { status: 0, skipFirst: document.activeElement === skip,
+        skipCount: document.querySelectorAll("a#wp-skip-link").length,
+        duplicateSkip: document.querySelectorAll(".chilly-skip-link").length,
+        skipHref: skip ? skip.getAttribute("href") : "",
         skipVisible: !!skip && skip.getBoundingClientRect().top >= 0
           && skip.getBoundingClientRect().height >= 44,
-        skipOutline: skip ? getComputedStyle(skip).outlineStyle : "",
+        skipOutline: skip ? getComputedStyle(skip).outlineStyle
+          + "/" + getComputedStyle(skip).outlineWidth : "",
         mainCount: document.querySelectorAll("main").length };
       if (skip) skip.click();
       await new Promise(res => setTimeout(res, 200));
@@ -1097,7 +1101,9 @@ for (const view of views) {
     a11y89.status = r.status();
     rec("accessibility-89", view.name,
       a11y89.status === 200 && a11y89.skipFirst && a11y89.skipVisible
-      && a11y89.skipOutline === "solid" && a11y89.mainCount === 1
+      && a11y89.skipCount === 1 && a11y89.duplicateSkip === 0
+      && a11y89.skipHref === "#chilly-main"
+      && a11y89.skipOutline === "solid/3px" && a11y89.mainCount === 1
       && a11y89.mainFocused && a11y89.hash === "#chilly-main"
       && a11y89.selectOutline === "solid/3px" && a11y89.labels
       && a11y89.aria && a11y89.imgsAlt && a11y89.headings
