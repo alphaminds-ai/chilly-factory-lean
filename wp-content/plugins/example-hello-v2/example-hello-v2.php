@@ -1142,6 +1142,15 @@ function chilly_schedule_catalogue_sync(): void {
 	if ( ! chilly_catalogue_host_ok() ) {
 		return;
 	}
+	// Story 79 DEF-040: a live import already owns the catalogue.
+	// Never schedule or spawn another sync from visitor requests
+	// while its heartbeat lock is active; queued duplicate syncs
+	// and spawn_cron hammering overlapped QA/deploy, slowed the
+	// import past smoke timeout and caused transient 500s. A
+	// stale lock still schedules the repairing re-sync below.
+	if ( chilly_catalogue_derived()['lock_active'] ) {
+		return;
+	}
 	$state = get_option( 'chilly_catalogue_sync_v1', array() );
 	$state = is_array( $state ) ? $state : array();
 	$snap  = __DIR__ . '/data/esimaccess-catalogue.json';

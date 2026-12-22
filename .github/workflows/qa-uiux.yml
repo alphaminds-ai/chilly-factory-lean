@@ -5,7 +5,9 @@ name: QA UIUX functional (test2 only)
 "on":
   workflow_dispatch:
 permissions: {contents: read}
-concurrency: {group: qa-uiux-test2, cancel-in-progress: false}
+# Story 79 DEF-040: same repository-wide lane as staging deploy,
+# so QA never overlaps a deploy/smoke/catalogue sync on test2.
+concurrency: {group: staging-deploy-test2, cancel-in-progress: false}
 jobs:
   qa:
     runs-on: ubuntu-latest

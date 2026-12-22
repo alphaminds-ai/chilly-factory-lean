@@ -265,6 +265,13 @@
    "clause": "watchdog decision in policy/gates.json and scripts/factory/watchdog.py: no open pull request and no active lane with ready work returns start-next-lane and the hourly lane starts it in the same run; idle with no ready story or unknown state returns raise-defect, unknown never PASS; active lane or open pull request returns report-progress with no duplicate lane; parked decision items never auto-started",
    "test": "tests/test_story78_watchdog.py",
    "marker": "watchdog start-next-lane on idle with ready work, raise-defect on idle-no-ready or unknown, report-progress when active"
+  },
+  {
+   "id": "DEF-040",
+   "name": "QA run 50963431762 (296/289/7) overlapped staging deploy smoke 50964040033 on test2 while catalogue sync was importing (published flipping 3287/3288, lockActive=1, total briefly 0, cart/support-ops transient 500); QA and deploy used different concurrency groups and every visitor request could schedule/spawn another sync while the import lock was active",
+   "clause": "QA UIUX and staging deploy share one repository-wide concurrency lane staging-deploy-test2 with cancel-in-progress false, so they never run against test2 at the same time; catalogue scheduler never schedules or spawns a sync while the import heartbeat lock is active, and a stale lock still schedules the repairing re-sync; smoke/QA catalogue clauses unchanged, unknown never PASS, complete only with finished flag and consistent live counts",
+   "test": "tests/test_story79_catalogue_overlap.py",
+   "marker": "qa catalogue-complete complete 3288/3288 destinations 226 all 4 views; smoke catalogue complete; no overlap lane staging-deploy-test2"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
