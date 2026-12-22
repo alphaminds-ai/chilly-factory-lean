@@ -33,7 +33,7 @@
           var flag = document.createElement("span");
           flag.className = "chilly-flag";
           flag.setAttribute("data-country-code", item.code);
-          flag.setAttribute("aria-label", item.name + " flag");
+          flag.setAttribute("aria-label", "Flag of " + item.name);
           flag.textContent = String.fromCodePoint(
             0x1F1E6 + item.code.charCodeAt(0) - 65,
             0x1F1E6 + item.code.charCodeAt(1) - 65);
