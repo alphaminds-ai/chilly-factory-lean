@@ -868,6 +868,24 @@ for (const view of views) {
       && legalPages[1].version === "staging-1" && legalPages[1].updated === "unknown"
       && legalPages.every(p => p.count === 1 && p.overflow <= 1 && /Version staging-1\. Last updated:/.test(p.text)),
       JSON.stringify(legalPages));
+    // STORY 82: hotspot and dual SIM guide, honest fine print.
+    r = await go("/hotspot-guide/");
+    const hotspot = await page.evaluate(() => {
+      const el = document.querySelector("[data-hotspot-guide]");
+      return { marker: el?.dataset.hotspotGuide || "missing",
+        text: el?.innerText || "",
+        links: [...document.querySelectorAll("[data-hotspot-guide] a")].map(a => a.getAttribute("href") || ""),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") };
+    });
+    rec("hotspot-guide", view.name, r.status() < 400 && hotspot.marker === "live"
+      && /First check your plan/.test(hotspot.text)
+      && /Hotspot sharing depends on your plan/.test(hotspot.text)
+      && /Keep your own number with dual SIM/.test(hotspot.text)
+      && hotspot.links.some(h => h.includes("/install/"))
+      && hotspot.links.some(h => h.includes("/support/"))
+      && hotspot.overflow <= 1 && hotspot.theme === view.scheme,
+      JSON.stringify({ ...hotspot, text: hotspot.text.slice(0, 160) }));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

@@ -707,6 +707,68 @@ function chilly_lean_install_page(): void {
 add_action( 'template_redirect', 'chilly_lean_install_page' );
 
 /**
+ * Story 82 (DEF-043): hotspot and dual SIM guide. General device
+ * steps only. Whether hotspot is allowed depends on the plan
+ * fine print; where supplier data is silent the plan page says
+ * not provided, and this guide never promises it.
+ */
+function chilly_lean_hotspot_guide(): string {
+	$sections = array(
+		array( __( 'First check your plan', 'chilly-lean' ), array(
+			__( 'Hotspot sharing depends on your plan. Check the hotspot line in the fine print before you buy and before you travel.', 'chilly-lean' ),
+			__( 'If the fine print says hotspot is not provided by the supplier, treat that as unknown. Do not assume sharing will work.', 'chilly-lean' ),
+			__( 'Sharing uses your plan data faster. A daily limit or fair-use speed in the fine print still applies while sharing.', 'chilly-lean' ),
+		) ),
+		array( __( 'Turn on hotspot sharing', 'chilly-lean' ), array(
+			__( 'Make sure the travel eSIM line is turned on and is the line chosen for mobile data.', 'chilly-lean' ),
+			__( 'Open Settings and look for Personal Hotspot, Hotspot or Tethering. The name varies by maker and model.', 'chilly-lean' ),
+			__( 'Set a strong hotspot password that you do not use anywhere else, then turn sharing on.', 'chilly-lean' ),
+			__( 'Connect the other device to your hotspot name and enter that password. Turn sharing off when you finish to save battery and data.', 'chilly-lean' ),
+		) ),
+		array( __( 'Keep your own number with dual SIM', 'chilly-lean' ), array(
+			__( 'Keep your home line on for calls and text messages if you need your own number, and choose the travel eSIM line for mobile data.', 'chilly-lean' ),
+			__( 'Give each line a clear label, for example Home and Travel, so you can see which line is doing what.', 'chilly-lean' ),
+			__( 'Your home carrier may charge for roaming calls, texts or data. Check your home plan before you travel; this guide cannot state those charges.', 'chilly-lean' ),
+			__( 'If you do not need your home line while travelling, you may turn it off. Some phones and plans behave differently, so check your phone settings first.', 'chilly-lean' ),
+		) ),
+	);
+	$html = '<section class="chilly-install" data-hotspot-guide="live"><h1>'
+		. esc_html__( 'Hotspot and dual SIM guide', 'chilly-lean' ) . '</h1>'
+		. '<p class="chilly-install-note">' . esc_html__( 'General steps only. Menu names vary by phone, and whether hotspot sharing is allowed depends on your plan fine print.', 'chilly-lean' ) . '</p>';
+	foreach ( $sections as $section ) {
+		$html .= '<h2>' . esc_html( $section[0] ) . '</h2><ul class="chilly-install-list">';
+		foreach ( $section[1] as $item ) {
+			$html .= '<li>' . esc_html( $item ) . '</li>';
+		}
+		$html .= '</ul>';
+	}
+	return $html . '<p><a class="chilly-install-link" href="' . esc_url( home_url( '/install/' ) ) . '">'
+		. esc_html__( 'Install your eSIM', 'chilly-lean' ) . '</a> <a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Contact support', 'chilly-lean' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_hotspot_guide', 'chilly_lean_hotspot_guide' );
+/** Story 82: serve /hotspot-guide/ from the theme, no DB page. */
+function chilly_lean_hotspot_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'hotspot-guide' !== $path ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Hotspot and dual SIM guide', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_lean_hotspot_guide() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_hotspot_page' );
+
+/**
  * Story 62: help centre search on the existing support page. Topics
  * link only to routes that already exist in this theme/plugin (footer,
  * header, chatbot, parity pages); no invented answers or articles.
@@ -717,6 +779,7 @@ function chilly_lean_help_search(): string {
 	$topics = array(
 		array( __( 'Phone compatibility check', 'chilly-lean' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'chilly-lean' ), 'phone esim unlocked eid imei carrier device' ),
 		array( __( 'Install your eSIM', 'chilly-lean' ), '/install/', __( 'General iPhone and Android steps to add an eSIM, plus what to check if there is no signal.', 'chilly-lean' ), 'install setup qr scan iphone android add esim signal roaming' ),
+		array( __( 'Hotspot and dual SIM guide', 'chilly-lean' ), '/hotspot-guide/', __( 'Share data if your plan allows it, and keep your own number on a second line.', 'chilly-lean' ), 'hotspot tethering share dual sim second line own number wifi' ),
 		array( __( 'Cookies and cookie settings', 'chilly-lean' ), '/cookies/', __( 'See the cookies this site uses and accept or reject optional cookies.', 'chilly-lean' ), 'cookie consent tracking storage accept reject settings' ),
 		array( __( 'Refund policy', 'chilly-lean' ), '/refund-policy/', __( 'Read when a refund may be requested through support.', 'chilly-lean' ), 'refund return money back cancel' ),
 		array( __( 'Terms', 'chilly-lean' ), '/terms/', __( 'Read the staging terms shown before checkout.', 'chilly-lean' ), 'terms legal conditions rules' ),

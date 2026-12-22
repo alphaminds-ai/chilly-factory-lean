@@ -6,7 +6,7 @@ F = (T / "functions.php").read_text()
 CSS = (T / "style.css").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
 FOOTER = (T / "parts/footer.html").read_text()
-BLOCK = F.split("Story 63: eSIM install guides")[1].split("Story 62: help")[0]
+BLOCK = F.split("Story 63: eSIM install guides")[1].split("Story 82 (DEF-043)")[0]
 HELP = F.split("function chilly_lean_help_search")[1].split("add_shortcode")[0]
 class Story63(unittest.TestCase):
     def test_route_and_wiring(self):
@@ -16,7 +16,7 @@ class Story63(unittest.TestCase):
             self.assertIn(marker, BLOCK)
         # Story 59 class: parts rendered before wp_head().
         self.assertLess(BLOCK.index('do_blocks'), BLOCK.index('wp_head()'))
-        self.assertEqual(F.count("'/install/'"), 1)  # help topic only
+        self.assertEqual(F.count("'/install/'"), 2)  # help topic + Story 82 guide link
         self.assertIn("'/install/'", HELP)
         self.assertIn('href="/install/"', FOOTER)
         self.assertIn('"install-guides"', QA)
