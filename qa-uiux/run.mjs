@@ -173,7 +173,7 @@ for (const view of views) {
         document.querySelector(".chilly-search-input")?.getAttribute("aria-expanded"),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         toolname: document.querySelector(".chilly-search")?.getAttribute("toolname"),
-        gap: lr && ar ? Math.max(ar.top - lr.bottom, lr.top - ar.bottom) : 999 };
+        gap: lr && ar ? Math.max(ar.top - lr.bottom, lr.top - ar.bottom) : -1, askExists: !!ask };
     });
     await page.keyboard.press("ArrowDown");
     const acActive = await page.evaluate(() =>
@@ -181,14 +181,12 @@ for (const view of views) {
     await page.keyboard.press("Escape");
     const acClosed = await page.evaluate(() =>
       document.querySelector(".chilly-autocomplete")?.hidden === true);
-    const acCurrency = await page.evaluate(async () => {
-      const r = await fetch("/wp-json/chilly/v1/autocomplete?q=AE&currency=AED");
-      return r.status;
-    });
+    const acCurrency = (await ctx.request.get(
+      BASE + "/wp-json/chilly/v1/autocomplete?q=AE&currency=AED")).status();
     rec("autocomplete-122", view.name,
       /United Arab Emirates/.test(ac.first) && ac.expanded === "true"
       && ac.overflow <= 1 && ac.toolname === "search_destinations"
-      && ac.gap >= 12 && !!acActive && acClosed && acCurrency === 400,
+      && ac.askExists && ac.gap >= 12 && !!acActive && acClosed && acCurrency === 400,
       JSON.stringify({ ac, acActive, acClosed, acCurrency }));
     rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
     // Story 68/72: gates panel is admin-only; logged out = 200

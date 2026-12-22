@@ -3,13 +3,14 @@ import json, pathlib, unittest
 R = pathlib.Path(__file__).resolve().parents[1]
 class Story122(unittest.TestCase):
     def test_endpoint_guards(self):
-        php = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
+        php = (R / "wp-content/plugins/chilly-autocomplete/chilly-autocomplete.php").read_text()
+        main = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
         for needle in ("chilly/v1", "/autocomplete", "maxLength' => 80",
                        "currency_unavailable", "min_price'] <= 0",
                        "array_slice( $scored, 0, 8 )",
                        "chilly_vanilla_destinations_deduped()",
                        'role="combobox"', 'toolname="search_destinations"'):
-            self.assertIn(needle, php)
+            self.assertIn(needle, php + main)
         self.assertNotIn("wholesale", php.split("chilly_vanilla_autocomplete")[1][:2000].lower())
         theme = R / "wp-content/themes/chilly-vanilla"
         self.assertIn("data-cookie-consent", (theme / "functions.php").read_text())

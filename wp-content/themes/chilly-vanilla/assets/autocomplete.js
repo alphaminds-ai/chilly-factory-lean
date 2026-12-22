@@ -48,7 +48,8 @@
     }
     function move(delta) {
       if (!items.length) return;
-      active = (active + delta + items.length) % items.length;
+      active = active < 0 ? (delta > 0 ? 0 : items.length - 1)
+        : (active + delta + items.length) % items.length;
       Array.prototype.forEach.call(list.children, function (li, index) {
         li.setAttribute("aria-selected", index === active ? "true" : "false");
         li.classList.toggle("is-active", index === active);
