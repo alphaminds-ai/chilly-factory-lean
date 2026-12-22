@@ -328,6 +328,13 @@
    "clause": "no direct match and 3+ letters suggests up to 3 live destinations within edit distance 2, labelled Did you mean, never auto-substituted; direct matches unchanged; nonsense keeps honest no-match; QA search-fuzzy-87 Japna to Japan all 4 views",
    "test": "tests/test_story87_search_fuzzy.py",
    "marker": "qa search-fuzzy-87 did-you-mean all 4 views"
+  },
+  {
+   "id": "DEF-049",
+   "name": "Saily coverage item 13: no about or what-is-eSIM page in plugin or theme (issue 140)",
+   "clause": "public /about/ and /what-is-esim/ via chilly_parity_pages (test2 host gated, idempotent, never overwrite edited); plain English, staging dry-run honesty, no invented company/customer/rating/coverage facts, no personal email, no hardcoded counts or prices; embedded SIM no physical card, general QR/install, compatibility link, fine print decides data/validity/hotspot/fair-use, unknown never promised, links destinations/help/install; QA about-esim-88 all 4 views",
+   "test": "tests/test_story88_about_esim.py",
+   "marker": "qa about-esim-88 headings honesty links all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

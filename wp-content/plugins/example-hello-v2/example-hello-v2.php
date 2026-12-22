@@ -1243,8 +1243,10 @@ add_action( 'init', 'chilly_parity_fix_coming_soon', 1 );
 
 /** Create parity pages idempotently; never overwrite an existing page. */
 function chilly_parity_pages(): void {
-	if ( ! chilly_catalogue_host_ok() || get_option( 'chilly_parity_pages_v2' ) ) { return; }
+	if ( ! chilly_catalogue_host_ok() || get_option( 'chilly_parity_pages_v3' ) ) { return; }
 	$pages = array(
+		'about'          => array( 'About', '<div data-about-esim="about"><p>Chilly is a travel eSIM store. You choose a destination, compare the plans shown for it, and read each plan fine print before checkout. The fine print states the data, validity, speed, hotspot, network and fair-use details the supplier provides. Where the supplier data is silent, the plan page says so plainly, and unknown is never promised.</p><p>This is a staging site in dry-run mode. It takes no payment and provisions no eSIM, so nothing here is a live offer yet.</p><p>New to eSIM? Read <a href="/what-is-esim/">what an eSIM is</a>, check <a href="/compatibility/">whether your phone can use one</a>, browse <a href="/shop/">destinations</a>, or ask through <a href="/support/">help and support</a>.</p></div>' ),
+		'what-is-esim'   => array( 'What is an eSIM?', '<div data-about-esim="what-is-esim"><p>An eSIM is a SIM built into your phone. There is no physical card to insert or swap. Instead, the plan is added to the phone as a digital profile.</p><h2>How it is added</h2><p>In general, you scan a QR code with your phone, or type the setup details into your phone settings, and then turn the new plan on for mobile data. The exact steps depend on your phone, so follow the <a href="/install/">install guide</a> for your device. First <a href="/compatibility/">check that your phone can use an eSIM</a>, because not every phone can.</p><h2>What decides what you get</h2><p>The plan fine print decides the data amount, how many days it stays valid, whether hotspot sharing is allowed, and any fair-use or speed limits. If a plan page does not state something, treat it as unknown. Unknown is never promised.</p><p>This is a staging site in dry-run mode. It takes no payment and provisions no eSIM.</p><p>Browse <a href="/shop/">destinations</a>, read the <a href="/install/">install guide</a>, or ask through <a href="/support/">help and support</a>.</p></div>' ),
 		'support'        => array( 'Support', '[chilly_support]' ),
 		'privacy-policy' => array( 'Privacy policy', '<p>Staging privacy notice. We collect only the account and order details needed to provide eSIM plans. Supplier access is restricted to the operator. No personal email address is displayed on this site. This staging site takes no payment and provisions no eSIM.</p>' ),
 		'terms'          => array( 'Terms', '<p>Staging terms. Plan price, data, validity, speed, hotspot, network and fair-use details are shown on each plan before checkout. Where supplier data is silent, the plan page says so plainly. This staging site is dry-run only.</p>' ),
@@ -1268,7 +1270,7 @@ function chilly_parity_pages(): void {
 		$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => $slug, 'post_title' => $page[0], 'post_content' => $page[1] ) );
 		if ( $id > 0 ) { $ids[ $slug ] = $id; }
 	}
-	if ( count( $ids ) === count( $pages ) ) { update_option( 'chilly_parity_pages_v2', $ids ); }
+	if ( count( $ids ) === count( $pages ) ) { update_option( 'chilly_parity_pages_v3', $ids ); }
 }
 add_action( 'init', 'chilly_parity_pages', 60 );
 
