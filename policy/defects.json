@@ -552,7 +552,9 @@
    "fix": "Story 123 drawer priority and configurable locale",
    "regression": "qa-uiux clauses",
    "name": "Mobile header crowded, locale controls missing in vanilla",
-   "clause": "mobile drawer priority and locale controls"
+   "clause": "mobile drawer priority and locale controls",
+   "test": "tests/test_story123_drawer_locale.py",
+   "marker": "qa drawer-locale-123"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
