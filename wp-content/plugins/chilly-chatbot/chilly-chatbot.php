@@ -175,10 +175,12 @@ function chilly_chatbot_settings_page(): void {
 	$check( 'enabled', __( 'Enabled: show the chatbot to customers', 'chilly-chatbot' ), $s['enabled'] );
 	$check( 'dry_run', __( 'Dry-run: guided fallback only, no external send', 'chilly-chatbot' ), $s['dry_run'] );
 	$text = static function ( string $id, string $name, string $label, string $type, string $value, string $hint = '' ): void {
+		$auto = 'off';
+		if ( 'password' === $type ) { $auto = 'new-password'; }
 		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label )
 			. '</label></th><td><input id="' . esc_attr( $id ) . '" type="' . esc_attr( $type )
 			. '" class="regular-text" name="' . esc_attr( $name ) . '" value="' . esc_attr( $value )
-			. '" autocomplete="' . ( 'password' === $type ? 'new-password' : 'off' ) . '" />'
+			. '" autocomplete="' . esc_attr( $auto ) . '" />'
 			. ( '' !== $hint ? '<p class="description">' . esc_html( $hint ) . '</p>' : '' )
 			. '</td></tr>';
 	};
@@ -501,7 +503,7 @@ function chilly_chatbot_widget(): string {
 		. '</form></section></div>';
 }
 add_action( 'wp_footer', static function (): void {
-	echo chilly_chatbot_widget(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in builder.
+	echo chilly_chatbot_widget(); // Markup escaped in the builder.
 }, 31 );
 add_shortcode( 'chilly_chatbot', 'chilly_chatbot_widget' );
 
