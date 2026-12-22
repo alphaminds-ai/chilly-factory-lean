@@ -551,7 +551,8 @@
    "evidence": "QA run 51136172698 total 102 pass 72 fail 30",
    "fix": "Story 123 drawer priority and configurable locale",
    "regression": "qa-uiux clauses",
-   "name": "Mobile header crowded, locale controls missing in vanilla"
+   "name": "Mobile header crowded, locale controls missing in vanilla",
+   "clause": "mobile drawer priority and locale controls"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
