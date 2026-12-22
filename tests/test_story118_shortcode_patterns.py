@@ -34,6 +34,11 @@ class Story118(unittest.TestCase):
             head + "<!-- wp:html --><p>raw</p><!-- /wp:html -->",
             head + "<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"
                    "<?php echo do_shortcode( '[chilly_destination]' ); ?>",
+            head + "<!-- wp:html --><?php echo do_shortcode( "
+                   "'[chilly_destination_search]' ); ?><!-- /wp:html -->"
+                   "<!-- wp:html --><?php echo do_shortcode( "
+                   "'[chilly_popular_destinations]' ); ?>"
+                   "<!-- /wp:html -->",
         ]
         for content in bad:
             with self.assertRaises(server.GuardError):

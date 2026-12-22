@@ -127,11 +127,15 @@ class Story116(unittest.TestCase):
         # DEF-077: no wp:html except the exact pattern shortcode
         # echo shape; wp:shortcode in patterns renders raw.
         import re as _re
+        _allowed = ("chilly_destination_search|"
+                    "chilly_popular_destinations|chilly_destination")
         for item in list(T.rglob("*.html")) + list(T.rglob("*.php")):
-            text = _re.sub(
-                r"<!-- wp:html --><\?php echo do_shortcode\( "
-                r"'\[[a-z_]+\]' \); \?><!-- /wp:html -->",
-                "", item.read_text())
+            text = item.read_text()
+            if item.parent.name == "patterns":
+                text = _re.sub(
+                    r"<!-- wp:html --><\?php echo do_shortcode\( "
+                    r"'\[(?:" + _allowed + r")\]' \); \?>"
+                    r"<!-- /wp:html -->", "", text, count=1)
             self.assertNotIn("wp:html", text, str(item))
         # Screenshot evidence: CI artifact job, labelled sample
         # data, real clicks, mobile/tablet/desktop light/dark.

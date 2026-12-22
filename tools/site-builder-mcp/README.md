@@ -50,7 +50,10 @@ Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0
   `wp:html`, script, iframe, form, event handlers, `javascript:`
   URLs, unknown blocks and unknown shortcodes are refused, and
   patterns carry only the PHP header comment plus block markup,
-  never executable PHP. Style values are checked recursively,
+  with one exact exception per DEF-077: at most one wp:html
+  do_shortcode echo of an allowlisted shortcode, because
+  wp:shortcode inside a pattern renders raw on test2. Every
+  other PHP shape is refused. Style values are checked recursively,
   nested objects included, and custom CSS is refused.
 - Preview queues nothing and returns `status: not_queued` with
   the command for the coordinator; screenshots come from the CI

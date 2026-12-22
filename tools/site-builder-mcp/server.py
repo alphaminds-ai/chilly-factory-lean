@@ -156,8 +156,10 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
     """Raise GuardError unless content is allowlisted block markup.
 
     Patterns may carry exactly one PHP header comment (Title, Slug,
-    Categories, Description, package) and nothing else PHP: any
-    other <? sequence, in any folder, is executable-code refusal.
+    Categories, Description, package) plus, per DEF-077, at most
+    one exact wp:html do_shortcode echo of an allowlisted
+    shortcode. Every other <? sequence, in any folder, is
+    executable-code refusal.
     """
     body = content
     if folder == "patterns":
@@ -202,6 +204,10 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
         # one exact do_shortcode echo of an allowlisted shortcode.
         # Strip only that exact shape; every other PHP or wp:html
         # use still fails the checks below.
+        echoes = re.findall(
+            r"<!-- wp:html --><\?php echo do_shortcode\( ", body)
+        if len(echoes) > 1:
+            raise GuardError("at most one pattern shortcode echo")
         def _strip_echo(match):
             if match.group(1) not in ALLOWED_SHORTCODES:
                 raise GuardError("pattern shortcode echo not allowlisted")
