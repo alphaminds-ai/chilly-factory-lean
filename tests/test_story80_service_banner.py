@@ -9,7 +9,7 @@ P = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-80-service-banner.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
-BLOCK = P.split("Story 80 (DEF-041): service problem banner")[1]
+BLOCK = P.split("Story 80 (DEF-041): service problem banner")[1].split("Story 81 (DEF-042)")[0]
 
 class Story80(unittest.TestCase):
     def test_off_by_default_no_invented_incident(self):

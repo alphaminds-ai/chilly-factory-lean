@@ -2414,3 +2414,47 @@ function chilly_service_banner_footer(): void {
 	echo '<script>(function(){var b=document.querySelector("[data-service-banner=on]");if(!b)return;var k=' . wp_json_encode( $key ) . ';try{if(sessionStorage.getItem(k)){b.hidden=true;}}catch(e){}var d=b.querySelector("[data-service-banner-dismiss]");if(d){d.addEventListener("click",function(){b.hidden=true;try{sessionStorage.setItem(k,"1");}catch(e){}});}})();</script>';
 }
 add_action( 'wp_footer', 'chilly_service_banner_footer', 1 );
+
+/**
+ * Story 81 (DEF-042): legal pages show version and date.
+ * Terms, privacy and refund pages carried no visible version or
+ * last-updated date. The date is the page record's own modified
+ * date, never invented; a missing or malformed date reads
+ * unknown. The cookies page has no page record, so its date is
+ * unknown, stated plainly. No legal wording is changed.
+ */
+function chilly_legal_version_date( mixed $raw ): string {
+	return is_string( $raw ) && 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw ) ? $raw : 'unknown';
+}
+
+/** Pure: only the named legal slugs on test2 get the line. */
+function chilly_legal_version_applies( string $slug, bool $host_ok ): bool {
+	return $host_ok && in_array( $slug, array( 'terms', 'privacy-policy', 'refund-policy', 'cookies' ), true );
+}
+
+function chilly_legal_version_line( string $date ): string {
+	$date = chilly_legal_version_date( $date );
+	return '<p data-legal-version="staging-1" data-legal-updated="' . esc_attr( $date ) . '">'
+		. esc_html( 'Version staging-1. Last updated: ' . $date . '.' ) . '</p>';
+}
+
+function chilly_legal_version_content( string $content ): string {
+	if ( ! is_main_query() || ! in_the_loop() || ! is_page() ) {
+		return $content;
+	}
+	$slug = (string) get_post_field( 'post_name', get_the_ID() );
+	if ( ! chilly_legal_version_applies( $slug, chilly_catalogue_host_ok() ) || str_contains( $content, 'data-legal-version' ) ) {
+		return $content;
+	}
+	return $content . chilly_legal_version_line( (string) get_the_modified_date( 'Y-m-d' ) );
+}
+add_filter( 'the_content', 'chilly_legal_version_content', 20 );
+
+/** Cookies page is a shortcode with no page record: date unknown. */
+function chilly_legal_version_cookies( string $output, string $tag ): string {
+	if ( 'chilly_cookies' !== $tag || ! chilly_legal_version_applies( 'cookies', chilly_catalogue_host_ok() ) ) {
+		return $output;
+	}
+	return str_contains( $output, 'data-legal-version' ) ? $output : $output . chilly_legal_version_line( 'unknown' );
+}
+add_filter( 'do_shortcode_tag', 'chilly_legal_version_cookies', 20, 2 );

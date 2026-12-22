@@ -849,6 +849,25 @@ for (const view of views) {
         document.querySelector("[data-service-banner=on]")?.hidden === true);
     }
     rec("service-banner-state", view.name, bannerOk, JSON.stringify(banner0));
+    // STORY 81: legal pages show version and truthful date.
+    // Terms date is the page record date; cookies date unknown.
+    const legalPages = [];
+    for (const path of ["/terms/", "/cookies/"]) {
+      r = await go(path);
+      legalPages.push(await page.evaluate(() => {
+        const el = document.querySelector("[data-legal-version]");
+        return { version: el?.dataset.legalVersion || "missing",
+          updated: el?.dataset.legalUpdated || "missing",
+          text: el?.innerText || "",
+          count: document.querySelectorAll("[data-legal-version]").length,
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      }));
+    }
+    rec("legal-version", view.name,
+      legalPages[0].version === "staging-1" && /^\d{4}-\d{2}-\d{2}$/.test(legalPages[0].updated)
+      && legalPages[1].version === "staging-1" && legalPages[1].updated === "unknown"
+      && legalPages.every(p => p.count === 1 && p.overflow <= 1 && /Version staging-1\. Last updated:/.test(p.text)),
+      JSON.stringify(legalPages));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
