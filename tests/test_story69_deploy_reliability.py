@@ -45,7 +45,7 @@ class TestStory69(unittest.TestCase):
                       "console/page errors", "QA_DEADLINE_MS"):
             self.assertIn(token, SMOKE + QA)
         # Marker assertions sit outside the retry wrapper: never retried.
-        self.assertNotIn("navRetry", SMOKE.split("hello marker missing")[1]
+        self.assertNotIn("navRetry", SMOKE.split("hello marker must exist hidden")[1]
                          .split("catalogue poll")[0])
 
     def test_deploy_ensure_fresh_token_per_transient_attempt(self):

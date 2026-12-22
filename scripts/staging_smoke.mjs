@@ -82,9 +82,13 @@ try {
     if (!/noindex/i.test(header) && !/noindex/i.test(meta)) {
       throw new Error(`Smoke ${view.name}: noindex missing (staging must not be indexed)`);
     }
-    let text = await page.evaluate(() => document.body?.innerText || "");
-    if (!/hello/i.test(text)) {
-      throw new Error(`Smoke ${view.name}: hello marker missing`);
+    const marker = await page.evaluate(() => {
+      const el = document.querySelector("[data-v2-hello]");
+      return { present: !!el, visible: !!el && el.getBoundingClientRect().height > 0,
+        debugVisible: /Hello from Factory/.test(document.body?.innerText || "") };
+    });
+    if (!marker.present || marker.visible || marker.debugVisible) {
+      throw new Error(`Smoke ${view.name}: hello marker must exist hidden, debug invisible`);
     }
     const schema = await page.evaluate(() => {
       const el = document.querySelector("[data-v2-hello]");

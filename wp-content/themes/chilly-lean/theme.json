@@ -21,23 +21,33 @@
         },
         {
           "slug": "paper",
-          "color": "#FFFFFF",
+          "color": "#F1F5F9",
           "name": "Paper"
         },
         {
           "slug": "mist",
-          "color": "#F6F7F9",
+          "color": "#E8EEF5",
           "name": "Mist"
         },
         {
           "slug": "line",
-          "color": "#E6E8EC",
+          "color": "#B9C6D6",
           "name": "Line"
         },
         {
           "slug": "sky",
           "color": "#EAF3FE",
           "name": "Pale Sky"
+        },
+        {
+          "slug": "surface",
+          "color": "#FFFFFF",
+          "name": "Surface"
+        },
+        {
+          "slug": "muted",
+          "color": "#4B5563",
+          "name": "Muted"
         }
       ]
     },

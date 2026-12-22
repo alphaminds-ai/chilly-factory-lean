@@ -175,14 +175,14 @@ echo "render OK";
         self.assertIn("home.dest <= 8 && home.plans === 0", QA)
         self.assertNotIn('page.click(".chilly-plan-grid', QA)
     def test_versions_bumped_old_tests_moved(self):
-        self.assertIn("Version: 2.8.0", CSS)
+        self.assertIn("Version: 2.9.0", CSS)
         self.assertIn(" * Version: 0.1.5", BOT)
         self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.5' )",
                       BOT)
         for old in ("test_story94_coupon_dry_run.py",
                     "test_story96_footer_logo_dom.py",
                     "test_story98_mobile_header.py"):
-            self.assertIn("2.8.0", (R / "tests" / old).read_text())
+            self.assertIn("2.9.0", (R / "tests" / old).read_text())
         for old in ("test_story95_chatbot_qa_repair.py",
                     "test_story100_chatbot_confirm_visible.py"):
             self.assertIn("0.1.5", (R / "tests" / old).read_text())

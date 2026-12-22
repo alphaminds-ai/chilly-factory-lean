@@ -16,8 +16,8 @@ class Story107(unittest.TestCase):
         self.assertIn("--chilly-paper:#F1F5F9",CSS)
         self.assertIn("--chilly-line:#B9C6D6",CSS)
         self.assertIn("--chilly-card:#1C2531",CSS)
-        self.assertIn("box-shadow:0 6px 18px",CSS)
-        self.assertIn("Version: 2.8.0",CSS)
+        self.assertIn("box-shadow:var(--elevation-card)",CSS)
+        self.assertIn("Version: 2.9.0",CSS)
     def test_qa_and_defect_recorded(self):
         self.assertIn('rec("dest-cards-107"',QA); self.assertIn("DEF-068",STORY)
         ids=[d["id"] for d in DEFECTS["defects"]]

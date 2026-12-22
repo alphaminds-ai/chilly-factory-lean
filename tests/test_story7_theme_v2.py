@@ -6,7 +6,7 @@ def theme_text():
 class ThemeV2(unittest.TestCase):
  def test_drd_tokens(self):
   d=json.loads((T/"theme.json").read_text()); s=json.dumps(d)
-  for c in ["#FFD02E","#101418","#FFFFFF","#F6F7F9","#E6E8EC"]:
+  for c in ["#FFD02E","#101418","#FFFFFF","#E8EEF5","#B9C6D6"]:
    self.assertIn(c,s)
   self.assertNotIn("#0B1F3A",s); self.assertNotIn("#FF6B5B",s)
  def test_no_invented_claims(self):

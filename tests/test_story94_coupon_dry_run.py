@@ -95,7 +95,7 @@ class Story94(unittest.TestCase):
         self.assertNotRegex(acdsp, r"<[a-z/][^>]*>")
         self.assertIn("first-pass checklist from Story 93", STORY)
         self.assertIn("Version: 1.4.0", PLUGIN)
-        self.assertIn("Version: 2.8.0", CSS)
+        self.assertIn("Version: 2.9.0", CSS)
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(ids, sorted(ids))
         i = ids.index("DEF-055")

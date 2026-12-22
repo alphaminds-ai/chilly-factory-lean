@@ -24,14 +24,19 @@ def check(root, policy):
     for tok in ("--bg-canvas", "--bg-surface", "--border-default", "--fg-primary", "--accent-primary", "--radius-ui-card", "--elevation-card"):
         if tok not in css:
             errs.append(f"semantic token missing: {tok}")
+        if css.count(f"var({tok})") < 1:
+            errs.append(f"semantic token unused: {tok}")
     import re
-    for line in css.splitlines():
-        if "--chilly" in line and (":root" in line or "color-scheme" in line):
+    # Declaration-level: colour literals only inside custom
+    # property (token) values. Named colours are out of scope
+    # by policy; hex, rgb() and hsl() are banned in components.
+    css_nc = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    for decl in re.findall(r"([a-z-]+)\s*:\s*([^;{}]+)", css_nc):
+        prop, val = decl
+        if prop.startswith("--"):
             continue
-        if re.search(r"#[0-9A-Fa-f]{3,8}\b", line) and "--" not in line.split("#")[0][-30:]:
-            # token definition lines are allowed; component hex is not
-            if not re.search(r"--[a-z-]+\s*:", line):
-                errs.append(f"hardcoded color outside tokens: {line.strip()[:80]}")
+        if re.search(r"#[0-9A-Fa-f]{3,8}\b|\brgb\(|\bhsl\(", val):
+            errs.append(f"hardcoded colour outside tokens: {prop}:{val.strip()[:60]}")
     return errs
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parents[2]
