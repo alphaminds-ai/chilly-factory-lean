@@ -1147,9 +1147,13 @@ for (const view of views) {
         out.chatEscape = chatPanel.hidden && document.activeElement === chatBtn;
       }
       const marks = [...document.querySelectorAll(".chilly-logo-mark")];
+      // Story 93 (DEF-054): count mark elements, never distinct
+      // colour pairs. Header and footer marks share one identical
+      // pair and must still count as two visible marks.
+      out.logoMarkCount = marks.length;
       out.logoMarks = marks.map(m => { const s = getComputedStyle(m);
         return s.color + "/" + s.backgroundColor; });
-      out.logoMarkVisible = marks.length >= 2 && marks.every(m => {
+      out.logoMarkVisible = out.logoMarkCount >= 2 && marks.every(m => {
         const s = getComputedStyle(m);
         return s.color !== s.backgroundColor
           && s.backgroundColor !== "rgba(0, 0, 0, 0)"; });
