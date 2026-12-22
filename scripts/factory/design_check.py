@@ -13,7 +13,7 @@ SCHEMA = "https://schemas.wp.org/wp/6.6/theme.json"
 PALETTE = {"canvas", "surface", "surface-soft", "surface-hover",
            "ink", "muted", "line", "accent", "accent-ink"}
 COLOUR = re.compile(
-    r"(?<![\w&])#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|lab|lch|"
+    r"(?<![\w&])#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|"
     r"color-mix|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|light-dark|hwb|color)\s*\("
     r"|var\(\s*--[\w-]+\s*,"
     r"|(?<![\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w-])", re.I)
@@ -74,14 +74,14 @@ def check(root: pathlib.Path) -> list:
                         decl.strip()):
                     findings.append(
                         f"shadow second home in {rel}: {decl.strip()}")
-            if re.search(r"(?<![\w-])box-shadow\s*:", body):
+            if re.search(r"(?<![\w-])box-shadow\s*:", body, re.I):
                 findings.append(f"direct box-shadow in {rel}")
             continue
         if rel in ALLOW:
             continue
         body = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
         for decl in re.findall(r"(?<![\w-])box-shadow\s*:\s*([^;}]+)",
-                               body):
+                               body, re.I):
             if decl.strip() not in ("var(--chilly-shadow-card)", "none"):
                 findings.append(
                     f"shadow second home in {rel}: {decl.strip()}")

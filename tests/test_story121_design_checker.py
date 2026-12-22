@@ -23,7 +23,9 @@ class Story121(unittest.TestCase):
                         ".x{color:color(display-p3 1 0 0)}",
                         ".x{background:conic-gradient(red,blue)}",
                         ".x{color:light-dark(red,blue)}",
-                        ".x{box-shadow:0 0 99px var(--chilly-ink)}"):
+                        ".x{box-shadow:0 0 99px var(--chilly-ink)}",
+                        ".x{color:oklab(50% 0.1 -0.1)}",
+                        ".x{BOX-SHADOW:0 0 99px var(--chilly-ink)}"):
                 css.write_text(original + bad)
                 self.assertTrue(design_check.check(root), bad)
             tpl = root / "wp-content/themes/chilly-vanilla/templates/page.html"
