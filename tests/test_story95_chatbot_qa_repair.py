@@ -77,9 +77,9 @@ class Story95(unittest.TestCase):
                        "was sent"):
             self.assertIn(needle, QA)
     def test_version_bumped_together(self):
-        self.assertIn(" * Version: 0.1.1", PHP)
-        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.1' )", PHP)
-        self.assertNotIn("0.1.0", PHP)
+        self.assertIn(" * Version: 0.1.2", PHP)
+        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.2' )", PHP)
+        self.assertNotIn("0.1.1", PHP)
     def test_def056_recorded(self):
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(ids, sorted(ids))
