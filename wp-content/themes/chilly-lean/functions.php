@@ -80,15 +80,51 @@ function chilly_lean_country_code( string $name, string $slug = '' ): string {
 		$list = WC()->countries->get_countries();
 		if ( is_array( $list ) ) { $countries = $list; }
 	}
+	// Story 107 (DEF-068): supplier names differ from
+	// WooCommerce names in accents, apostrophes, punctuation,
+	// parenthetical parts and extra words (Brunei Darussalam,
+	// China mainland). Normalise both sides the same way.
+	$norm = static function ( string $value ): string {
+		if ( function_exists( 'remove_accents' ) ) { $value = remove_accents( $value ); }
+		$value = strtr( $value, array( '’' => "'", '‘' => "'", 'ô' => 'o', 'ç' => 'c', 'ã' => 'a', 'å' => 'a', 'é' => 'e', 'ü' => 'u', 'Å' => 'a', 'Ô' => 'o', 'Ç' => 'c', 'Ã' => 'a', 'É' => 'e', 'Ü' => 'u' ) );
+		$value = strtolower( $value );
+		$value = (string) preg_replace( '/[^a-z0-9]+/', ' ', $value );
+		return trim( (string) preg_replace( '/\s+/', ' ', $value ) );
+	};
+	$wanted = $norm( $name );
+	// Exact normalised match first, so colliding names such
+	// as Virgin Islands (British) and Virgin Islands (U.S.)
+	// can never steal each other's flag.
 	foreach ( $countries as $code => $country ) {
-		if ( ! is_string( $country ) ) { continue; }
-		// WooCommerce names can carry a parenthetical code,
-		// for example United States (US); compare both forms.
-		$plain = trim( (string) preg_replace( '/\s*\([^)]*\)\s*$/', '', $country ) );
-		if ( 0 === strcasecmp( trim( $country ), trim( $name ) )
-			|| 0 === strcasecmp( $plain, trim( $name ) ) ) {
+		if ( is_string( $country ) && $wanted === $norm( $country ) ) {
 			return strtoupper( (string) $code );
 		}
+	}
+	// Prefix match only when exactly one country fits, so an
+	// ambiguous name stays honestly unknown.
+	$fits = array();
+	foreach ( $countries as $code => $country ) {
+		if ( ! is_string( $country ) ) { continue; }
+		$plain = $norm( $country );
+		if ( str_starts_with( $wanted, $plain . ' ' )
+			|| str_starts_with( $plain, $wanted . ' ' ) ) {
+			$fits[] = strtoupper( (string) $code );
+		}
+	}
+	if ( 1 === count( $fits ) ) { return $fits[0]; }
+	// Supplier aliases with no shared wording; the code must
+	// still exist in the WooCommerce list.
+	$aliases = array(
+		'turkey' => 'TR',
+		'democratic republic of the congo' => 'CD',
+		'republic of the congo' => 'CG',
+		'french saint martin' => 'MF',
+		'north korea' => 'KP',
+		'south korea' => 'KR',
+		'virgin islands us' => 'VI',
+	);
+	if ( isset( $aliases[ $wanted ] ) && isset( $countries[ $aliases[ $wanted ] ] ) ) {
+		return $aliases[ $wanted ];
 	}
 	$slug_code = strtoupper( trim( $slug ) );
 	if ( 2 === strlen( $slug_code ) && isset( $countries[ $slug_code ] ) ) {
@@ -214,8 +250,8 @@ function chilly_lean_destinations( bool $popular = false ): string {
 			. '" data-dest-plans="' . esc_attr( (string) $plans )
 			. '" data-dest-min-price-usd="' . esc_attr( $price ) . '"><a href="'
 			. esc_url( $entry['url'] ) . '">' . chilly_lean_flag_html( $entry['name'], $entry['slug'] )
-			. '<span class="chilly-dest-name">'
-			. esc_html( $entry['name'] ) . '</span>' . $meta
+			. '<span class="chilly-dest-main"><span class="chilly-dest-name">'
+			. esc_html( $entry['name'] ) . '</span>' . $meta . '</span>'
 			. '<span aria-hidden="true">&rsaquo;</span></a></li>';
 	}
 	if ( $popular ) {

@@ -447,6 +447,13 @@
    "clause": "flag derived from WooCommerce country list by category name with two-letter slug fallback in same list, role img Flag of label plus visible code badge fallback, regional/unknown honest globe no invented flag, no external image; QA flags-106 cards search Japan destination overflow theme all 4 views",
    "test": "tests/test_story106_country_flags.py",
    "marker": "qa flags-106 cardFlags search JP dest JP overflow theme all 4 views"
+  },
+  {
+   "id": "DEF-068",
+   "name": "Sohail screenshot: destination alignment not correct, page too white, destinations cannot be told apart from background; globe shown for Brunei Darussalam, China mainland, Cote d'Ivoire, Curacao, DRC and other real countries (Story 107)",
+   "clause": "destination cards one grid flag name-over-meta chevron, long names wrap two lines, card surface border shadow differ from page background light and dark, flag matching normalises accents punctuation parenthetical and supplier extra words with validated aliases, globe only true regional unknown; QA dest-cards-107 computed contrast grid alignment US GB BN CN CI CW CD unknown<=5 overflow theme all 4 views",
+   "test": "tests/test_story107_dest_cards.py",
+   "marker": "qa dest-cards-107 contrast grid alignment flags unknown overflow theme all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

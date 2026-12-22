@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.6.0
+Version: 2.7.0
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -13,22 +13,22 @@ Text Domain: chilly-lean
 /* Story 8: this stylesheet is enqueued by functions.php (block themes do
    not auto-load style.css on the frontend — that was the mismatch bug). */
 :root{
-  --chilly-yellow:#FFD02E;--chilly-ink:#101418;--chilly-paper:#FFFFFF;
-  --chilly-mist:#F6F7F9;--chilly-line:#E6E8EC;--chilly-sky:#EAF3FE;
+  --chilly-yellow:#FFD02E;--chilly-ink:#101418;--chilly-paper:#F1F5F9;
+  --chilly-mist:#E8EEF5;--chilly-line:#B9C6D6;--chilly-sky:#EAF3FE;
   --chilly-card:#FFFFFF;--chilly-text:#101418;--chilly-muted:#4B5563;
   --chilly-hero-card:#FFFFFF;--chilly-chip:#FFFFFF;--chilly-tab-bg:#EEF1F5;
   color-scheme:light;
 }
 :root[data-theme="dark"]{
-  --chilly-paper:#0E1116;--chilly-card:#171C24;--chilly-mist:#171C24;
-  --chilly-line:#2A323E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
+  --chilly-paper:#0B0F14;--chilly-card:#1C2531;--chilly-mist:#1C2531;
+  --chilly-line:#3D4B5E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
   --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
   --chilly-tab-bg:#1E2632;color-scheme:dark;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --chilly-paper:#0E1116;--chilly-card:#171C24;--chilly-mist:#171C24;
-    --chilly-line:#2A323E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
+    --chilly-paper:#0B0F14;--chilly-card:#1C2531;--chilly-mist:#1C2531;
+    --chilly-line:#3D4B5E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
     --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
     --chilly-tab-bg:#1E2632;color-scheme:dark;
   }
@@ -524,3 +524,17 @@ html{scroll-padding-bottom:150px}
 .chilly-flag-code{font-size:.68rem;font-weight:700;letter-spacing:.04em;border:1px solid currentColor;border-radius:999px;padding:2px 6px;opacity:.75}
 .chilly-dest-title .chilly-flag{font-size:1.6rem;vertical-align:middle}
 .chilly-search-link .chilly-flag{font-size:1.15rem;margin-right:8px}
+
+/* Story 107 (DEF-068): destination cards stand out from the
+   page, one grid baseline: flag, name over meta, chevron. */
+.chilly-dest-list a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;gap:14px;min-height:76px;height:100%;box-sizing:border-box;
+  border:1.5px solid var(--chilly-line);background:var(--chilly-card);
+  box-shadow:0 6px 18px rgb(16 20 24/10%)}
+.chilly-dest-list li{display:grid}
+.chilly-dest-main{display:grid;gap:2px;min-width:0;align-content:center}
+.chilly-dest-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;overflow-wrap:anywhere;line-height:1.3}
+.chilly-dest-meta{overflow-wrap:anywhere}
+.chilly-dest-list .chilly-flag{align-self:center}
+body{background:var(--chilly-paper)}
