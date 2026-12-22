@@ -1,0 +1,31 @@
+"""Story 121: static design checker shared with MCP lane."""
+import pathlib, shutil, subprocess, sys, tempfile, unittest
+R = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(R / "scripts/factory"))
+import design_check  # noqa: E402
+class Story121(unittest.TestCase):
+    def test_real_theme_passes(self):
+        self.assertEqual(design_check.check(R), [])
+    def test_bad_fixtures_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            shutil.copytree(R / "wp-content/themes/chilly-vanilla",
+                            root / "wp-content/themes/chilly-vanilla")
+            css = root / "wp-content/themes/chilly-vanilla/assets/components.css"
+            for bad in (".x{color:#fff}", ".x{color:white}",
+                        ".x{color:oklch(50% 0.1 20)}",
+                        ".x{background:linear-gradient(red,blue)}"):
+                css.write_text(css.read_text() + bad)
+                self.assertTrue(design_check.check(root), bad)
+            tpl = root / "wp-content/themes/chilly-vanilla/templates/page.html"
+            tpl.write_text(tpl.read_text() +
+                           '<!-- wp:template-part {"slug":"header"} /-->')
+            self.assertTrue(any("exactly one header" in f
+                                for f in design_check.check(root)))
+    def test_cli_exit_codes(self):
+        ok = subprocess.run([sys.executable,
+                             str(R / "scripts/factory/design_check.py"),
+                             str(R)], capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+if __name__ == "__main__":
+    unittest.main()

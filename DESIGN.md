@@ -244,3 +244,38 @@ capability: read and update theme.json tokens, templates, template parts,
 patterns and global styles. Every MCP change goes through Git, contract,
 screenshots, clicks, reviewer, security and rollback. An MCP tool never
 bypasses this file, and never edits the live site directly.
+
+## Tightened contracts, 2026-12-22 corrections
+Source: workspace chilly-native-theme DESIGN.md and
+IMPLEMENTATION-NOTES.md, Sohail pasted draft corrections.
+- theme.json pins https://schemas.wp.org/wp/6.6/theme.json,
+  format version 3, minimum WordPress 6.6, PHP 8.1. WooCommerce
+  minimum stays unknown until confirmed from the test site.
+- Colour tokens live in settings.color.palette. Shadow tokens
+  live in settings.custom as shadowCard and shadowRaised, the
+  single shadow home; shadow presets are forbidden unless all
+  files change together. Radius tokens live in settings.custom. Style variations are editor presets only;
+  visitor dark mode is data-theme on the root element, set
+  before first paint, system preference first fallback.
+- Contrast: body text at least 4.5 to 1; large text, borders,
+  icons and controls at least 3 to 1. Ask Chilly and Help keep
+  at least 12 pixel gap and zero overlap with price, actions,
+  plan details and footer links. These thresholds need
+  Playwright proof; until proven they are named gaps, not Done.
+- Mobile header priority target: logo, cart and menu trigger
+  in the top bar; navigation, account, language, currency,
+  theme switch and Get eSIM in the drawer. Current vanilla
+  header does not yet prove this; DEF-080 records the gap.
+- Database overrides for templates, parts and global styles
+  must be listed before visual regression. Unexpected override
+  fails or becomes a defect. Deleting overrides is destructive
+  and needs Sohail approval plus backup, never automatic.
+- WebMCP is separate from Site Builder MCP, progressive
+  enhancement only, document model context in secure contexts,
+  never deprecated navigator model context. Read-only tools
+  only claim read-only. No automatic submit on checkout, login,
+  wallet or support. No auto-purchase, auto-pay or provision.
+- Shared static checker: scripts/factory/design_check.py.
+  Site Builder MCP tools call this same checker; they do not
+  duplicate its rules. Offline checker behaviour never replaces
+  pinned official schema validation in CI.

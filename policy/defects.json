@@ -531,6 +531,13 @@
    "clause": "vanilla asset version follows file change time for tokens, components and toggle script; smoke mobile hero at most 560 after deploy",
    "test": "tests/test_story120_asset_version.py",
    "marker": "smoke mobile hero height asset version"
+  },
+  {
+   "id": "DEF-080",
+   "name": "DESIGN.md corrections 2026-12-22 not machine enforced: schema unpinned, no shared static checker, mobile header priority and contrast thresholds unproven (Story 121)",
+   "clause": "theme.json pins WordPress 6.6 schema; scripts/factory/design_check.py shared with Site Builder MCP fails hardcoded and modern colours, duplicate header or footer, missing tokens; contrast, drawer and database override remain named gaps, never Done",
+   "test": "tests/test_story121_design_checker.py",
+   "marker": "design-check PASS"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
