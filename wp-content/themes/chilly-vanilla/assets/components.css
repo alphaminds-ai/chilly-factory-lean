@@ -297,3 +297,10 @@ select:focus, a:focus, button:focus, input:focus {
   body:has(.chilly-destination) .chilly-ai-btn,
   body:has(.chilly-destination) .chilly-chat-btn { display: none; }
 }
+@media (max-width: 1024px) {
+  .chilly-header { padding-block: 8px; min-height: 0; }
+}
+@media (max-width: 1024px) {
+  .chilly-header { flex-wrap: nowrap; }
+  .chilly-header .wp-block-navigation { flex-wrap: nowrap; }
+}
