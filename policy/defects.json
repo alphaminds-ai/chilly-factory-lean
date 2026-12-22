@@ -342,6 +342,13 @@
    "clause": "skip link first in header to one main#chilly-main tabindex -1 per template; focus token ink on light and yellow on dark for links/buttons/inputs/selects/textareas/summaries plus search pill focus-within ring; chatbot Escape returns focus to Help button; header nav and FAQ summary at least 44px; logo dot contrast colour both themes; footer headings h2; cart count aria-live polite; QA accessibility-89 skip/focus/aria/labels/overflow/theme all 4 views",
    "test": "tests/test_story89_accessibility.py",
    "marker": "qa accessibility-89 skip-link main focus aria labels heading-order tap-targets all 4 views"
+  },
+  {
+   "id": "DEF-051",
+   "name": "QA run 50996899970 accessibility-89 FAIL all 4 views (TOTAL 340 PASS 336 FAIL 4): Story 89 theme duplicate a.chilly-skip-link sat second behind WordPress native a#wp-skip-link href=#chilly-main first in body, so first Tab landed on native link and skipFirst/skipVisible were false (issue 144)",
+   "clause": "exactly one skip link and it is WordPress native a#wp-skip-link href=#chilly-main, no theme .chilly-skip-link in header or CSS; #wp-skip-link:focus visible at least 44px tall with 3px solid focus-token outline in light and dark; QA accessibility-89 first Tab lands on native skip, visible on focus, outline solid/3px, click focuses main#chilly-main and sets hash, all 4 views",
+   "test": "tests/test_story90_skip_link.py",
+   "marker": "qa accessibility-89 native-wp-skip-link first-tab visible outline click-main no-duplicate all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
