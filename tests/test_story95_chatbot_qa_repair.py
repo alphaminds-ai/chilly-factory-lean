@@ -42,7 +42,7 @@ class Story95(unittest.TestCase):
         self.assertIn(".chilly-ai-panel[hidden]{display:none}", PHP)
         # Fixed container never intercepts page clicks; only the
         # button and the open panel take pointer events.
-        self.assertIn(".chilly-ai{position:fixed;left:12px;bottom:12px;"
+        self.assertIn(".chilly-ai{position:fixed;right:12px;bottom:72px;"
                       "z-index:9990;color:#101418;pointer-events:none}",
                       PHP)
         self.assertIn(".chilly-ai-btn,.chilly-ai-panel"
@@ -77,8 +77,8 @@ class Story95(unittest.TestCase):
                        "was sent"):
             self.assertIn(needle, QA)
     def test_version_bumped_together(self):
-        self.assertIn(" * Version: 0.1.2", PHP)
-        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.2' )", PHP)
+        self.assertIn(" * Version: 0.1.3", PHP)
+        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.3' )", PHP)
         self.assertNotIn("0.1.1", PHP)
     def test_def056_recorded(self):
         ids = [d["id"] for d in DEFECTS["defects"]]

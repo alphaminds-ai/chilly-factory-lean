@@ -405,6 +405,13 @@
    "clause": "chatbot panel is a grid of header, internally scrolling log and pinned form capped at min(720px, calc(100dvh - 76px)) so Send and Confirm ticket stay visibly rendered on mobile; the widget scrolls Confirm into view and focuses it when ticket_confirm unhides it; QA chatbot-plugin-92 requires confirmVisible (rect at least 44px fully inside the viewport, centre hit test on the button, confirmRect, panelRect and viewport recorded) before clicking, with no QA scrollIntoView, and clicks only when visible so a hidden Confirm fails closed with rects instead of a click timeout; chatbot plugin Version 0.1.2 with the Story 95 version assertion moved; QA chatbot-plugin-92 confirmVisible all 4 views",
    "test": "tests/test_story100_chatbot_confirm_visible.py",
    "marker": "qa chatbot-plugin-92 confirmVisible confirmRect panelRect all 4 views"
+  },
+  {
+   "id": "DEF-062",
+   "name": "Sohail phone check: home Pick your plan cramped columns beside a huge image, dense fine print on every card, Popular destinations duplicated the same country, filter/sort controls cramped, raw India plan list below the footer, Ask Chilly and Help in opposite bottom corners covering content, dense cards (Story 101)",
+   "clause": "home is hero card with pill search, at most eight popular destinations deduplicated by country with least price and total plans plus Show all destinations to the full /destinations/ list with roomy filter/sort, then how, why and questions; no home plan grid, huge image or raw list below the footer, footer ends the page; destination plan cards are one column on mobile and two on wider screens with name, price and a Plan details tap opening full fine print before checkout; Ask Chilly stacks above Help at bottom right with a gap over a reserved footer safe area, never overlapping each other, search or content; spacing adapts mobile, tablet and desktop in light and dark; theme Version 2.5.0 and chatbot Version 0.1.3 with old assertions moved; QA mirror-home-101 all 4 views",
+   "test": "tests/test_story101_saily_mirror_homepage.py",
+   "marker": "qa mirror-home-101 popularUnique showAll footerLast askHelpStacked all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
