@@ -29,24 +29,33 @@ add_action( 'after_setup_theme', 'chilly_vanilla_setup' );
 
 /** Enqueue semantic tokens, components and the toggle script. */
 function chilly_vanilla_assets(): void {
-	$version = (string) wp_get_theme()->get( 'Version' );
+	// Asset version follows file change time, so a deployed CSS or
+	// script change is never hidden behind a stale cached copy
+	// under a fixed version query string (DEF-079).
+	$base = (string) wp_get_theme()->get( 'Version' );
+	$version = static function ( string $file ) use ( $base ): string {
+		$path = get_theme_file_path( $file );
+		$time = file_exists( $path )
+			? (string) filemtime( $path ) : '0';
+		return $base . '.' . $time;
+	};
 	wp_enqueue_style(
 		'chilly-vanilla-tokens',
 		get_theme_file_uri( 'assets/tokens.css' ),
 		array(),
-		$version
+		$version( 'assets/tokens.css' )
 	);
 	wp_enqueue_style(
 		'chilly-vanilla-components',
 		get_theme_file_uri( 'assets/components.css' ),
 		array( 'chilly-vanilla-tokens' ),
-		$version
+		$version( 'assets/components.css' )
 	);
 	wp_enqueue_script(
 		'chilly-vanilla-toggle',
 		get_theme_file_uri( 'assets/theme-toggle.js' ),
 		array(),
-		$version,
+		$version( 'assets/theme-toggle.js' ),
 		array(
 			'strategy'  => 'defer',
 			'in_footer' => true,
