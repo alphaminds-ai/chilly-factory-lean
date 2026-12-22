@@ -2577,12 +2577,17 @@ add_action( 'template_redirect', 'chilly_vanilla_destinations_page' );
 function chilly_vanilla_search_form(): string {
 	static $n = 0;
 	++$n;
-	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) ) . '">'
+	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) )
+		. '" toolname="search_destinations" tooldescription="Search published eSIM destinations by name or country code. Read-only navigation search." toolautosubmit>'
 		. '<div class="chilly-search-pill"><label class="screen-reader-text" for="chilly-search-input-' . $n . '">'
 		. esc_html__( 'Where are you travelling?', 'example-hello-v2' ) . '</label>'
 		. '<input id="chilly-search-input-' . $n . '" class="chilly-search-input" type="search" name="chilly_destination" '
-		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'example-hello-v2' ) . '" autocomplete="off" maxlength="80" />'
-		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'example-hello-v2' ) . '</button></div></form>';
+		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'example-hello-v2' ) . '" autocomplete="off" maxlength="80" '
+		. 'role="combobox" aria-expanded="false" aria-controls="chilly-autocomplete-' . $n . '" aria-autocomplete="list" '
+		. 'toolparamdescription="Destination name or two-letter country code" />'
+		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'example-hello-v2' ) . '</button></div>'
+		. '<ul id="chilly-autocomplete-' . $n . '" class="chilly-autocomplete" role="listbox" hidden></ul>'
+		. '<p class="screen-reader-text chilly-autocomplete-status" role="status" aria-live="polite"></p></form>';
 }
 add_shortcode( 'chilly_destination_search', 'chilly_vanilla_search_form' );
 
@@ -3555,3 +3560,83 @@ function chilly_default_category_404(): void {
 }
 add_action( 'template_redirect', 'chilly_default_category_404', 1 );
 
+
+/**
+ * Autocomplete endpoint. Public fields only, from the cached
+ * destination index (transient, invalidated on catalogue change),
+ * so no keystroke loads every product. Query capped, currency
+ * allowlisted, zero or missing prices excluded by the index query
+ * and rechecked here. Exact code and exact name rank first.
+ */
+function chilly_vanilla_autocomplete( WP_REST_Request $request ): WP_REST_Response {
+	$query    = sanitize_text_field( (string) $request->get_param( 'q' ) );
+	$currency = strtoupper( sanitize_text_field( (string) $request->get_param( 'currency' ) ) );
+	if ( '' === $currency ) {
+		$currency = 'USD';
+	}
+	if ( 'USD' !== $currency ) {
+		return new WP_REST_Response(
+			array( 'error' => 'currency_unavailable', 'message' => 'Only USD prices are verified today. Other currencies are not converted from an unproven rate.' ),
+			400
+		);
+	}
+	$query = substr( trim( $query ), 0, 80 );
+	if ( strlen( $query ) < 2 ) {
+		return new WP_REST_Response( array( 'results' => array() ), 200 );
+	}
+	$scored = array();
+	foreach ( chilly_vanilla_destinations_deduped() as $dest ) {
+		if ( $dest['min_price'] <= 0 ) {
+			continue;
+		}
+		$code  = chilly_vanilla_country_code( $dest['name'], $dest['slug'] );
+		$score = null;
+		if ( '' !== $code && 0 === strcasecmp( $code, $query ) ) {
+			$score = 0;
+		} elseif ( 0 === strcasecmp( $dest['name'], $query ) ) {
+			$score = 1;
+		} elseif ( 0 === stripos( $dest['name'], $query ) ) {
+			$score = 2;
+		} elseif ( false !== stripos( $dest['name'], $query ) ) {
+			$score = 3;
+		}
+		if ( null !== $score ) {
+			$scored[] = array( $score, $dest, $code );
+		}
+	}
+	usort(
+		$scored,
+		static fn( array $a, array $b ): int =>
+			( $a[0] <=> $b[0] ) ?: strcasecmp( $a[1]['name'], $b[1]['name'] )
+	);
+	$results = array();
+	foreach ( array_slice( $scored, 0, 8 ) as $row ) {
+		$results[] = array(
+			'name'      => $row[1]['name'],
+			'code'      => $row[2],
+			'plans'     => $row[1]['plans'],
+			'min_price' => $row[1]['min_price'],
+			'currency'  => 'USD',
+			'url'       => $row[1]['url'],
+		);
+	}
+	$response = new WP_REST_Response( array( 'results' => $results ), 200 );
+	$response->header( 'Cache-Control', 'public, max-age=60' );
+	return $response;
+}
+function chilly_vanilla_autocomplete_route(): void {
+	register_rest_route(
+		'chilly/v1',
+		'/autocomplete',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'chilly_vanilla_autocomplete',
+			'permission_callback' => '__return_true',
+			'args'                => array(
+				'q'        => array( 'type' => 'string', 'maxLength' => 80 ),
+				'currency' => array( 'type' => 'string', 'enum' => array( 'USD' ) ),
+			),
+		)
+	);
+}
+add_action( 'rest_api_init', 'chilly_vanilla_autocomplete_route' );

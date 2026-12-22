@@ -538,6 +538,13 @@
    "clause": "theme.json pins WordPress 6.6 schema; scripts/factory/design_check.py shared with Site Builder MCP fails hardcoded and modern colours, duplicate header or footer, missing tokens; contrast, drawer and database override remain named gaps, never Done",
    "test": "tests/test_story121_design_checker.py",
    "marker": "design-check PASS"
+  },
+  {
+   "id": "DEF-081",
+   "name": "QA 51129653365 vanilla missing cookie consent, click timeout all views; no autocomplete (Story 122)",
+   "clause": "cookie banner equal choice reject persists; autocomplete cached index exact code ranking keyboard touch gap at least 12px; QA cookie-consent autocomplete-122 all views",
+   "test": "tests/test_story122_cookie_autocomplete.py",
+   "marker": "qa cookie-consent autocomplete-122"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
