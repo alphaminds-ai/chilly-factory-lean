@@ -22,9 +22,12 @@ Guardrails, enforced in code, not in prose:
 - Token values must be hex colours. Raw colours outside token
   declarations fail validation. Template, part and pattern content
   is allowlist-validated native block markup, size-capped: no
-  wp:html, no script, iframe, form or event-handler attributes, no
-  javascript: or data: URLs, and patterns carry only the required
-  PHP header comment plus block markup, never executable PHP.
+  script, iframe, form or event-handler attributes, no
+  javascript: or data: URLs. Patterns carry the required PHP
+  header comment plus block markup, with one exact exception
+  per DEF-077: at most one wp:html do_shortcode echo of an
+  allowlisted shortcode. Every other PHP or wp:html shape is
+  refused.
   Style values are validated recursively, nested objects included,
   and custom CSS (styles.css) is refused.
 - Preview is a plan only: it queues nothing and says so.
@@ -57,8 +60,9 @@ RAW_COLOUR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(")
 # Allowlist, not denylist (repair of reviewer/security FAIL on
 # PR 183): only these native blocks, tags, attributes and plugin
 # shortcodes may appear in template, part or pattern content.
-# wp:html is refused outright, so raw HTML cannot smuggle event
-# handlers or dangerous URLs past the block allowlist.
+# wp:html is refused except the one exact DEF-077 pattern
+# shortcode echo, so raw HTML cannot smuggle event handlers or
+# dangerous URLs past the block allowlist.
 ALLOWED_BLOCKS = {
     "group", "columns", "column", "heading", "paragraph", "buttons",
     "button", "navigation", "navigation-link", "site-title",
@@ -156,8 +160,10 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
     """Raise GuardError unless content is allowlisted block markup.
 
     Patterns may carry exactly one PHP header comment (Title, Slug,
-    Categories, Description, package) and nothing else PHP: any
-    other <? sequence, in any folder, is executable-code refusal.
+    Categories, Description, package) plus, per DEF-077, at most
+    one exact wp:html do_shortcode echo of an allowlisted
+    shortcode. Every other <? sequence, in any folder, is
+    executable-code refusal.
     """
     body = content
     if folder == "patterns":
@@ -196,6 +202,24 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
         if f"Slug: {THEME}/{name}" not in header or "Title:" not in header:
             raise GuardError(
                 f"pattern header must carry Title and Slug: {THEME}/{name}")
+    if folder == "patterns":
+        # DEF-077: wp:shortcode inside a pattern renders raw on
+        # test2 (QA 51121685982). The proven shape is wp:html with
+        # one exact do_shortcode echo of an allowlisted shortcode.
+        # Strip only that exact shape; every other PHP or wp:html
+        # use still fails the checks below.
+        echoes = re.findall(
+            r"<!-- wp:html --><\?php echo do_shortcode\( ", body)
+        if len(echoes) > 1:
+            raise GuardError("at most one pattern shortcode echo")
+        def _strip_echo(match):
+            if match.group(1) not in ALLOWED_SHORTCODES:
+                raise GuardError("pattern shortcode echo not allowlisted")
+            return f"<!-- wp:shortcode -->[{match.group(1)}]<!-- /wp:shortcode -->"
+        body = re.sub(
+            r"<!-- wp:html --><\?php echo do_shortcode\( "
+            r"'\[([a-z][a-z0-9_]*)\]' \); \?><!-- /wp:html -->",
+            _strip_echo, body)
     if "<?" in body or "?>" in body:
         raise GuardError("PHP or processing instructions are refused")
     if re.search(r"\b(?:eval|system|exec|shell_exec|passthru|popen|"
