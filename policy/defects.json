@@ -517,6 +517,13 @@
    "clause": "vanilla patterns wp:html exact do_shortcode echo allowlisted only, MCP validator exact shape; smoke derived price, QA home-hero-search home-destinations-plans home-priced-fineprint all views",
    "test": "tests/test_story118_shortcode_patterns.py",
    "marker": "qa home-hero-search popular price raw shortcode absent"
+  },
+  {
+   "id": "DEF-078",
+   "name": "Smoke 51125335014 vanilla mobile hero height 566 over 560 limit (Story 119)",
+   "clause": "mobile hero height at most 560 in smoke mobile light and dark; vanilla mobile hero and card padding reduced, no smoke limit change",
+   "test": "tests/test_story119_mobile_hero.py",
+   "marker": "smoke mobile hero height"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
