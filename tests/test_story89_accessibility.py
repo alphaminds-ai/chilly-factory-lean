@@ -1,5 +1,5 @@
 """Story 89: accessibility audit fixes (DEF-050)."""
-import json, pathlib, unittest
+import json, pathlib, re, unittest
 R = pathlib.Path(__file__).resolve().parents[1]
 T = R / "wp-content/themes/chilly-lean"
 CSS = (T / "style.css").read_text()
@@ -16,6 +16,8 @@ class Story89(unittest.TestCase):
             tpl = (T / f"templates/{name}.html").read_text()
             self.assertEqual(tpl.count('<main id="chilly-main" tabindex="-1">'), 1, name)
             self.assertEqual(tpl.count("</main>"), 1, name)
+            self.assertLess(tpl.index("</main>"),
+                            tpl.index('"slug":"footer"'), name)
         self.assertIn(".chilly-skip-link:focus{top:12px}", CSS)
         self.assertIn("DEF-050", STORY)
     def test_focus_visible_both_themes(self):
@@ -28,8 +30,20 @@ class Story89(unittest.TestCase):
         self.assertIn('toggle(false); btn.focus();', CHAT)
         self.assertIn(".chilly-header .wp-block-navigation a{min-height:44px", CSS)
         self.assertIn(".wp-block-details summary{min-height:44px", CSS)
-        self.assertIn(".chilly-logo span{color:#7A4D00}", CSS)
-        self.assertIn(':root[data-theme="dark"] .chilly-logo span{color:#FFD02E}', CSS)
+        self.assertIn(".chilly-logo span:not(.chilly-logo-mark){color:#7A4D00}", CSS)
+        self.assertIn(':root[data-theme="dark"] .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}', CSS)
+        self.assertIn('@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}}', CSS)
+        self.assertNotIn(".chilly-logo span{", CSS)
+        mark = re.search(r"\.chilly-logo-mark\{[^}]*background:var\(--chilly-yellow\);\s*color:(#[0-9A-Fa-f]{6})", CSS)
+        self.assertIsNotNone(mark)
+        yellow = re.search(r"--chilly-yellow:(#[0-9A-Fa-f]{6})", CSS).group(1)
+        self.assertNotEqual(mark.group(1).lower(), yellow.lower())
+        self.assertNotIn('.chilly-logo-mark{color:#FFD02E}', CSS)
+        index = (T / "templates/index.html").read_text()
+        self.assertLess(index.index("chilly-lean/why-cta"),
+                        index.index('"slug":"footer"'))
+        self.assertLess(index.index('"slug":"footer"'),
+                        index.index("<!-- wp:query -->"))
     def test_heading_order_and_labels(self):
         self.assertNotIn("<h3>", FOOTER)
         self.assertEqual(FOOTER.count("<h2>"), 4)

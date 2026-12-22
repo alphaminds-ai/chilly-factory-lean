@@ -51,7 +51,7 @@ a{color:inherit}
 .chilly-logo-mark{display:inline-flex;align-items:center;justify-content:center;
   width:38px;height:38px;border-radius:11px;background:var(--chilly-yellow);
   color:#101418;font-size:1.25rem;line-height:1}
-.chilly-logo span{color:#B8860B}
+.chilly-logo span:not(.chilly-logo-mark){color:#B8860B}
 .chilly-theme-toggle{display:inline-flex;align-items:center;justify-content:center;
   width:44px;height:44px;border-radius:999px;border:1px solid var(--chilly-line);
   background:var(--chilly-mist);color:var(--chilly-text);cursor:pointer;font-size:1.1rem}
@@ -408,6 +408,7 @@ select:focus,textarea:focus,[tabindex]:focus-visible{
 .chilly-header .wp-block-navigation a{min-height:44px;display:inline-flex;
   align-items:center;padding:8px 10px;box-sizing:border-box}
 .wp-block-details summary{min-height:44px;display:flex;align-items:center}
-.chilly-logo span{color:#7A4D00}
-:root[data-theme="dark"] .chilly-logo span{color:#FFD02E}
+.chilly-logo span:not(.chilly-logo-mark){color:#7A4D00}
+:root[data-theme="dark"] .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}}
 .chilly-footer-grid h2{margin:0;font-size:1rem}

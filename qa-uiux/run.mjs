@@ -1079,6 +1079,16 @@ for (const view of views) {
           { key: "Escape", bubbles: true }));
         out.chatEscape = chatPanel.hidden && document.activeElement === chatBtn;
       }
+      const marks = [...document.querySelectorAll(".chilly-logo-mark")];
+      out.logoMarks = marks.map(m => { const s = getComputedStyle(m);
+        return s.color + "/" + s.backgroundColor; });
+      out.logoMarkVisible = marks.length >= 2 && marks.every(m => {
+        const s = getComputedStyle(m);
+        return s.color !== s.backgroundColor
+          && s.backgroundColor !== "rgba(0, 0, 0, 0)"; });
+      const footers = [...document.querySelectorAll("footer")];
+      out.footerOutsideMain = footers.length >= 1 && !!main
+        && footers.every(f => !main.contains(f));
       out.overflow = document.documentElement.scrollWidth
         - document.documentElement.clientWidth;
       out.theme = document.documentElement.getAttribute("data-theme");
@@ -1092,6 +1102,8 @@ for (const view of views) {
       && a11y89.selectOutline === "solid/3px" && a11y89.labels
       && a11y89.aria && a11y89.imgsAlt && a11y89.headings
       && a11y89.tapMin >= 44 && a11y89.chatEscape === true
+      && a11y89.logoMarkVisible === true
+      && a11y89.footerOutsideMain === true
       && a11y89.overflow <= 1 && a11y89.theme === view.scheme,
       JSON.stringify(a11y89).slice(0, 380));
     // STORY 65: delete-account request, logged out only. Never submit
