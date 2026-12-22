@@ -37,6 +37,9 @@ def check(root: pathlib.Path) -> list:
              settings.get("color", {}).get("palette", [])}
     if not PALETTE <= slugs:
         findings.append(f"palette missing {sorted(PALETTE - slugs)}")
+    for entry in settings.get("color", {}).get("palette", []):
+        if not str(entry.get("color") or "").strip():
+            findings.append(f"palette {entry.get('slug')} colour empty")
     if settings.get("shadow", {}).get("presets"):
         findings.append("shadow presets forbidden: single home is "
                         "settings.custom shadowCard/shadowRaised")
@@ -61,8 +64,14 @@ def check(root: pathlib.Path) -> list:
             if count != 1:
                 findings.append(
                     f"{tpl.name}: exactly one {slug} part, found {count}")
+    for folder in ("patterns", "parts"):
+        for path in sorted((theme / folder).glob("*")):
+            if path.is_file() and re.search(
+                    r'"slug"\s*:\s*"(?:header|footer)"', path.read_text()):
+                findings.append(
+                    f"{folder}/{path.name}: header/footer part forbidden")
     for path in sorted(theme.rglob("*")):
-        if path.suffix not in {".css", ".html", ".php", ".js", ".svg"}:
+        if path.suffix not in {".css", ".html", ".php", ".js", ".svg", ".json"}:
             continue
         rel = path.relative_to(theme).as_posix()
         if rel == "assets/tokens.css":
@@ -80,6 +89,8 @@ def check(root: pathlib.Path) -> list:
         if rel in ALLOW:
             continue
         body = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+        if path.suffix == ".css" and "\\" in body:
+            findings.append(f"css escape in {rel}")
         for decl in re.findall(r"(?<![\w-])box-shadow\s*:\s*([^;}]+)",
                                body, re.I):
             if decl.strip() not in ("var(--chilly-shadow-card)", "none"):

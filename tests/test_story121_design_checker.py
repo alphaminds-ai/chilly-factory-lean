@@ -32,8 +32,10 @@ class Story121(unittest.TestCase):
             css.write_text(original)
             tokens = root / "wp-content/themes/chilly-vanilla/assets/tokens.css"
             js = root / "wp-content/themes/chilly-vanilla/assets/theme-toggle.js"
-            js.write_text(js.read_text() + "var c='#fff';")
+            js_original = js.read_text()
+            js.write_text(js_original + "var c='#fff';")
             self.assertTrue(design_check.check(root), "js hex")
+            js.write_text(js_original)
             tokens_original = tokens.read_text()
             for bad in (":root{--chilly-shadow-card:0 0 99px red;}",
                         ":root{--chilly-shadow-card:0 0 99px red}",
@@ -42,6 +44,20 @@ class Story121(unittest.TestCase):
                 tokens.write_text(tokens_original + bad)
                 self.assertTrue(design_check.check(root), bad)
             tokens.write_text(tokens_original)
+            css.write_text(original + r".x{color:\72 ed}")
+            self.assertTrue(design_check.check(root), "css escape")
+            css.write_text(original)
+            pat = root / "wp-content/themes/chilly-vanilla/patterns/hero-search.php"
+            pat_original = pat.read_text()
+            pat.write_text(pat_original +
+                           '<!-- wp:template-part {"slug":"header"} /-->')
+            self.assertTrue(design_check.check(root), "pattern header")
+            pat.write_text(pat_original)
+            styles = root / "wp-content/themes/chilly-vanilla/styles"
+            styles.mkdir(exist_ok=True)
+            (styles / "dark.json").write_text('{"styles":{"color":{"background":"#000"}}}')
+            self.assertTrue(design_check.check(root), "styles json hex")
+            (styles / "dark.json").unlink()
             tpl.write_text(tpl.read_text() +
                            '<!-- wp:template-part {"slug": "header"} /-->')
             self.assertTrue(any("exactly one header" in f
