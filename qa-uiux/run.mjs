@@ -369,6 +369,17 @@ for (const view of views) {
       && /USD/.test(cur1.price) && !/AED/.test(cur1.price),
       JSON.stringify({ cur1 }));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
+    const openDrawerIfMobile = async () => {
+      if (view.width > 782) return false;
+      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
+      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(500); return true; }
+      return false;
+    };
+    const closeDrawerIfOpen = async () => {
+      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
+      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(300); }
+    };
+    await openDrawerIfMobile();
     await page.locator(".chilly-language-select:visible").first().selectOption("es");
     await page.waitForTimeout(300);
     // Story 98 (DEF-059): on mobile the navigation is collapsed
@@ -464,7 +475,9 @@ for (const view of views) {
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
+    await openDrawerIfMobile();
     await page.locator(".chilly-theme-toggle:visible").first().click();
+    await closeDrawerIfOpen();
     const flipped = await page.evaluate(() => ({ t: document.documentElement.getAttribute("data-theme"), s: localStorage.getItem("chilly-theme") }));
     await reloadRetry();
     const persisted = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
