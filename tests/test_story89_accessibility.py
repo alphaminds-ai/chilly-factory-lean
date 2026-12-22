@@ -43,10 +43,13 @@ class Story89(unittest.TestCase):
         self.assertNotEqual(mark.group(1).lower(), yellow.lower())
         self.assertNotIn('.chilly-logo-mark{color:#FFD02E}', CSS)
         index = (T / "templates/index.html").read_text()
+        # Story 101 (DEF-062): footer is last; the raw wp:query
+        # product list below the footer is gone.
         self.assertLess(index.index("chilly-lean/why-cta"),
+                        index.index("chilly-lean/questions"))
+        self.assertLess(index.index("chilly-lean/questions"),
                         index.index('"slug":"footer"'))
-        self.assertLess(index.index('"slug":"footer"'),
-                        index.index("<!-- wp:query -->"))
+        self.assertNotIn("<!-- wp:query -->", index)
     def test_heading_order_and_labels(self):
         self.assertNotIn("<h3>", FOOTER)
         self.assertEqual(FOOTER.count("<h2>"), 4)
