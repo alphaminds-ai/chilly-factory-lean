@@ -1352,6 +1352,27 @@ for (const view of views) {
       JSON.stringify({ a: about88.about.headings, e: about88.esim.headings,
         links: about88.esim.links }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-about-esim-88.png` });
+
+    // STORY 105: guides index links only existing guides.
+    r = await go("/guides/");
+    const guides105 = await page.evaluate(() => ({
+      status: 0,
+      text: document.body.innerText.slice(0, 4000),
+      h1: (document.querySelector("[data-guides-index] h1") || {}).innerText || "",
+      links: [...document.querySelectorAll("[data-guides-index] a")].map(a => new URL(a.href).pathname),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    guides105.status = r.status();
+    rec("guides-index-105", view.name,
+      guides105.status === 200 && guides105.h1.trim() === "Guides"
+      && /dry-run/.test(guides105.text) && /takes no payment/.test(guides105.text)
+      && /fine print decides/.test(guides105.text)
+      && JSON.stringify(guides105.links) === JSON.stringify(
+        ["/what-is-esim/","/compatibility/","/install/","/hotspot-guide/","/support/"])
+      && guides105.overflow <= 1 && guides105.theme === view.scheme,
+      JSON.stringify({ status: guides105.status, links: guides105.links,
+        overflow: guides105.overflow, theme: guides105.theme }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-guides-index-105.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,
     // logoMarkVisible, footerOutsideMain, overflow and theme
