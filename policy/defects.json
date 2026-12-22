@@ -363,7 +363,15 @@
    "clause": "separate wp-content/plugins/chilly-chatbot plugin, disabled and dry-run by default, API key and webhook secret in admin settings only never rendered or logged, retrieval from published products/categories/pages/fine print only, honest unknown with no AI call, labelled guided fallback without key, bounded OpenAI-compatible call with citations and same-site links only, nonce consent rate limit and no chat storage, ticket keyword confirmation unless explicit, provider filter and signed webhook hooks with email hook only after provider ticket id plus consented email, no internal ticketing and no plugin email, test2 dry-run preview beside guided widget, deploy uploads chilly-chatbot, QA chatbot-plugin-92 all 4 views",
    "test": "tests/test_story92_chatbot.py",
    "marker": "qa chatbot-plugin-92 widget consent unknown-no-key ticket-confirm dry-run no-external-send overflow theme all 4 views"
+  }  ,
+  {
+   "id": "DEF-054",
+   "name": "QA run 51006809865 accessibility-89 FAIL all 4 views although header and footer logo marks render visible glyph rgb(16, 20, 24) on rgb(255, 208, 46); identical colour pairs read as one mark when deduped, so logoMarkVisible false; metering rows Stories 86-92 missing, hourly cron body absent from repo, first-pass failures repeating known causes",
+   "clause": "accessibility-89 counts logo mark elements (logoMarkCount at least 2, every glyph colour differs from its own non-transparent background, identical pairs count twice, no dedupe, detail not truncated); metering from GitHub issue/pull request/merge/verdict timestamps only with tokens and human minutes unknown; hourly cron body unknown in repo with exact required text recorded, never claimed applied without evidence; first-pass checklist in policy: story ask anchor, ACDSP no HTML, old tests version bump and defect tail, PHPStan, QA detail not truncated, security SSRF visibility consent; plugin split plan documented, no refactor",
+   "test": "tests/test_story93_lean_truth.py",
+   "marker": "qa accessibility-89 logoMarkCount element count identical pairs all 4 views; metrics.csv stories 86-92; watchdog cron unknown"
   }
+
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
  "version": 1
