@@ -419,6 +419,13 @@
    "clause": "staging smoke mirrors Story 101: home popular destinations 1-8 unique with Show all destinations to /destinations/, fetched full list at least 50 unique destinations with status 200, footer last with no product links after it and no home plan grid, every other smoke clause kept; smoke mirror-home popular unique showAll footerLast plus Destinations smoke count unique all views",
    "test": "tests/test_story102_smoke_mirror_repair.py",
    "marker": "smoke mirror-home popularUnique showAll footerLast destinations>=50 unique all views"
+  },
+  {
+   "id": "DEF-064",
+   "name": "Staging deploy 51042804644 smoke failed active tab bg empty after Story 101 declutter removed the home tabs; staging_smoke and the visual baseline still asserted .chilly-tabs .is-active (Story 103)",
+   "clause": "staging smoke and visual gate mirror the current home: zero home tabs, hero search button computed background exactly rgb(16, 20, 24) in smoke and visual-baseline v2 searchBtnBg, mirror-home popular 1-8 unique Show all footerLast planGrid 0 kept, catalogue complete, search pill radius, theme toggle and overflow clauses unchanged; smoke mirror-home tabs=0 plus Computed searchBtnBg all views",
+   "test": "tests/test_story103_smoke_tab_repair.py",
+   "marker": "smoke mirror-home tabs=0 searchBtnBg=rgb(16, 20, 24) visual-gate searchBtnBg all views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

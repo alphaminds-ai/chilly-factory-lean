@@ -11,7 +11,7 @@ def compare(base, actual):
         for k,v in want.items():
             if got.get(k)!=v: errs.append(f"{view}.{k}={got.get(k)!r} want {v!r}")
         c=base.get("common",{})
-        if got.get("tabBg")!=c.get("tabBg"): errs.append(f"{view}.tabBg={got.get('tabBg')!r}")
+        if got.get("searchBtnBg")!=c.get("searchBtnBg"): errs.append(f"{view}.searchBtnBg={got.get('searchBtnBg')!r}")
         if got.get("toggle") is not True: errs.append(f"{view}.toggle missing")
         if (got.get("cardRadius") or 0) < c.get("minCardRadius",0): errs.append(f"{view}.cardRadius {got.get('cardRadius')}")
         if (got.get("wrapRadius") or 0) < c.get("minWrapRadius",0): errs.append(f"{view}.wrapRadius {got.get('wrapRadius')}")
