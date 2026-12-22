@@ -29,7 +29,12 @@ add_action( 'after_setup_theme', 'chilly_vanilla_setup' );
 
 /** Enqueue semantic tokens, components and the toggle script. */
 function chilly_vanilla_assets(): void {
-	$version = (string) wp_get_theme()->get( 'Version' );
+	$version = (string) wp_get_theme()->get( 'Version' ) . '.'
+		. (string) max(
+			(int) filemtime( get_theme_file_path( 'assets/tokens.css' ) ),
+			(int) filemtime( get_theme_file_path( 'assets/components.css' ) ),
+			(int) filemtime( get_theme_file_path( 'assets/theme-toggle.js' ) )
+		);
 	wp_enqueue_style(
 		'chilly-vanilla-tokens',
 		get_theme_file_uri( 'assets/tokens.css' ),
