@@ -304,3 +304,9 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-header { flex-wrap: nowrap; }
   .chilly-header .wp-block-navigation { flex-wrap: nowrap; }
 }
+.chilly-drawer-controls .chilly-drawer-get { display: none; }
+.chilly-drawer-controls.is-in-drawer .chilly-drawer-get { display: inline-flex; }
+@media (max-width: 1024px) {
+  .chilly-header nav a { white-space: nowrap; }
+  .chilly-language-select { max-width: 92px; }
+}
