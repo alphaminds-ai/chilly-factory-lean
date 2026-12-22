@@ -17,9 +17,21 @@ def check(root, policy):
     workflow = (root / ".github/workflows/qa-uiux.yml").read_text()
     if "upload-artifact" not in workflow or "qa-uiux-screenshots" not in workflow:
         errs.append("screenshot artifact upload missing")
-    for view in ("mobile-light", "mobile-dark", "desktop-light", "desktop-dark"):
+    for view in ("mobile-light", "mobile-dark", "tablet-light", "tablet-dark", "desktop-light", "desktop-dark"):
         if view not in qa:
             errs.append(f"view missing: {view}")
+    css = (root / "wp-content/themes/chilly-lean/style.css").read_text()
+    for tok in ("--bg-canvas", "--bg-surface", "--border-default", "--fg-primary", "--accent-primary", "--radius-ui-card", "--elevation-card"):
+        if tok not in css:
+            errs.append(f"semantic token missing: {tok}")
+    import re
+    for line in css.splitlines():
+        if "--chilly" in line and (":root" in line or "color-scheme" in line):
+            continue
+        if re.search(r"#[0-9A-Fa-f]{3,8}\b", line) and "--" not in line.split("#")[0][-30:]:
+            # token definition lines are allowed; component hex is not
+            if not re.search(r"--[a-z-]+\s*:", line):
+                errs.append(f"hardcoded color outside tokens: {line.strip()[:80]}")
     return errs
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parents[2]

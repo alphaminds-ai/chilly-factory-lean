@@ -17,6 +17,8 @@ const views = [
   { name: "desktop-dark", width: 1440, height: 900, scheme: "dark" },
   { name: "mobile-light", width: 390, height: 844, scheme: "light" },
   { name: "mobile-dark", width: 390, height: 844, scheme: "dark" },
+  { name: "tablet-light", width: 834, height: 1112, scheme: "light" },
+  { name: "tablet-dark", width: 834, height: 1112, scheme: "dark" },
 ];
 // Story 69: retry transient 429/5xx/timeout navigation only, bounded
 // backoff; assertions never retry, console errors no exceptions.
@@ -1508,15 +1510,21 @@ for (const view of views) {
         return btns.every(b => prices.every(p => { const br = b.getBoundingClientRect(), pr = p.getBoundingClientRect();
           return br.bottom < pr.top || br.top > pr.bottom || br.right < pr.left || br.left > pr.right; })); })(),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      theme: document.documentElement.getAttribute("data-theme") }));
+      theme: document.documentElement.getAttribute("data-theme"),
+      footerDup: (() => { const t=[...document.querySelectorAll("footer a")].map(a=>a.innerText.trim()).filter(Boolean);
+        return t.filter((v,i)=>t.indexOf(v)!==i); })(),
+      floatOverlap: (() => { const a=document.querySelector(".chilly-chat-btn,.chilly-ask-btn");
+        const h=[...document.querySelectorAll("button,a")].find(e=>e.innerText.trim()==="Help");
+        if(!a||!h) return true; const x=a.getBoundingClientRect(),y=h.getBoundingClientRect();
+        return x.left<y.right&&x.right>y.left&&x.top<y.bottom&&x.bottom>y.top; })() }));
     rec("plan-cards-110", view.name,
       plan110.status === 200
       && ["all","unlimited","fixed"].every(f => plan110.visible[f] === plan110.counts[f]
         && plan110[f].priceInside && plan110[f].detailsInside)
       && !misc110.debugVisible && misc110.cartLinks === 1 && misc110.footerEven && misc110.askHelpClear
-      && misc110.overflow <= 1 && misc110.theme === view.scheme,
+      && misc110.overflow <= 1 && misc110.theme === view.scheme && misc110.footerDup.length===0 && !misc110.floatOverlap,
       JSON.stringify({ counts: plan110.counts, visible: plan110.visible,
-        debug: misc110.debugVisible, carts: misc110.cartLinks }).slice(0, 380));
+        debug: misc110.debugVisible, carts: misc110.cartLinks, footerDup: misc110.footerDup, floatOverlap: misc110.floatOverlap }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-plan-cards-110.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,

@@ -10,7 +10,7 @@ spec=importlib.util.spec_from_file_location("acdsp",R/"scripts/factory/acdsp_vis
 gate=importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
 class Story110(unittest.TestCase):
     def test_plan_card_grid(self):
-        self.assertIn(".chilly-plan-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto",CSS)
+        self.assertIn(".chilly-plan-row{background:var(--bg-surface);color:var(--fg-primary);display:grid;grid-template-columns:auto minmax(0,1fr) auto",CSS)
         self.assertIn(".chilly-plan-price-wrap{align-self:start",CSS)
     def test_debug_and_duplicates_gone(self):
         self.assertIn('class="v2-hello" data-v2-hello="1" hidden',PLUGIN)
@@ -26,4 +26,10 @@ class Story110(unittest.TestCase):
         self.assertTrue(gate.check(R,bad))
         bad2=dict(POLICY); bad2["screenshot_artifact"]=False
         self.assertTrue(gate.check(R,bad2))
+    def test_semantic_tokens_and_tablet(self):
+        for tok in ("--bg-canvas","--bg-surface","--border-default","--fg-primary","--accent-primary","--radius-ui-card","--elevation-card"):
+            self.assertIn(tok,CSS)
+        self.assertIn("tablet-light",QA); self.assertIn("tablet-dark",QA)
+        self.assertIn("misc110.cartLinks === 1",QA)
+        self.assertIn("footerDup",QA); self.assertIn("floatOverlap",QA)
 if __name__=="__main__": unittest.main()
