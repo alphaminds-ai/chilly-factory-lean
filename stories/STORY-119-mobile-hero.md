@@ -23,6 +23,8 @@ test2 in light and dark mode, without weakening the smoke?
 | ensures-1 | qa:smoke mobile hero height |
 ## Ask Check Decide Save Pick
 Gates: policy/gates.json, all 12 gates apply to Story 119.
+Story ask: does Story 119 fit the vanilla mobile hero within
+560 pixels on test2, at exact head?
 - ASK: each gate names its question, who is asked, Story 119, head.
 - CHECK: CI, reviewer, security, screenshot QA, deploy and smoke evidence exact head; unknown stays unknown.
 - DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json; green auto-approve unchanged.
