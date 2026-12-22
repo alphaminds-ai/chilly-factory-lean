@@ -43,7 +43,9 @@ class Story98(unittest.TestCase):
                        ".wc-block-mini-cart{order:6;",
                        ".chilly-theme-toggle{order:7;"):
             self.assertIn(needle, MOBILE)
-        self.assertNotIn("display:none", MOBILE)
+        # Story 110: only the duplicate mini-cart may be hidden.
+        self.assertEqual(MOBILE.count("display:none"), 1)
+        self.assertIn(".wc-block-mini-cart{display:none!important}", MOBILE)
     def test_menu_button_accessible_tap_target(self):
         # Native WordPress button, aria-label kept by WordPress;
         # CSS only gives it a 44px target inside the mobile query.
@@ -97,9 +99,9 @@ class Story98(unittest.TestCase):
         self.assertIn("headerHeight:", QA)
         self.assertIn("JSON.stringify(dd).slice(0,600)", QA)
     def test_theme_version_bumped_old_tests_moved(self):
-        self.assertIn("Version: 2.7.0", CSS)
-        self.assertIn('self.assertIn("Version: 2.7.0", CSS)', OLD94)
-        self.assertIn('"Version: 2.7.0"', OLD96)
+        self.assertIn("Version: 2.8.0", CSS)
+        self.assertIn('self.assertIn("Version: 2.8.0", CSS)', OLD94)
+        self.assertIn('"Version: 2.8.0"', OLD96)
         self.assertNotIn("2.4.1", OLD94)
         self.assertNotIn("2.4.1", OLD96)
         self.assertIn("Story ask: does Story 98", STORY)

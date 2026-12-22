@@ -468,6 +468,13 @@
    "clause": "hero-card dark token #1C2531 both dark blocks matching card surface, smoke exact colours kept; smoke cardBg all views",
    "test": "tests/test_story109_hero_dark.py",
    "marker": "smoke cardBg rgb(28, 37, 49) dark all views"
+  },
+  {
+   "id": "DEF-071",
+   "name": "Sohail India dark: toggle confusion, nested giant yellow plan card, price and details detached, duplicate Cart, footer uneven, Hello Factory V2 debug visible, Ask Help overlap (Story 110)",
+   "clause": "one plan card grid radio name-details price attached, selected clear, debug hidden, one Cart, footer even, Ask Check Decide Save Pick visual gate policy script CI screenshot artifact deliberate bad fixture blocks; QA plan-cards-110 toggle counts visible price details debug carts overflow theme all 4 views",
+   "test": "tests/test_story110_india_visual.py",
+   "marker": "qa plan-cards-110 counts visible priceInside detailsInside debug carts all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
