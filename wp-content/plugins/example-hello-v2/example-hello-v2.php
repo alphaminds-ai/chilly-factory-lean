@@ -2795,13 +2795,13 @@ function chilly_locale_controls(): string {
 	$config = chilly_locale_config();
 	$lang = '<label class="chilly-locale-label"><span class="screen-reader-text">Language</span>'
 		. '<select class="chilly-language-select" aria-label="Language">';
-	foreach ( (array) ( $config['languages'] ?? array() ) as $code => $name ) {
+	foreach ( $config['languages'] as $code => $name ) {
 		$lang .= '<option value="' . esc_attr( (string) $code ) . '">' . esc_html( (string) $name ) . '</option>';
 	}
 	$lang .= '</select></label>';
 	$cur = '<label class="chilly-locale-label"><span class="screen-reader-text">Currency</span>'
 		. '<select class="chilly-currency-select" aria-label="Currency">';
-	foreach ( (array) ( $config['currencies'] ?? array() ) as $code => $verified ) {
+	foreach ( $config['currencies'] as $code => $verified ) {
 		$cur .= '<option value="' . esc_attr( (string) $code ) . '"'
 			. ( $verified ? '' : ' disabled title="Verified prices in this currency are not available yet"' )
 			. '>' . esc_html( (string) $code . ( $verified ? '' : ' (soon)' ) ) . '</option>';
