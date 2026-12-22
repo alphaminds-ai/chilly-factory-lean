@@ -814,6 +814,15 @@ for (const view of views) {
     rec("support-ops-locked", view.name,
       adminLocked(supportOps, ["data-support-ops", /name\s*=\s*["']ticket_id["']/, "Support ticket:", "Contact:"]),
       `status=${supportOps.status} location=${supportOps.location.slice(0, 120)} bytes=${supportOps.body.length}`);
+    // STORY 76: backup readiness is admin-only. Logged out, fetch
+    // the admin URL with redirects off (DEF-038 pattern): redirect
+    // to same-origin /wp-login.php only, no readiness marker, no
+    // manifest, no last-backup line; bare 403 or 200 never passes.
+    // Never navigates, logs in, downloads or restores.
+    const backupReadiness = await adminLockedFetch("/wp-admin/admin.php?page=chilly-backup-readiness");
+    rec("backup-readiness-locked", view.name,
+      adminLocked(backupReadiness, ["data-backup-readiness", "data-backup-manifest", "data-last-backup", "Last backup:"]),
+      `status=${backupReadiness.status} location=${backupReadiness.location.slice(0, 120)} bytes=${backupReadiness.body.length}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
