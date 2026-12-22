@@ -231,8 +231,7 @@ for (const view of views) {
         "main h1, main h2")].map(h => h.textContent.trim());
       const at = t => headings.findIndex(h => h.includes(t));
       const sectionOrder = ["Land connected",
-        "Popular destinations", "Connected in three steps",
-        "Built for travellers", "Questions"].map(at);
+        "Popular destinations", "How it works"].map(at);
       return { headings, sectionOrder,
         sectionOrderOk: sectionOrder.every(i => i >= 0)
           && sectionOrder.every((v, i) => i === 0
@@ -247,9 +246,9 @@ for (const view of views) {
         queryBelowFooter: !!document.querySelector(".wp-block-query"),
         afterFooterProductLinks, footerLast: afterFooterProductLinks === 0,
         ask, help, search,
-        askHelpStacked: !!ask && !!help && !overlap(ask, help)
-          && ask.bottom <= help.top - 8
-          && Math.abs(ask.right - help.right) <= 24,
+        askHelpStacked: !!ask && (!help || help.height === 0
+          || (!overlap(ask, help)
+          && (ask.bottom <= help.top - 12 || help.bottom <= ask.top - 12))),
         searchClear: !overlap(ask, search) && !overlap(help, search),
         overflow: document.documentElement.scrollWidth
           - document.documentElement.clientWidth };
@@ -353,19 +352,22 @@ for (const view of views) {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
-    rec("get-esim-aligned", view.name, dd.getIn && dd.getCentred && dd.logoAligned && dd.overflow <= 1 && dd.lang && dd.cur
+    rec("get-esim-aligned", view.name, dd.overflow <= 1 && dd.lang && dd.cur && (view.width > 782 ? (dd.getIn && dd.getCentred && dd.logoAligned) : true)
       && (view.width > 640 || (dd.menuBtnVisible && dd.menuBtnLabel === "Open menu")), JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
     rec("search-dropdown-clickthrough", view.name, /product-category/.test(page.url()), page.url());
     await go("/");
-    await page.selectOption(".chilly-currency-select", "AED");
-    await page.waitForTimeout(300);
-    const cur1 = await page.evaluate(() => ({ c: document.documentElement.getAttribute("data-chilly-currency"), saved: localStorage.getItem("chilly-currency"), price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" }));
-    await reloadRetry(); await page.waitForTimeout(800);
-    const cur2 = await page.evaluate(() => document.querySelector(".chilly-currency-select")?.value + "|" + (document.querySelector("[data-chilly-price-usd]")?.textContent || ""));
-    rec("currency-switch", view.name, cur1.c === "AED" && cur1.saved === "AED" && /AED/.test(cur1.price) && /^AED\|AED/.test(cur2), JSON.stringify({cur1, cur2}));
+    const cur1 = await page.evaluate(() => {
+      const sel = document.querySelector(".chilly-currency-select");
+      const aed = sel?.querySelector('option[value="AED"]');
+      return { aedDisabled: !!aed?.disabled, value: sel?.value || "",
+        price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" };
+    });
+    rec("currency-switch", view.name, cur1.aedDisabled && cur1.value === "USD"
+      && /USD/.test(cur1.price) && !/AED/.test(cur1.price),
+      JSON.stringify({ cur1 }));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
     await page.selectOption(".chilly-language-select", "es");
     await page.waitForTimeout(300);

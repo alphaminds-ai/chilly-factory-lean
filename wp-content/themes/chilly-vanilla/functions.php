@@ -75,6 +75,13 @@ function chilly_vanilla_assets(): void {
 			'in_footer' => true,
 		)
 	);
+	wp_enqueue_script(
+		'chilly-vanilla-locale',
+		get_theme_file_uri( 'assets/locale.js' ),
+		array(),
+		$version( 'assets/locale.js' ),
+		true
+	);
 }
 add_action( 'wp_enqueue_scripts', 'chilly_vanilla_assets', 20 );
 

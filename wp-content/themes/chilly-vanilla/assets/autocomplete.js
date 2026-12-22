@@ -32,7 +32,7 @@
         meta.className = "chilly-autocomplete-meta";
         meta.textContent = item.plans + " plans · from USD " +
           Number(item.min_price).toFixed(2);
-        li.appendChild(name); li.appendChild(meta);
+        var link = document.createElement("a"); link.className = "chilly-search-link"; link.href = item.url; link.appendChild(name); li.appendChild(link); li.appendChild(meta);
         li.addEventListener("mousedown", function (event) {
           event.preventDefault(); location.href = item.url;
         });
