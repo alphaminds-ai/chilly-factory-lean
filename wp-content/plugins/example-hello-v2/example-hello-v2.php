@@ -1619,6 +1619,12 @@ function chilly_structured_data(): void {
 				'target' => home_url( '/?s={search_term_string}&post_type=product' ),
 				'query-input' => 'required name=search_term_string' ) );
 	}
+	if ( is_singular( 'product' ) ) {
+		$product = wc_get_product( get_the_ID() );
+		if ( $product instanceof WC_Product ) {
+			$graph[] = chilly_product_schema( $product );
+		}
+	}
 	$term = get_queried_object();
 	if ( is_tax( 'product_cat' ) && $term instanceof WP_Term ) {
 		$term_url = get_term_link( $term );
@@ -2832,6 +2838,21 @@ function chilly_vanilla_purchase_assets(): void {
 	);
 }
 add_action( 'wp_enqueue_scripts', 'chilly_vanilla_purchase_assets' );
+
+/** Guided help script, vanilla theme only (lean theme has its own). */
+function chilly_vanilla_guided_help_assets(): void {
+	if ( 'chilly-vanilla' !== get_stylesheet() ) {
+		return;
+	}
+	wp_enqueue_script(
+		'chilly-guided-help',
+		plugins_url( 'assets/guided-help.js', __FILE__ ),
+		array(),
+		'1.0.0',
+		array( 'strategy' => 'defer', 'in_footer' => true )
+	);
+}
+add_action( 'wp_enqueue_scripts', 'chilly_vanilla_guided_help_assets' );
 
 /**
  * Dry-run cart and checkout panels, vanilla theme only. The cart

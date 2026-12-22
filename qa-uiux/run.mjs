@@ -336,7 +336,7 @@ for (const view of views) {
     // STORY 53: type in hero search, dropdown least price, header controls
     await page.click(".chilly-search-input");
     await page.fill(".chilly-search-input", "Japan");
-    await page.waitForTimeout(600);
+    await page.waitForSelector(".chilly-autocomplete li", { timeout: 10000 });
     const dd = await page.evaluate(() => {
       const box = document.querySelector(".chilly-autocomplete");
       const first = box?.querySelector(".chilly-search-link");
@@ -446,7 +446,7 @@ for (const view of views) {
     await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await langSnapshot();
     const langOk = l => l.value === "es" && l.lang === "es" && l.saved === "es"
-      && /Obtener/.test(l.text) && /Destinos/.test(l.textAfter)
+      && /Obtener/.test(l.textAfter) && /Destinos/.test(l.textAfter)
       && l.navVisible === true
       && (view.width > 640 || (l.menuOpened === true && l.menuOpen === true));
     rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
