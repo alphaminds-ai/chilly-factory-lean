@@ -2439,6 +2439,13 @@ function chilly_vanilla_country_code( string $name, string $slug ): string {
 		'united states' => 'US',
 		'south korea'   => 'KR',
 		'north korea'   => 'KP',
+		'bonaire' => 'BQ', 'brunei darussalam' => 'BN',
+		'china mainland' => 'CN', 'cote d ivoire' => 'CI',
+		'curacao' => 'CW', 'democratic republic of the congo' => 'CD',
+		'french saint martin' => 'MF', 'hong kong china' => 'HK',
+		'macao china' => 'MO', 'republic of the congo' => 'CG',
+		'saint barthelemy' => 'BL', 'united kingdom' => 'GB',
+		'vatican city' => 'VA',
 	);
 	if ( isset( $aliases[ $wanted ] ) && isset( $countries[ $aliases[ $wanted ] ] ) ) {
 		return $aliases[ $wanted ];
@@ -2799,14 +2806,14 @@ function chilly_locale_config(): array {
 }
 function chilly_locale_controls(): string {
 	$config = chilly_locale_config();
-	$lang = '<label class="chilly-locale-label"><span class="screen-reader-text">Language</span>'
-		. '<select class="chilly-language-select" aria-label="Language">';
+	$lang = '<label class="chilly-locale-label" for="chilly-language"><span class="screen-reader-text">Language</span>'
+		. '<select id="chilly-language" class="chilly-language-select" aria-label="Language">';
 	foreach ( $config['languages'] as $code => $name ) {
 		$lang .= '<option value="' . esc_attr( (string) $code ) . '">' . esc_html( (string) $name ) . '</option>';
 	}
 	$lang .= '</select></label>';
-	$cur = '<label class="chilly-locale-label"><span class="screen-reader-text">Currency</span>'
-		. '<select class="chilly-currency-select" aria-label="Currency">';
+	$cur = '<label class="chilly-locale-label" for="chilly-currency"><span class="screen-reader-text">Currency</span>'
+		. '<select id="chilly-currency" class="chilly-currency-select" aria-label="Currency">';
 	foreach ( $config['currencies'] as $code => $verified ) {
 		$cur .= '<option value="' . esc_attr( (string) $code ) . '"'
 			. ( $verified ? '' : ' disabled title="Verified prices in this currency are not available yet"' )
