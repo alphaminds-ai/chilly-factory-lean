@@ -215,14 +215,29 @@ for (const view of views) {
       const first = box?.querySelector(".chilly-search-link");
       const get = document.querySelector(".chilly-get-esim")?.getBoundingClientRect();
       const header = document.querySelector(".chilly-header")?.getBoundingClientRect();
+      const logo = document.querySelector(".chilly-header .chilly-logo")?.getBoundingClientRect();
+      const menuBtn = document.querySelector(".chilly-header .wp-block-navigation__responsive-container-open");
+      const menuRect = menuBtn?.getBoundingClientRect();
       return { visible: !!box && !box.hidden, text: box?.innerText || "", href: first?.getAttribute("href") || "",
         lang: !!document.querySelector(".chilly-language-select"), cur: !!document.querySelector(".chilly-currency-select"),
         getIn: !!get && get.left >= 0 && get.right <= innerWidth && get.height >= 44,
         getCentred: !!get && !!header && Math.abs((get.top + get.height / 2) - (header.top + 36)) < 24,
+        // Story 98 (DEF-059): Get eSIM must sit on the logo line,
+        // not merely inside the header; rects recorded so a
+        // failure names the offset instead of only false.
+        logoAligned: !!get && !!logo
+          && Math.abs((get.top + get.height / 2) - (logo.top + logo.height / 2)) <= 6,
+        getCentre: get ? Math.round(get.top + get.height / 2) : null,
+        logoCentre: logo ? Math.round(logo.top + logo.height / 2) : null,
+        headerTop: header ? Math.round(header.top) : null,
+        headerHeight: header ? Math.round(header.height) : null,
+        menuBtnVisible: !!menuRect && menuRect.width >= 44 && menuRect.height >= 44,
+        menuBtnLabel: menuBtn?.getAttribute("aria-label") || "",
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
-    rec("get-esim-aligned", view.name, dd.getIn && dd.getCentred && dd.overflow <= 1 && dd.lang && dd.cur, JSON.stringify(dd).slice(0,300));
+    rec("get-esim-aligned", view.name, dd.getIn && dd.getCentred && dd.logoAligned && dd.overflow <= 1 && dd.lang && dd.cur
+      && (view.width > 640 || (dd.menuBtnVisible && dd.menuBtnLabel === "Open menu")), JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
@@ -237,10 +252,63 @@ for (const view of views) {
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
     await page.selectOption(".chilly-language-select", "es");
     await page.waitForTimeout(300);
-    const lang1 = await page.evaluate(() => ({ lang: document.documentElement.lang, saved: localStorage.getItem("chilly-language"), text: document.querySelector(".chilly-header")?.innerText || "" }));
+    // Story 98 (DEF-059): on mobile the navigation is collapsed
+    // behind the WordPress "Open menu" button, so Destinos is
+    // translated but not visible until a user opens the menu.
+    // QA must open it the way a user does and require the nav
+    // label visibly rendered; Obtener alone never passes, and
+    // hidden innerText never counts as seen.
+    const langSnapshot = async () => {
+      const before = await page.evaluate(() => ({
+        value: document.querySelector(".chilly-language-select")?.value || "",
+        lang: document.documentElement.lang,
+        saved: localStorage.getItem("chilly-language"),
+        text: document.querySelector(".chilly-header")?.innerText || "" }));
+      let menuOpened = false;
+      const openBtn = page.locator(
+        ".chilly-header .wp-block-navigation__responsive-container-open");
+      if (await openBtn.isVisible().catch(() => false)) {
+        await openBtn.click();
+        await page.waitForTimeout(500);
+        menuOpened = true;
+      }
+      const after = await page.evaluate(() => {
+        const label = [...document.querySelectorAll(
+          ".chilly-header .wp-block-navigation-item__label")]
+          .find(e => /Destinos/.test(e.textContent || ""));
+        const r = label?.getBoundingClientRect();
+        const cs = label ? getComputedStyle(label) : null;
+        return { text: document.querySelector(".chilly-header")?.innerText || "",
+          navVisible: !!r && r.width > 0 && r.height > 0
+            && r.bottom > 0 && r.top < innerHeight
+            && cs.display !== "none" && cs.visibility !== "hidden",
+          menuOpen: !!document.querySelector(
+            ".chilly-header .wp-block-navigation__responsive-container.is-menu-open, "
+            + ".chilly-header .wp-block-navigation__responsive-container.has-modal-open") };
+      });
+      if (menuOpened) {
+        const closeBtn = page.locator(
+          ".chilly-header .wp-block-navigation__responsive-container-close");
+        if (await closeBtn.isVisible().catch(() => false)) {
+          await closeBtn.click();
+          await page.waitForTimeout(300);
+        }
+      }
+      return { ...before, menuOpened, navVisible: after.navVisible,
+        menuOpen: after.menuOpen, textAfter: after.text };
+    };
+    const lang1 = await langSnapshot();
     await reloadRetry(); await page.waitForTimeout(800);
-    const lang2 = await page.evaluate(() => document.querySelector(".chilly-language-select")?.value + "|" + document.documentElement.lang + "|" + (document.querySelector(".chilly-header")?.innerText || ""));
-    rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos/.test(lang1.text) && /Obtener/.test(lang1.text) && /^es\|es\|/.test(lang2) && /Destinos/.test(lang2) && /Obtener/.test(lang2), JSON.stringify({lang1, lang2}).slice(0,300));
+    const lang2 = await langSnapshot();
+    const langOk = l => l.value === "es" && l.lang === "es" && l.saved === "es"
+      && /Obtener/.test(l.text) && /Destinos/.test(l.textAfter)
+      && l.navVisible === true
+      && (view.width > 640 || (l.menuOpened === true && l.menuOpen === true));
+    rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
+      JSON.stringify({ lang1: { ...lang1, text: lang1.text.slice(0, 160),
+        textAfter: lang1.textAfter.slice(0, 160) },
+        lang2: { ...lang2, text: lang2.text.slice(0, 160),
+        textAfter: lang2.textAfter.slice(0, 160) } }).slice(0, 1000));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
