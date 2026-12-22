@@ -236,7 +236,13 @@ function chilly_lean_fine_print( int $product_id, bool $plain = false ): string 
 		'_chilly_activation' => __( 'Activation', 'chilly-lean' ),
 	) as $key => $name ) {
 		$val = get_post_meta( $product_id, $key, true );
-		$val = is_string( $val ) && '' !== trim( $val ) ? $val : __( 'not provided by supplier', 'chilly-lean' );
+		$val = is_string( $val ) && '' !== trim( $val ) ? trim( $val ) : __( 'not provided by supplier', 'chilly-lean' );
+		// Story 85 (DEF-046): supplier values may repeat the label
+		// ("Fair use: 512 Kbps"); strip one duplicate prefix.
+		if ( 0 === stripos( $val, $name . ':' ) ) {
+			$stripped = trim( substr( $val, strlen( $name ) + 1 ) );
+			$val      = '' !== $stripped ? $stripped : __( 'not provided by supplier', 'chilly-lean' );
+		}
 		$parts[] = $plain ? $name . ': ' . $val
 			: '<span class="chilly-fine-item"><strong>' . esc_html( $name ) . ':</strong> ' . esc_html( $val ) . '</span>';
 	}
@@ -506,7 +512,9 @@ function chilly_lean_cart_checkout_panel( string $content ): string {
 			. esc_html__( 'Pay (dry-run disabled)', 'chilly-lean' ) . '</button></p>'
 			. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment is taken, no eSIM is provisioned and no order is created.', 'chilly-lean' ) . '</p>';
 	}
-	return $panel . '</section>' . $content;
+	// Story 85 (DEF-046): one cart/checkout panel only; the Woo
+	// empty-cart block below duplicated it on the same page.
+	return $panel . '</section>';
 }
 add_filter( 'the_content', 'chilly_lean_cart_checkout_panel' );
 /** Let the dry-run checkout summary render even though the Woo cart is empty. */

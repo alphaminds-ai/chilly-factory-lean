@@ -913,6 +913,24 @@ for (const view of views) {
       defaultProbes.every(p => p.status === 404)
       && !/Hello world!|Sample Page/.test(defaultProbes.map(p => p.body).join(" ")),
       `statuses=${defaultProbes.map(p => p.status).join(",")}`);
+    // STORY 85: screenshot defects - eyebrow contrast, duplicate
+    // fine-print labels, duplicate cart empty block.
+    r = await go("/");
+    const eyebrow = await page.evaluate(() => {
+      const el = document.querySelector(".chilly-eyebrow");
+      return el ? getComputedStyle(el).color : "missing";
+    });
+    r = await go("/product-category/afghanistan/");
+    const fineText = await page.evaluate(() =>
+      document.querySelector(".chilly-plan-fine")?.innerText || "");
+    r = await go("/cart/");
+    const cartText = await page.evaluate(() => document.body.innerText);
+    rec("visual-defects-85", view.name,
+      eyebrow === "rgb(255, 208, 46)"
+      && !/Fair use: Fair use|Network: Network/.test(fineText)
+      && (cartText.match(/Your cart is empty/g) || []).length <= 1
+      && !/New in store/.test(cartText),
+      `eyebrow=${eyebrow} fine=${fineText.slice(0, 120)}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
