@@ -69,11 +69,20 @@ class Story96(unittest.TestCase):
         # QA language-switch requires a nav translation AND the
         # Get eSIM button translation, not either/or, both before
         # and after reload; Obtener alone must not pass it.
+        # Story 98 (reviewer FAIL 7945998352): langSnapshot/langOk
+        # rewrite opens the collapsed mobile menu, so Destinos is
+        # required in the after-open text with the nav visibly
+        # rendered, and langOk must pass both snapshots.
         self.assertIn(
-            "/Destinos/.test(lang1.text) && "
-            "/Obtener/.test(lang1.text)", QA)
+            "/Obtener/.test(l.text) && "
+            "/Destinos/.test(l.textAfter)", QA)
+        self.assertIn("/Destinos/.test(l.textAfter)", QA)
+        self.assertIn("/Obtener/.test(l.text)", QA)
+        self.assertIn("l.navVisible === true", QA)
         self.assertIn(
-            "/Destinos/.test(lang2) && /Obtener/.test(lang2)", QA)
+            "(view.width > 640 || (l.menuOpened === true && "
+            "l.menuOpen === true))", QA)
+        self.assertIn("langOk(lang1) && langOk(lang2)", QA)
         self.assertNotIn("/Destinos|Obtener/", QA)
     def test_qa_counts_header_and_footer_marks(self):
         self.assertIn("out.logoMarkCount = marks.length", QA)
