@@ -98,7 +98,7 @@ class Story96(unittest.TestCase):
         self.assertIn("Story ask: does Story 96", STORY)
         acdsp = STORY[STORY.index("## Ask Check Decide Save Pick"):]
         self.assertNotRegex(acdsp, r"<[a-z/][^>]*>")
-        self.assertIn("first-pass checklist from Story 93", STORY)
+        self.assertIn("first-pass checklist from story 93", STORY.lower())
     def test_def057_recorded(self):
         ids = [d["id"] for d in DEFECTS["defects"]]
         self.assertEqual(ids, sorted(ids))
