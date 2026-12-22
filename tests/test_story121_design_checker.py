@@ -26,10 +26,14 @@ class Story121(unittest.TestCase):
             tpl = root / "wp-content/themes/chilly-vanilla/templates/page.html"
             css.write_text(original)
             tokens = root / "wp-content/themes/chilly-vanilla/assets/tokens.css"
-            tokens.write_text(tokens.read_text() +
-                              ":root{--chilly-shadow-card:0 0 99px red;}")
-            self.assertTrue(any("shadow second home" in f
-                                for f in design_check.check(root)))
+            tokens_original = tokens.read_text()
+            for bad in (":root{--chilly-shadow-card:0 0 99px red;}",
+                        ":root{--chilly-shadow-card:0 0 99px red}",
+                        ":root{--chilly-shadow-card /*c*/:0 0 99px red;}",
+                        ".x{box-shadow:0 0 99px red;}"):
+                tokens.write_text(tokens_original + bad)
+                self.assertTrue(design_check.check(root), bad)
+            tokens.write_text(tokens_original)
             tpl.write_text(tpl.read_text() +
                            '<!-- wp:template-part {"slug": "header"} /-->')
             self.assertTrue(any("exactly one header" in f

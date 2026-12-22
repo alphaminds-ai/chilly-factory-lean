@@ -65,13 +65,16 @@ def check(root: pathlib.Path) -> list:
             continue
         rel = path.relative_to(theme).as_posix()
         if rel == "assets/tokens.css":
-            for decl in re.findall(r"--[\w-]*shadow[\w-]*\s*:\s*([^;]+);",
-                                   path.read_text()):
+            body = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+            for decl in re.findall(
+                    r"--[\w-]*shadow[\w-]*\s*:\s*([^;}]+)[;}]", body):
                 if not re.fullmatch(
-                        r"var\(--wp--custom--shadow-(?:card|raised)\)",
+                        r"var\(\s*--wp--custom--shadow-(?:card|raised)\s*\)",
                         decl.strip()):
                     findings.append(
                         f"shadow second home in {rel}: {decl.strip()}")
+            if re.search(r"(?<![\w-])box-shadow\s*:", body):
+                findings.append(f"direct box-shadow in {rel}")
             continue
         if rel in ALLOW:
             continue
