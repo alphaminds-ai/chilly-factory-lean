@@ -620,7 +620,8 @@ function chilly_lean_cookies_page(): void {
 		. esc_html__( 'Cookies', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
 	wp_head();
 	echo '</head><body>' . $header;
-	echo '<main class="chilly-section">' . chilly_lean_cookies() . '</main>';
+	$legal = function_exists( 'chilly_legal_version_line' ) ? chilly_legal_version_line( 'unknown' ) : '';
+	echo '<main class="chilly-section">' . chilly_lean_cookies() . $legal . '</main>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in chilly_legal_version_line.
 	echo $footer;
 	wp_footer();
 	echo '</body></html>';

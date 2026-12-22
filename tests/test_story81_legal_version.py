@@ -6,6 +6,7 @@ QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-81-legal-version.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
 BLOCK = P.split("Story 81 (DEF-042): legal pages")[1]
+THEME = (R / "wp-content/themes/chilly-lean/functions.php").read_text()
 
 class Story81(unittest.TestCase):
     def test_legal_pages_show_version_and_date(self):
@@ -20,6 +21,11 @@ class Story81(unittest.TestCase):
         self.assertIn("add_filter( 'do_shortcode_tag', 'chilly_legal_version_cookies', 20, 2 )", BLOCK)
         self.assertIn("chilly_legal_version_line( 'unknown' )", BLOCK)
         self.assertIn("'chilly_cookies' !== $tag", BLOCK)
+        # Real /cookies/ route: theme template_redirect calls the
+        # renderer directly, so the line must emit there too.
+        route = THEME.split("function chilly_lean_cookies_page")[1].split("add_action( 'template_redirect', 'chilly_lean_cookies_page' )")[0]
+        self.assertIn("chilly_legal_version_line( 'unknown' )", route)
+        self.assertIn("chilly_lean_cookies() . $legal", route)
     def test_malformed_date_unknown_once_only(self):
         self.assertIn(r"preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw ) ? $raw : 'unknown'", BLOCK)
         self.assertIn("str_contains( $content, 'data-legal-version' )", BLOCK)
