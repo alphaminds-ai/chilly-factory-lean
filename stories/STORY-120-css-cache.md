@@ -8,8 +8,8 @@ and security PASS on the exact head. Dry-run ON, live parked,
 test2 only.
 Ask: does the vanilla mobile hero fit within 560 pixels on
 test2 in light and dark mode, without weakening the smoke?
-- requires-1: mobile hero and hero card padding reduced in
-  chilly-vanilla components.css only; smoke limit unchanged.
+- requires-1: asset enqueue version includes filemtime of
+  tokens, components and toggle files; smoke limit unchanged.
 - ensures-1: post-merge smoke passes mobile light and dark;
   QA screenshots home, destinations and India plans pass in
   mobile, tablet and desktop, light and dark.
