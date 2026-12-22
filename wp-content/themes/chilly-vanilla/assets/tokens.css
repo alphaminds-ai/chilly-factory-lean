@@ -14,7 +14,7 @@ html[data-theme="light"] {
   --chilly-accent-ink: #101418;
   --chilly-radius-card: 24px;
   --chilly-radius-control: 999px;
-  --chilly-shadow-card: 0 12px 32px rgba(16, 20, 24, 0.10);
+  --chilly-shadow-card: var(--wp--custom--shadow-card);
   --chilly-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 html[data-theme="dark"] {
@@ -27,5 +27,5 @@ html[data-theme="dark"] {
   --chilly-line: #33465E;
   --chilly-accent: #FFD02E;
   --chilly-accent-ink: #101418;
-  --chilly-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --chilly-shadow-card: var(--wp--custom--shadow-raised);
 }

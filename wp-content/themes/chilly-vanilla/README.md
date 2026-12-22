@@ -6,7 +6,7 @@ parked: its files stay in the repository for rollback, but it is
 no longer deployed or activated on test2.
 
 - `theme.json` version 3: semantic palette, typography, spacing,
-  shadow preset, custom templates, template parts.
+  settings.custom shadowCard/shadowRaised tokens, custom templates, template parts.
 - `assets/tokens.css`: the one CSS file allowed raw colour values,
   light and dark skins. `assets/components.css` uses tokens only.
 - `templates/`: front page, index, page, destination plans
