@@ -1035,6 +1035,57 @@ for (const view of views) {
       && refund86.overflow <= 1 && refund86.theme === view.scheme,
       JSON.stringify({ terms86, refund86 }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-terms-refund-86.png` });
+    // STORY 94 (DEF-055): coupon dry-run check, Saily 32/55.
+    // Invalid format and unknown code on the cart, field and
+    // pay button off at checkout; total text identical throughout.
+    await page.evaluate(() => localStorage.setItem("chilly-dryrun-cart", JSON.stringify(
+      [{ id: "coupon94", title: "Coupon plan", destination: "Test", unitUsd: 5, days: 2, travellers: 1 }])));
+    r = await go("/cart/");
+    const couponCart = async (code) => {
+      await page.fill(".chilly-coupon-code", code);
+      await Promise.all([page.waitForLoadState("domcontentloaded"),
+        page.click(".chilly-coupon-check")]);
+      await page.waitForTimeout(800);
+      return page.evaluate(() => ({
+        state: document.querySelector(".chilly-coupon-status")?.getAttribute("data-coupon-state") || "missing",
+        status: document.querySelector(".chilly-coupon-status")?.textContent || "",
+        total: document.querySelector(".chilly-cart-total")?.textContent || "" }));
+    };
+    const coupon94before = await page.evaluate(() => ({
+      field: !!document.querySelector('[data-dryrun-panel="cart"] .chilly-coupon-code'),
+      label: !!document.querySelector('[data-dryrun-panel="cart"] label[for="chilly-coupon-code-cart"]'),
+      totalBefore: document.querySelector(".chilly-cart-total")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    const coupon94invalid = await couponCart("x!");
+    const coupon94unknown = await couponCart("UNKNOWN94");
+    r = await go("/checkout/?chilly-dry-run=1");
+    const coupon94checkout = await page.evaluate(() => ({
+      field: !!document.querySelector('[data-dryrun-panel="checkout"] .chilly-coupon-code'),
+      label: !!document.querySelector('[data-dryrun-panel="checkout"] label[for="chilly-coupon-code-checkout"]'),
+      note: /does not change your total/.test(document.querySelector('[data-dryrun-panel="checkout"]')?.innerText || ""),
+      payDisabled: !!document.querySelector(".chilly-pay-btn")?.disabled,
+      total: document.querySelector(".chilly-cart-total")?.textContent || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("coupon-94", view.name,
+      coupon94before.field && coupon94before.label
+      && coupon94before.totalBefore === "USD 10.00"
+      && coupon94invalid.state === "invalid-format"
+      && /not valid/.test(coupon94invalid.status)
+      && coupon94invalid.total === coupon94before.totalBefore
+      && coupon94unknown.state === "unknown"
+      && /not recognised/.test(coupon94unknown.status)
+      && /total is unchanged/.test(coupon94unknown.status)
+      && coupon94unknown.total === coupon94before.totalBefore
+      && coupon94checkout.field && coupon94checkout.label && coupon94checkout.note
+      && coupon94checkout.payDisabled
+      && coupon94checkout.total === coupon94before.totalBefore
+      && coupon94before.overflow <= 1 && coupon94checkout.overflow <= 1
+      && coupon94before.theme === view.scheme && coupon94checkout.theme === view.scheme,
+      JSON.stringify({ coupon94before, coupon94invalid, coupon94unknown, coupon94checkout }).slice(0, 1000));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-coupon-94.png` });
+    await page.evaluate(() => localStorage.removeItem("chilly-dryrun-cart"));
     // STORY 87: wrong-spelling search suggestion, labelled.
     r = await go("/");
     const fuzzy87 = await page.evaluate(async () => {

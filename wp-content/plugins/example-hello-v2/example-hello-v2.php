@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Example Hello V2
  * Description: Factory V2 deploy, smoke and stateful rollback proof. Downgrade-on-load schema migration.
- * Version: 1.3.0
+ * Version: 1.4.0
  * Text Domain: example-hello-v2
  *
  * @package example_hello_v2
@@ -1963,6 +1963,194 @@ function chilly_login_marker(): void {
 add_action( 'wp_footer', 'chilly_login_marker', 32 );
 
 /**
+ * Story 94 (DEF-055): coupon dry-run check, Saily 32/55.
+ * Native WooCommerce coupons need a real WooCommerce cart and
+ * change totals; this dry-run staging site has neither a real
+ * cart nor payment, so the check answers honestly and changes
+ * nothing. Recognised codes come only from the admin option
+ * below or the chilly_coupon_dry_run_codes filter. No code and
+ * no discount is hardcoded, no submitted code is stored or
+ * echoed, and no cart, order or coupon record is written. The
+ * form posts like support and login, then redirects back with
+ * only a fixed state word.
+ */
+
+/** Pure: normalise one raw code, or empty when not a string. */
+function chilly_coupon_dry_run_normalize( mixed $raw ): string {
+	return is_string( $raw ) ? strtoupper( trim( $raw ) ) : '';
+}
+
+/** Pure: well-formed means 3-32 of letters, numbers, - or _. */
+function chilly_coupon_dry_run_well_formed( string $code ): bool {
+	return 1 === preg_match( '/^[A-Z0-9][A-Z0-9_-]{2,31}$/', $code );
+}
+
+/**
+ * Pure: keep only well-formed codes, deduped, capped at 50.
+ *
+ * @param mixed $raw Raw option or filter value.
+ * @return array<int,string> Normalised codes.
+ */
+function chilly_coupon_dry_run_sanitize_codes( mixed $raw ): array {
+	$codes = array();
+	if ( is_array( $raw ) ) {
+		foreach ( $raw as $item ) {
+			$code = chilly_coupon_dry_run_normalize( $item );
+			if ( chilly_coupon_dry_run_well_formed( $code ) && ! in_array( $code, $codes, true ) ) {
+				$codes[] = $code;
+			}
+		}
+	}
+	return array_slice( $codes, 0, 50 );
+}
+
+/**
+ * Configured dry-run codes: admin option, then filter.
+ *
+ * @return array<int,string> Normalised codes, never rendered
+ * to visitors.
+ */
+function chilly_coupon_dry_run_codes(): array {
+	$stored = get_option( 'chilly_coupon_dry_run_codes', array() );
+	return chilly_coupon_dry_run_sanitize_codes(
+		apply_filters( 'chilly_coupon_dry_run_codes', $stored )
+	);
+}
+
+/**
+ * Pure decision: invalid-format, unknown or recognised-dry-run.
+ *
+ * @param mixed             $raw   Submitted code.
+ * @param array<int,string> $codes Configured codes.
+ */
+function chilly_coupon_dry_run_decision( mixed $raw, array $codes ): string {
+	$code = chilly_coupon_dry_run_normalize( $raw );
+	if ( ! chilly_coupon_dry_run_well_formed( $code ) ) {
+		return 'invalid-format';
+	}
+	foreach ( $codes as $known ) {
+		if ( hash_equals( $known, $code ) ) {
+			return 'recognised-dry-run';
+		}
+	}
+	return 'unknown';
+}
+
+/** Honest visitor wording per state; never echoes the code. */
+function chilly_coupon_dry_run_message( string $state ): string {
+	if ( 'invalid-format' === $state ) {
+		return 'That code format is not valid. Use 3 to 32 letters, numbers, hyphens or underscores. No discount has been applied and your total is unchanged.';
+	}
+	if ( 'recognised-dry-run' === $state ) {
+		return 'Code recognised for dry-run checking only. No discount has been applied, there is no payment change, and your total is unchanged on this staging site.';
+	}
+	if ( 'rate-limited' === $state ) {
+		return 'Too many coupon checks. Try again later. No discount has been applied and your total is unchanged.';
+	}
+	return 'That code is not recognised. No discount has been applied and your total is unchanged.';
+}
+
+/**
+ * Atomic coupon check counter, own prefix so login and support
+ * limits stay exactly as they were. Unknown storage, a corrupt
+ * value or a failed write returns 21, over the limit of 20.
+ */
+function chilly_coupon_rate_count( string $ip ): int {
+	global $wpdb;
+	$bucket = gmdate( 'YmdH' );
+	$name   = 'chilly_coupon_rate_' . $bucket . '_' . md5( $ip . '|' . $bucket );
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no')", $name ) );
+	if ( false === $inserted || '' !== chilly_db_last_error() ) { return 21; }
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = CASE WHEN option_value REGEXP '^[0-9]+$' THEN option_value + 1 ELSE 21 END WHERE option_name = %s", $name ) );
+	if ( false === $updated || 1 !== (int) $updated || '' !== chilly_db_last_error() ) { return 21; }
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+	if ( null === $value || '' !== chilly_db_last_error() || ! is_numeric( $value ) ) { return 21; }
+	return (int) $value;
+}
+
+/** Delete expired coupon counter rows, bounded like support. */
+function chilly_coupon_rate_cleanup(): void {
+	global $wpdb;
+	$cutoff = 'chilly_coupon_rate_' . gmdate( 'YmdH', time() - HOUR_IN_SECONDS );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND ( option_name < %s OR option_name NOT REGEXP %s ) ORDER BY option_name LIMIT 100", $wpdb->esc_like( 'chilly_coupon_rate_' ) . '%', $cutoff, '^chilly_coupon_rate_20[0-9]{8}_[0-9a-f]{32}$' ) );
+}
+add_action( 'chilly_coupon_rate_cleanup_cron', 'chilly_coupon_rate_cleanup' );
+
+function chilly_schedule_coupon_rate_cleanup(): void {
+	if ( ! wp_next_scheduled( 'chilly_coupon_rate_cleanup_cron' ) ) {
+		wp_schedule_event( time(), 'hourly', 'chilly_coupon_rate_cleanup_cron' );
+	}
+}
+add_action( 'init', 'chilly_schedule_coupon_rate_cleanup', 5 );
+
+/**
+ * Check handler: nonce, test2 only, 20 per hour per address.
+ * Redirects back to cart or checkout with only the fixed
+ * state word; the submitted code never travels or is stored.
+ */
+function chilly_coupon_dry_run_check(): void {
+	check_admin_referer( 'chilly_coupon_dry_run' );
+	$return = isset( $_POST['chilly_coupon_return'] ) && is_string( $_POST['chilly_coupon_return'] ) ? sanitize_text_field( wp_unslash( $_POST['chilly_coupon_return'] ) ) : 'cart';
+	$back   = 'checkout' === $return ? '/checkout/?chilly-dry-run=1&coupon_state=' : '/cart/?coupon_state=';
+	if ( ! chilly_catalogue_host_ok() ) {
+		wp_safe_redirect( home_url( $back . 'unknown' ) );
+		exit;
+	}
+	$ip = isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	if ( chilly_coupon_rate_count( $ip ) > 20 ) {
+		wp_safe_redirect( home_url( $back . 'rate-limited' ) );
+		exit;
+	}
+	$raw   = isset( $_POST['chilly_coupon_code'] ) && is_string( $_POST['chilly_coupon_code'] ) ? sanitize_text_field( wp_unslash( $_POST['chilly_coupon_code'] ) ) : '';
+	$state = chilly_coupon_dry_run_decision( $raw, chilly_coupon_dry_run_codes() );
+	wp_safe_redirect( home_url( $back . $state ) );
+	exit;
+}
+add_action( 'admin_post_chilly_coupon_dry_run_check', 'chilly_coupon_dry_run_check' );
+add_action( 'admin_post_nopriv_chilly_coupon_dry_run_check', 'chilly_coupon_dry_run_check' );
+
+/** Pure: only a manage_options admin on test2 may view or save. */
+function chilly_coupon_dry_run_admin_decision( bool $can_manage, bool $host_ok ): string {
+	return $can_manage && $host_ok ? 'show' : 'forbidden';
+}
+
+function chilly_coupon_dry_run_menu(): void {
+	add_menu_page( 'Coupon dry-run', 'Coupon dry-run', 'manage_options', 'chilly-coupon-dry-run', 'chilly_coupon_dry_run_render', 'dashicons-tickets-alt', 29 );
+}
+add_action( 'admin_menu', 'chilly_coupon_dry_run_menu' );
+
+function chilly_coupon_dry_run_render(): void {
+	if ( 'show' !== chilly_coupon_dry_run_admin_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok() ) ) {
+		wp_die( esc_html__( 'Forbidden.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$codes = chilly_coupon_dry_run_sanitize_codes( get_option( 'chilly_coupon_dry_run_codes', array() ) );
+	$saved = isset( $_GET['coupon_dry_run'] ) && is_string( $_GET['coupon_dry_run'] ) ? sanitize_text_field( wp_unslash( $_GET['coupon_dry_run'] ) ) : '';
+	echo '<div class="wrap" data-coupon-dry-run-admin="status"><h1>' . esc_html__( 'Coupon dry-run codes', 'chilly-lean' ) . '</h1>';
+	echo '<p>' . esc_html__( 'One code per line, 50 at most. Checking a code gives no discount in dry-run: it never changes a total or payment on this staging site. Codes are never shown to visitors. Leave empty and every well-formed code answers not recognised.', 'chilly-lean' ) . '</p>';
+	if ( 'saved' === $saved ) {
+		echo '<p data-coupon-dry-run-saved="1">' . esc_html__( 'Saved.', 'chilly-lean' ) . '</p>';
+	}
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+	echo wp_nonce_field( 'chilly_coupon_dry_run_save', '_wpnonce', true, false );
+	echo '<input type="hidden" name="action" value="chilly_coupon_dry_run_save" />';
+	echo '<p><label>' . esc_html__( 'Dry-run codes, one per line', 'chilly-lean' ) . '<br /><textarea name="coupon_codes" rows="6" cols="40" maxlength="1650">' . esc_textarea( implode( "\n", $codes ) ) . '</textarea></label></p>';
+	echo '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save codes', 'chilly-lean' ) . '</button></p></form></div>';
+}
+
+function chilly_coupon_dry_run_save(): void {
+	check_admin_referer( 'chilly_coupon_dry_run_save' );
+	if ( 'show' !== chilly_coupon_dry_run_admin_decision( current_user_can( 'manage_options' ), chilly_catalogue_host_ok() ) ) {
+		wp_die( esc_html__( 'Forbidden.', 'chilly-lean' ), '', array( 'response' => 403 ) );
+	}
+	$raw   = isset( $_POST['coupon_codes'] ) && is_string( $_POST['coupon_codes'] ) ? sanitize_textarea_field( wp_unslash( $_POST['coupon_codes'] ) ) : '';
+	$lines = preg_split( '/\r\n|\r|\n/', $raw );
+	update_option( 'chilly_coupon_dry_run_codes', chilly_coupon_dry_run_sanitize_codes( false === $lines ? array() : $lines ), false );
+	wp_safe_redirect( admin_url( 'admin.php?page=chilly-coupon-dry-run&coupon_dry_run=saved' ) );
+	exit;
+}
+add_action( 'admin_post_chilly_coupon_dry_run_save', 'chilly_coupon_dry_run_save' );
+
+/**
  * Story 65: delete-account request (not instant deletion).
  * Story 64 self-service deletion was discarded: no check-then-delete race
  * guarantee exists against external writers. This only records a request
@@ -2642,3 +2830,4 @@ function chilly_default_category_404(): void {
 	nocache_headers();
 }
 add_action( 'template_redirect', 'chilly_default_category_404', 1 );
+

@@ -363,7 +363,7 @@
    "clause": "separate wp-content/plugins/chilly-chatbot plugin, disabled and dry-run by default, API key and webhook secret in admin settings only never rendered or logged, retrieval from published products/categories/pages/fine print only, honest unknown with no AI call, labelled guided fallback without key, bounded OpenAI-compatible call with citations and same-site links only, nonce consent rate limit and no chat storage, ticket keyword confirmation unless explicit, provider filter and signed webhook hooks with email hook only after provider ticket id plus consented email, no internal ticketing and no plugin email, test2 dry-run preview beside guided widget, deploy uploads chilly-chatbot, QA chatbot-plugin-92 all 4 views",
    "test": "tests/test_story92_chatbot.py",
    "marker": "qa chatbot-plugin-92 widget consent unknown-no-key ticket-confirm dry-run no-external-send overflow theme all 4 views"
-  }  ,
+  },
   {
    "id": "DEF-054",
    "name": "QA run 51006809865 accessibility-89 FAIL all 4 views although header and footer logo marks render visible glyph rgb(16, 20, 24) on rgb(255, 208, 46); identical colour pairs read as one mark when deduped, so logoMarkVisible false; metering rows Stories 86-92 missing, hourly cron body absent from repo, first-pass failures repeating known causes",
@@ -372,13 +372,19 @@
    "marker": "qa accessibility-89 logoMarkCount element count identical pairs all 4 views; metrics.csv stories 86-92; watchdog cron unknown"
   },
   {
+   "id": "DEF-055",
+   "name": "Saily 32/55 gap: dry-run cart and checkout had no coupon code field, so no code could be checked and no honest answer given; native WooCommerce coupons need a real Woo cart and change totals, which dry-run staging must never do (Story 94)",
+   "clause": "coupon code field with label and check button in cart and checkout dry-run panels; server format 3-32 letters/numbers/hyphen/underscore; recognised codes only from admin option chilly_coupon_dry_run_codes or filter, no hardcoded code or discount claim; honest invalid-format and not-recognised answers, recognised is dry-run only, no discount applied, no payment change, total unchanged, submitted code never echoed or stored; nonce, test2 host gate, 20/hour/IP rate limit with coupon bucket cleanup; admin page manage_options only; QA coupon-94 invalid/unknown/total-unchanged/pay-disabled all 4 views",
+   "test": "tests/test_story94_coupon_dry_run.py",
+   "marker": "qa coupon-94 field invalid-format unknown total-unchanged pay-disabled all 4 views"
+  },
+  {
    "id": "DEF-056",
    "name": "QA run 51012863087 TOTAL 228 PASS 224 FAIL 4: view-exception page.check timeout 30000ms on .chilly-ai-consent-box in all 4 views after Story 92 chatbot deploy; not an overlay intercepting terms or plan controls, the inline widget script prints before the wp_footer markup, finds no .chilly-ai root, returns with no click handler, so Ask Chilly never opens the panel and the consent checkbox stays hidden and invisible",
    "clause": "chatbot widget init waits for DOMContentLoaded while loading and runs immediately otherwise so handlers attach wherever WordPress prints the inline script; closed by default cannot block page clicks (panel hidden display none, fixed container pointer-events none, button and open panel pointer-events auto); QA chatbot-plugin-92 records closed default hidden display none aria-expanded false, waits for and page.checks the specific visible consent checkbox inside the not-hidden panel, no assertion weakened, consent required and unchecked; plugin version 0.1.1; QA chatbot-plugin-92 all 4 views",
    "test": "tests/test_story95_chatbot_qa_repair.py",
    "marker": "qa chatbot-plugin-92 closed-default visible-consent widget-opens all 4 views"
   }
-
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
  "version": 1

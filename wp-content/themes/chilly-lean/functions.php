@@ -502,6 +502,25 @@ function chilly_lean_cart_checkout_panel( string $content ): string {
 		. ' <a href="' . esc_url( home_url( '/shop/' ) ) . '">' . esc_html__( 'Browse destinations', 'chilly-lean' ) . '</a></p>'
 		. '<p class="chilly-cart-total-row">' . esc_html__( 'Total', 'chilly-lean' )
 		. ': <strong class="chilly-cart-total">USD 0.00</strong></p>';
+	// Story 94 (DEF-055): coupon dry-run check in cart and
+	// checkout. Checking a code never changes the total or
+	// payment on this staging site; the answer comes from the
+	// plugin handler and is announced politely.
+	$coupon_state = isset( $_GET['coupon_state'] ) && is_string( $_GET['coupon_state'] ) ? sanitize_text_field( wp_unslash( $_GET['coupon_state'] ) ) : 'idle';
+	if ( ! in_array( $coupon_state, array( 'invalid-format', 'unknown', 'recognised-dry-run', 'rate-limited' ), true ) ) { $coupon_state = 'idle'; }
+	$coupon_message = 'idle' !== $coupon_state && function_exists( 'chilly_coupon_dry_run_message' ) ? chilly_coupon_dry_run_message( $coupon_state ) : '';
+	$panel .= '<form class="chilly-coupon-dry-run" data-coupon-dry-run="1" method="post" action="'
+		. esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_coupon_dry_run', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_coupon_dry_run_check" />'
+		. '<input type="hidden" name="chilly_coupon_return" value="' . $kind . '" />'
+		. '<label for="chilly-coupon-code-' . $kind . '">' . esc_html__( 'Coupon code (dry-run check)', 'chilly-lean' ) . '</label>'
+		. '<input id="chilly-coupon-code-' . $kind . '" class="chilly-coupon-code" type="text" name="chilly_coupon_code" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="chilly-coupon-note-' . $kind . '" />'
+		. '<button type="submit" class="chilly-coupon-check">' . esc_html__( 'Check code (dry-run)', 'chilly-lean' ) . '</button>'
+		. '<p class="chilly-coupon-note" id="chilly-coupon-note-' . $kind . '">'
+		. esc_html__( 'Dry-run check only: checking a code does not change your total or payment on this staging site.', 'chilly-lean' ) . '</p>'
+		. '<p class="chilly-coupon-status" data-coupon-state="' . esc_attr( $coupon_state ) . '" aria-live="polite">'
+		. esc_html( $coupon_message ) . '</p></form>';
 	if ( $is_cart_page ) {
 		$panel .= '<p class="chilly-cart-actions"><button type="button" class="chilly-clear-cart">'
 			. esc_html__( 'Clear cart', 'chilly-lean' ) . '</button> '
