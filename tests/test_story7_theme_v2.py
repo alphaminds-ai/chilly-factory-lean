@@ -47,7 +47,7 @@ class ThemeV2(unittest.TestCase):
   css=(T/"style.css").read_text()
   self.assertIn("--chilly-yellow:#FFD02E",css)
   self.assertIn("prefers-color-scheme: dark",css)
-  self.assertIn("#0E1116",css)
+  self.assertIn("#0B0F14",css)
  def test_v3_corrections(self):
   css=(T/"style.css").read_text(); s=theme_text()
   self.assertIn(".chilly-hero-card",css); self.assertIn("#EAF3FE",css)

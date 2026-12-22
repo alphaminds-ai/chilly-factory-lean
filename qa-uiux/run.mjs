@@ -1430,6 +1430,41 @@ for (const view of views) {
       JSON.stringify({ cards: flags106.cardFlags.slice(0, 3), search: search106.flag,
         dest: dest106.flag }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-flags-106.png` });
+
+    // STORY 107: destination card contrast and alignment.
+    r = await go("/destinations/");
+    const cards107 = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll("[data-all-destinations] .chilly-dest-list a")];
+      const first = cards.slice(0, 12).map(a => {
+        const cs = getComputedStyle(a);
+        const name = a.querySelector(".chilly-dest-name");
+        const meta = a.querySelector(".chilly-dest-meta");
+        const flag = a.querySelector(".chilly-flag");
+        return { bg: cs.backgroundColor, border: cs.borderTopColor,
+          borderWidth: parseFloat(cs.borderTopWidth), display: cs.display,
+          cols: cs.gridTemplateColumns.split(" ").length,
+          nameLeft: name ? Math.round(name.getBoundingClientRect().left) : -1,
+          metaLeft: meta ? Math.round(meta.getBoundingClientRect().left) : -1,
+          code: flag ? flag.getAttribute("data-country-code") || "" : "missing" };
+      });
+      const codes = cards.map(a => (a.querySelector(".chilly-flag") || {}).dataset?.countryCode || "");
+      return { status: 0, bodyBg: getComputedStyle(document.body).backgroundColor,
+        first, codes, unknown: codes.filter(c => c === "").length, total: cards.length,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") };
+    });
+    cards107.status = r.status();
+    rec("dest-cards-107", view.name,
+      cards107.status === 200 && cards107.total >= 50
+      && cards107.first.every(c => c.bg !== cards107.bodyBg && c.borderWidth >= 1
+        && c.display === "grid" && c.cols === 3
+        && (c.metaLeft === -1 || Math.abs(c.nameLeft - c.metaLeft) <= 1))
+      && ["US","GB","BN","CN","CI","CW","CD"].every(c => cards107.codes.includes(c))
+      && cards107.unknown <= 5
+      && cards107.overflow <= 1 && cards107.theme === view.scheme,
+      JSON.stringify({ bodyBg: cards107.bodyBg, first: cards107.first.slice(0, 2),
+        unknown: cards107.unknown, total: cards107.total }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-107.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,
     // logoMarkVisible, footerOutsideMain, overflow and theme
