@@ -14,8 +14,9 @@ the 380-char detail slice truncated at logoMark, hiding
 logoMarks, logoMarkVisible, footerOutsideMain, overflow and
 theme. Diagnosis from the artifact results.json, its home
 screenshots and the rendered test2 home page: one footer
-element sits after </main>, overflow is 0 and theme is correct
-in neighbouring clauses in every view, while the header logo
+element sits after the closing main element, overflow is
+0 and theme is correct in neighbouring clauses in every
+view, while the header logo
 mark renders as a plain glyph with no yellow rounded box and
 the dot in text colour in every view, although the base
 .chilly-logo-mark rule sets background var(--chilly-yellow)
