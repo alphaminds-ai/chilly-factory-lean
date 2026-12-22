@@ -391,6 +391,13 @@
    "clause": "applyLanguage in search-header.js excludes a.chilly-logo from its header anchor selector and skips any matched element with child elements, so the textContent translation rewrite can never destroy the header logo-mark and dot spans; header and footer marks both server rendered and both in the browser DOM on load with no QA wait or scroll; QA accessibility-89 records headerMarkCount and footerMarkCount each at least 1 beside logoMarkCount at least 2 and logoMarkVisible, detail slice 1000 and console record slice 1200; theme Version 2.4.1 with the Story 94 version assertion moved; QA accessibility-89 all 4 views",
    "test": "tests/test_story96_footer_logo_dom.py",
    "marker": "qa accessibility-89 logoMarkCount headerMarkCount footerMarkCount logoMarkVisible all 4 views"
+  },
+  {
+   "id": "DEF-059",
+   "name": "QA run 51022896429 TOTAL 348 PASS 344 FAIL 4: mobile-light and mobile-dark get-esim-aligned getCentred false and language-switch Destinos missing while Obtener present; the live mobile header also carries WooCommerce account and mini-cart blocks, so logo, account, cart and theme toggle filled row one and Get eSIM wrapped to row two below the logo line, and the collapsed WordPress navigation hid the translated Destinos label behind the Open menu button that QA never opened (Story 98)",
+   "clause": "mobile header row one is logo, Get eSIM and the native WordPress Open menu button vertically centred together (44px tap target, aria-label kept), with language, currency, cart link, account, mini-cart and theme toggle on row two and no overflow; QA get-esim-aligned also requires logoAligned within 6px and records getCentre, logoCentre, headerTop, headerHeight and menu button state; QA language-switch opens the collapsed menu as a user does before and after reload and requires Destinos visibly rendered (navVisible, menuOpen on mobile) beside Obtener, never Obtener alone and never hidden text; theme Version 2.4.2 with Story 94 and 96 version assertions moved; QA get-esim-aligned and language-switch all 4 views",
+   "test": "tests/test_story98_mobile_header.py",
+   "marker": "qa get-esim-aligned logoAligned language-switch Destinos navVisible menuOpen all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

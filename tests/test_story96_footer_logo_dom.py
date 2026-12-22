@@ -69,11 +69,20 @@ class Story96(unittest.TestCase):
         # QA language-switch requires a nav translation AND the
         # Get eSIM button translation, not either/or, both before
         # and after reload; Obtener alone must not pass it.
+        # Story 98 (reviewer FAIL 7945998352): langSnapshot/langOk
+        # rewrite opens the collapsed mobile menu, so Destinos is
+        # required in the after-open text with the nav visibly
+        # rendered, and langOk must pass both snapshots.
         self.assertIn(
-            "/Destinos/.test(lang1.text) && "
-            "/Obtener/.test(lang1.text)", QA)
+            "/Obtener/.test(l.text) && "
+            "/Destinos/.test(l.textAfter)", QA)
+        self.assertIn("/Destinos/.test(l.textAfter)", QA)
+        self.assertIn("/Obtener/.test(l.text)", QA)
+        self.assertIn("l.navVisible === true", QA)
         self.assertIn(
-            "/Destinos/.test(lang2) && /Obtener/.test(lang2)", QA)
+            "(view.width > 640 || (l.menuOpened === true && "
+            "l.menuOpen === true))", QA)
+        self.assertIn("langOk(lang1) && langOk(lang2)", QA)
         self.assertNotIn("/Destinos|Obtener/", QA)
     def test_qa_counts_header_and_footer_marks(self):
         self.assertIn("out.logoMarkCount = marks.length", QA)
@@ -92,8 +101,8 @@ class Story96(unittest.TestCase):
         self.assertIn("String(detail).slice(0, 1200)", QA)
         self.assertNotIn("String(detail).slice(0, 200)", QA)
     def test_theme_version_bumped_old_test_moved(self):
-        self.assertIn("Version: 2.4.1", CSS)
-        self.assertIn('self.assertIn("Version: 2.4.1", CSS)', OLD94)
+        self.assertIn("Version: 2.4.2", CSS)
+        self.assertIn('self.assertIn("Version: 2.4.2", CSS)', OLD94)
         self.assertNotIn("Version: 2.4.0", OLD94)
         self.assertIn("Story ask: does Story 96", STORY)
         acdsp = STORY[STORY.index("## Ask Check Decide Save Pick"):]
