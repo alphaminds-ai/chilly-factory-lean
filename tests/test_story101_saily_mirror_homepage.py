@@ -166,7 +166,7 @@ echo "render OK";
                        "searchClear", "afterFooterProductLinks",
                        "mirror-home-101.png", "askPanelVisible",
                        "askPanelWithinViewport", "sectionOrderOk",
-                       "Connected in three steps",
+                       "How it works",
                        "destination-plans-101.png",
                        'await go("/destinations/")',
                        "data-destination-sort-filter-live",
