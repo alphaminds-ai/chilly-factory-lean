@@ -49,6 +49,32 @@ class Story96(unittest.TestCase):
                        ".chilly-chip", ".chilly-cta h2",
                        "applyCurrency(); applyLanguage();"):
             self.assertIn(needle, JS)
+    def test_nav_label_spans_translated_qa_requires_both(self):
+        # Reviewer FAIL 7945112722: wp:navigation-link blocks render
+        # anchors wrapping span.wp-block-navigation-item__label, so
+        # the child-markup guard skips the nav anchors. The label
+        # span itself must be selected (it is text-only) or
+        # Destinations / How it works / Help centre stay English.
+        for label in ('"label":"Destinations"',
+                      '"label":"How it works"',
+                      '"label":"Help centre"'):
+            self.assertIn(label, HEADER)
+        self.assertIn(
+            '".chilly-header a:not(.chilly-cart-link)'
+            ':not(.chilly-logo), '
+            '.chilly-header .wp-block-navigation-item__label,',
+            JS)
+        # Guard and logo exclusion stay, so logo spans are safe.
+        self.assertIn("if (el.children.length) return;", JS)
+        # QA language-switch requires a nav translation AND the
+        # Get eSIM button translation, not either/or, both before
+        # and after reload; Obtener alone must not pass it.
+        self.assertIn(
+            "/Destinos/.test(lang1.text) && "
+            "/Obtener/.test(lang1.text)", QA)
+        self.assertIn(
+            "/Destinos/.test(lang2) && /Obtener/.test(lang2)", QA)
+        self.assertNotIn("/Destinos|Obtener/", QA)
     def test_qa_counts_header_and_footer_marks(self):
         self.assertIn("out.logoMarkCount = marks.length", QA)
         self.assertIn(

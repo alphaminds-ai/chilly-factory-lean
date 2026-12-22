@@ -240,7 +240,7 @@ for (const view of views) {
     const lang1 = await page.evaluate(() => ({ lang: document.documentElement.lang, saved: localStorage.getItem("chilly-language"), text: document.querySelector(".chilly-header")?.innerText || "" }));
     await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await page.evaluate(() => document.querySelector(".chilly-language-select")?.value + "|" + document.documentElement.lang + "|" + (document.querySelector(".chilly-header")?.innerText || ""));
-    rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos|Obtener/.test(lang1.text) && /^es\|es\|/.test(lang2) && /Destinos|Obtener/.test(lang2), JSON.stringify({lang1, lang2}).slice(0,300));
+    rec("language-switch", view.name, lang1.lang === "es" && lang1.saved === "es" && /Destinos/.test(lang1.text) && /Obtener/.test(lang1.text) && /^es\|es\|/.test(lang2) && /Destinos/.test(lang2) && /Obtener/.test(lang2), JSON.stringify({lang1, lang2}).slice(0,300));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
