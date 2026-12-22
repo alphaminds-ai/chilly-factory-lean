@@ -276,3 +276,10 @@ select:focus, a:focus, button:focus, input:focus {
 @media (max-width: 640px) {
   .chilly-ai-btn, .chilly-chat-btn { bottom: 110px; }
 }
+
+@media (max-width: 1024px) {
+  .chilly-header nav a { font-size: 0.8rem; padding-inline: 4px; }
+  .chilly-language-select, .chilly-currency-select { max-width: 72px; }
+  .chilly-get-esim { padding: 8px 10px; font-size: 0.85rem; }
+  .chilly-header { gap: 4px; }
+}

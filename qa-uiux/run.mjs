@@ -61,7 +61,7 @@ for (const view of views) {
   const go = async (path) => {
     const r = await navRetry(() =>
       page.goto(BASE + path, { waitUntil: "domcontentloaded", timeout: 45000 }));
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(600);
     return r;
   };
   const reloadRetry = () => navRetry(() =>
@@ -1629,7 +1629,7 @@ for (const view of views) {
       && !misc110.debugVisible && misc110.cartLinks === 1 && misc110.footerEven && misc110.askHelpClear
       && misc110.overflow <= 1 && misc110.theme === view.scheme && misc110.footerDup.length===0 && !misc110.floatOverlap,
       JSON.stringify({ counts: plan110.counts, visible: plan110.visible,
-        debug: misc110.debugVisible, carts: misc110.cartLinks, footerDup: misc110.footerDup, floatOverlap: misc110.floatOverlap }).slice(0, 380));
+        debug: misc110.debugVisible, carts: misc110.cartLinks, footerDup: misc110.footerDup, floatOverlap: misc110.floatOverlap, footerEven: misc110.footerEven, askHelpClear: misc110.askHelpClear }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-plan-cards-110.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,
@@ -1654,6 +1654,11 @@ for (const view of views) {
       out.mainFocused = document.activeElement === main;
       out.hash = location.hash;
       const lang = document.querySelector("#chilly-language");
+      if (lang && lang.getBoundingClientRect().height === 0) {
+        document.querySelector(
+          ".chilly-header .wp-block-navigation__responsive-container-open")?.click();
+        await new Promise(res => setTimeout(res, 400));
+      }
       if (lang) lang.focus();
       out.selectOutline = lang ? getComputedStyle(lang).outlineStyle
         + "/" + getComputedStyle(lang).outlineWidth : "";
