@@ -140,10 +140,41 @@ try {
     if (/Test plan \(staging proof\)/.test(text)) throw new Error(`Smoke ${view.name}: staging test product still rendering`);
     if (!/USD \d+\.\d{2}/.test(text)) throw new Error(`Smoke ${view.name}: derived plan price missing`);
     if (!/validity/.test(text)) throw new Error(`Smoke ${view.name}: derived fine print missing`);
-    const destCount = await page.evaluate(() => document.querySelectorAll(".chilly-dest-list li").length);
-    if (destCount < 50) throw new Error(`Smoke ${view.name}: destination list ${destCount}`);
-    const planCount = await page.evaluate(() => document.querySelectorAll(".chilly-plan-grid li").length);
-    if (planCount < 3) throw new Error(`Smoke ${view.name}: plan cards ${planCount}`);
+    // Story 102 (DEF-063): mirror Story 101 in smoke. Home shows
+    // 1-8 unique popular destinations plus Show all; the full
+    // >=50 unique list is fetched from /destinations/ below, and
+    // the footer ends the page with no product links after it.
+    // The old home assertion (destination list >= 50, plan cards
+    // >= 3) failed deploy 51040782852 with destination list 8.
+    const mirror = await page.evaluate(() => {
+      const names = [...document.querySelectorAll(
+        "[data-popular-destinations] .chilly-dest-list li")]
+        .map(li => (li.dataset.destName || "").trim().toLowerCase());
+      const showAll = document.querySelector(".chilly-show-all");
+      const footer = document.querySelector("footer .chilly-footer, footer");
+      let afterFooterProductLinks = 0, seenFooter = false;
+      for (const el of document.body.querySelectorAll("*")) {
+        if (footer && (el === footer || footer.contains(el))) seenFooter = true;
+        else if (seenFooter && el.tagName === "A"
+          && /\/product\//.test(el.getAttribute("href") || ""))
+          afterFooterProductLinks++;
+      }
+      return { names, popularCount: names.length,
+        popularUnique: names.every(Boolean)
+          && new Set(names).size === names.length,
+        showAllHref: showAll?.getAttribute("href") || "",
+        showAllText: showAll?.textContent.trim() || "",
+        planGrid: document.querySelectorAll(".chilly-plan-grid li").length,
+        footerFound: !!footer, afterFooterProductLinks,
+        footerLast: !!footer && afterFooterProductLinks === 0 };
+    });
+    if (mirror.popularCount < 1 || mirror.popularCount > 8
+        || !mirror.popularUnique
+        || !/\/destinations\/$/.test(mirror.showAllHref)
+        || !/Show all destinations/.test(mirror.showAllText)
+        || mirror.planGrid !== 0 || !mirror.footerLast)
+      throw new Error(`Smoke ${view.name}: mirror-home ${JSON.stringify(mirror)}`);
+    console.log(`Mirror smoke ${view.name}: popular=${mirror.popularCount} unique=${mirror.popularUnique} showAll=${mirror.showAllHref} planGrid=${mirror.planGrid} footerLast=${mirror.footerLast}`);
     if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
     const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
     if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
@@ -214,6 +245,33 @@ try {
     await context.close();
     console.log(`Staging smoke passed: ${view.name} elapsed=${elapsed()}s`);
   }
+  // Story 102 (DEF-063): the full destination list moved off the
+  // home page in Story 101, so fetch /destinations/ and require
+  // at least 50 destinations, every name unique. Transient
+  // 429/5xx/timeout retries only, bounded, never assertions.
+  let destBody = "", destStatus = 0;
+  for (let attempt = 1; ; attempt++) {
+    checkDeadline("destinations fetch");
+    try {
+      const r = await fetch(new URL("/destinations/", target),
+        { signal: AbortSignal.timeout(15000) });
+      destStatus = r.status;
+      destBody = await r.text();
+      if (!TRANSIENT.has(r.status) || attempt >= 3) break;
+      console.log(`Smoke transient destinations fetch status=${r.status} attempt=${attempt}`);
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.log(`Smoke transient destinations fetch ${e.message} attempt=${attempt}`);
+    }
+    await sleep(attempt === 1 ? 5000 : 15000);
+  }
+  const destNames = [...destBody.matchAll(/data-dest-name="([^"]+)"/g)]
+    .map(m => m[1].trim().toLowerCase());
+  const destUnique = new Set(destNames).size;
+  if (destStatus !== 200 || !/data-all-destinations="live"/.test(destBody)
+      || destNames.length < 50 || destUnique !== destNames.length)
+    throw new Error(`Smoke destinations list status=${destStatus} count=${destNames.length} unique=${destUnique}`);
+  console.log(`Destinations smoke: status=${destStatus} count=${destNames.length} unique=${destUnique}`);
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",
