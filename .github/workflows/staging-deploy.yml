@@ -71,7 +71,8 @@ jobs:
           import ftplib, os, pathlib, posixpath
           roots = [pathlib.Path("wp-content/plugins"), pathlib.Path("wp-content/themes")]
           files = sorted(p for root in roots for d in root.iterdir() if d.is_dir()
-                         and (d.name.startswith("example-") or d.name == "chilly-lean")
+                         and (d.name.startswith("example-")
+                              or d.name in ("chilly-lean", "chilly-chatbot"))
                          for p in d.rglob("*") if p.is_file()
                          and "tests" not in p.parts)
           if not files:
