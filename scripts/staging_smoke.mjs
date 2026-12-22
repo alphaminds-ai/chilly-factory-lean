@@ -165,6 +165,7 @@ try {
         showAllHref: showAll?.getAttribute("href") || "",
         showAllText: showAll?.textContent.trim() || "",
         planGrid: document.querySelectorAll(".chilly-plan-grid li").length,
+        tabs: document.querySelectorAll(".chilly-tabs").length,
         footerFound: !!footer, afterFooterProductLinks,
         footerLast: !!footer && afterFooterProductLinks === 0 };
     });
@@ -172,9 +173,9 @@ try {
         || !mirror.popularUnique
         || !/\/destinations\/$/.test(mirror.showAllHref)
         || !/Show all destinations/.test(mirror.showAllText)
-        || mirror.planGrid !== 0 || !mirror.footerLast)
+        || mirror.planGrid !== 0 || mirror.tabs !== 0 || !mirror.footerLast)
       throw new Error(`Smoke ${view.name}: mirror-home ${JSON.stringify(mirror)}`);
-    console.log(`Mirror smoke ${view.name}: popular=${mirror.popularCount} unique=${mirror.popularUnique} showAll=${mirror.showAllHref} planGrid=${mirror.planGrid} footerLast=${mirror.footerLast}`);
+    console.log(`Mirror smoke ${view.name}: popular=${mirror.popularCount} unique=${mirror.popularUnique} showAll=${mirror.showAllHref} planGrid=${mirror.planGrid} tabs=${mirror.tabs} footerLast=${mirror.footerLast}`);
     if (/190\+|SoftBank|KDDI|5G Ready/.test(text)) throw new Error(`Smoke ${view.name}: invented claim present`);
     const logos = await page.evaluate(() => document.querySelectorAll(".chilly-logo").length);
     if (logos < 2) throw new Error(`Smoke ${view.name}: logo count ${logos}`);
@@ -185,6 +186,12 @@ try {
     }
 
     // Story 8: computed-style compare vs approved Stitch design.
+    // Story 103 (DEF-064): Story 101 declutter removed the home
+    // tabs, so the active-tab bg read empty and deploy
+    // 51042804644 smoke failed. The computed ink-colour clause
+    // moves to the hero search button that the mirror home
+    // actually renders, same exact rgb(16, 20, 24), and the
+    // mirror block above now also requires zero home tabs.
     // Story 19 coming-soon defect regression + parity marker.
     if (/Great things are on the horizon|Something big is brewing/.test(text)) throw new Error(`Smoke ${view.name}: coming-soon page rendered`);
     const parity = await page.evaluate(() => document.querySelector("[data-parity]")?.dataset || null);
@@ -198,12 +205,12 @@ try {
         return el ? getComputedStyle(el) : null; };
       const hero = g(".chilly-hero"), card = g(".chilly-hero-card"),
         wrap = g(".chilly-search-pill"),
-        tab = g(".chilly-tabs .is-active"), body = getComputedStyle(document.body);
+        searchBtn = g(".chilly-search-btn"), body = getComputedStyle(document.body);
       return {
         heroBg: hero?.backgroundImage || "none",
         cardBg: card?.backgroundColor || "", cardRadius: parseFloat(card?.borderRadius || "0"),
         wrapRadius: parseFloat(wrap?.borderRadius || "0"),
-        tabBg: tab?.backgroundColor || "", bodyBg: body.backgroundColor,
+        searchBtnBg: searchBtn?.backgroundColor || "", bodyBg: body.backgroundColor,
         theme: document.documentElement.getAttribute("data-theme") || "",
         toggle: !!document.querySelector(".chilly-theme-toggle"),
       };
@@ -213,7 +220,7 @@ try {
     if (!/hero\.svg/.test(cs.heroBg)) throw new Error(`Smoke ${view.name}: hero artwork missing ${cs.heroBg}`);
     if (cs.cardRadius < 20) throw new Error(`Smoke ${view.name}: hero card radius ${cs.cardRadius}`);
     if (cs.wrapRadius < 28) throw new Error(`Smoke ${view.name}: pill search radius ${cs.wrapRadius}`);
-    if (cs.tabBg !== "rgb(16, 20, 24)") throw new Error(`Smoke ${view.name}: active tab bg ${cs.tabBg}`);
+    if (cs.searchBtnBg !== "rgb(16, 20, 24)") throw new Error(`Smoke ${view.name}: search button bg ${cs.searchBtnBg}`);
     if (!cs.toggle) throw new Error(`Smoke ${view.name}: theme toggle missing`);
     const wantTheme = view.scheme;
     if (cs.theme !== wantTheme) throw new Error(`Smoke ${view.name}: data-theme ${cs.theme} want ${wantTheme}`);
