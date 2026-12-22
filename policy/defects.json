@@ -377,6 +377,13 @@
    "clause": "coupon code field with label and check button in cart and checkout dry-run panels; server format 3-32 letters/numbers/hyphen/underscore; recognised codes only from admin option chilly_coupon_dry_run_codes or filter, no hardcoded code or discount claim; honest invalid-format and not-recognised answers, recognised is dry-run only, no discount applied, no payment change, total unchanged, submitted code never echoed or stored; nonce, test2 host gate, 20/hour/IP rate limit with coupon bucket cleanup; admin page manage_options only; QA coupon-94 invalid/unknown/total-unchanged/pay-disabled all 4 views",
    "test": "tests/test_story94_coupon_dry_run.py",
    "marker": "qa coupon-94 field invalid-format unknown total-unchanged pay-disabled all 4 views"
+  },
+  {
+   "id": "DEF-056",
+   "name": "QA run 51012863087 TOTAL 228 PASS 224 FAIL 4: view-exception page.check timeout 30000ms on .chilly-ai-consent-box in all 4 views after Story 92 chatbot deploy; not an overlay intercepting terms or plan controls, the inline widget script prints before the wp_footer markup, finds no .chilly-ai root, returns with no click handler, so Ask Chilly never opens the panel and the consent checkbox stays hidden and invisible",
+   "clause": "chatbot widget init waits for DOMContentLoaded while loading and runs immediately otherwise so handlers attach wherever WordPress prints the inline script; closed by default cannot block page clicks (panel hidden display none, fixed container pointer-events none, button and open panel pointer-events auto); QA chatbot-plugin-92 records closed default hidden display none aria-expanded false, waits for and page.checks the specific visible consent checkbox inside the not-hidden panel, no assertion weakened, consent required and unchecked; plugin version 0.1.1; QA chatbot-plugin-92 all 4 views",
+   "test": "tests/test_story95_chatbot_qa_repair.py",
+   "marker": "qa chatbot-plugin-92 closed-default visible-consent widget-opens all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

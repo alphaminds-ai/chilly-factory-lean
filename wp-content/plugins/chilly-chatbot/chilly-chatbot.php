@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Chilly Chatbot
  * Description: Grounded help chatbot answering only from published site content, with a ticket hook for a future free SaaS provider. Dry-run by default; no internal ticketing system.
- * Version: 0.1.0
+ * Version: 0.1.1
  * Requires at least: 6.5
  * Requires PHP: 8.3
  * WC requires at least: 8.0
@@ -12,7 +12,7 @@
  * @package chilly_chatbot
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
-define( 'CHILLY_CHATBOT_VERSION', '0.1.0' );
+define( 'CHILLY_CHATBOT_VERSION', '0.1.1' );
 
 /** Declare WooCommerce HPOS compatibility; this plugin stores no orders. */
 add_action( 'before_woocommerce_init', static function (): void {
@@ -577,9 +577,16 @@ function chilly_chatbot_assets(): void {
 }
 add_action( 'wp_enqueue_scripts', 'chilly_chatbot_assets' );
 
-/** Widget CSS: mobile safe, light and dark, no horizontal overflow. */
+/**
+ * Widget CSS: mobile safe, light and dark, no horizontal overflow.
+ * Story 95 (DEF-056): closed by default must not block page clicks,
+ * so the fixed container takes no pointer events and only the
+ * button and the open panel do; a closed panel is display none.
+ */
 function chilly_chatbot_css(): string {
-	return '.chilly-ai{position:fixed;left:12px;bottom:12px;z-index:9990;color:#101418}'
+	return '.chilly-ai{position:fixed;left:12px;bottom:12px;z-index:9990;color:#101418;pointer-events:none}'
+		. '.chilly-ai-btn,.chilly-ai-panel{pointer-events:auto}'
+		. '.chilly-ai-panel[hidden]{display:none}'
 		. '.chilly-ai-btn{min-height:44px;padding:10px 16px;border:0;border-radius:999px;background:#101418;color:#FFD02E;cursor:pointer}'
 		. '.chilly-ai-panel{position:absolute;left:0;bottom:56px;width:min(360px,calc(100vw - 24px));max-height:min(70vh,560px);overflow:auto;box-sizing:border-box;padding:14px;border-radius:16px;background:#fff;color:#101418;border:1px solid #d8dde3;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
 		. '.chilly-ai-panel header{display:flex;gap:8px;align-items:center}'
@@ -593,10 +600,16 @@ function chilly_chatbot_css(): string {
 		. '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-ai-panel{background:#171c24;color:#f2f4f7;border-color:#39424e}}';
 }
 
-/** Widget JS: textContent only, citations from server sources only. */
+/**
+ * Widget JS: textContent only, citations from server sources only.
+ * Story 95 (DEF-056): WordPress prints this inline footer script
+ * before the wp_footer widget markup, so init waits for
+ * DOMContentLoaded while loading instead of querying a root that
+ * does not exist yet and silently attaching no handlers.
+ */
 function chilly_chatbot_js(): string {
 	return <<<'JS'
-(function(){var root=document.querySelector('.chilly-ai');if(!root)return;
+function chillyAiInit(){var root=document.querySelector('.chilly-ai');if(!root)return;
 var btn=root.querySelector('.chilly-ai-btn'),panel=root.querySelector('.chilly-ai-panel'),
 log=root.querySelector('.chilly-ai-log'),form=root.querySelector('.chilly-ai-form'),
 input=root.querySelector('.chilly-ai-input'),email=root.querySelector('.chilly-ai-email'),
@@ -625,6 +638,9 @@ else{confirm.hidden=true;pending='';}})
 form.addEventListener('submit',function(e){e.preventDefault();
 if(!consent.checked){say('Please tick the consent box first.',[]);return;}
 var message=input.value.trim();if(!message)return;say('You: '+message,[]);send(message,'ask');});
-confirm.addEventListener('click',function(){if(pending){send(pending,'ticket');}});})();
+confirm.addEventListener('click',function(){if(pending){send(pending,'ticket');}});}
+if(document.readyState==='loading'){
+document.addEventListener('DOMContentLoaded',chillyAiInit);
+}else{chillyAiInit();}
 JS;
 }
