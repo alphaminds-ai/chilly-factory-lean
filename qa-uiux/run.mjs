@@ -1405,10 +1405,25 @@ for (const view of views) {
         theme: document.documentElement.getAttribute("data-theme") };
     });
     dest106.status = r.status();
+    r = await go("/destinations/");
+    const all106 = await page.evaluate(() => ({
+      status: 0,
+      flags: [...document.querySelectorAll("[data-all-destinations] .chilly-flag")].map(f => ({
+        code: f.getAttribute("data-country-code") || "", label: f.getAttribute("aria-label") || "" })),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    all106.status = r.status();
     rec("flags-106", view.name,
       flags106.status === 200 && flags106.cardFlags.length >= 1
-      && flags106.cardFlags.every(f => /^[A-Z]{2}$/.test(f.code) && /Flag of/.test(f.label) && f.text.includes(f.code))
+      && flags106.cardFlags.every(f => (/^[A-Z]{2}$/.test(f.code) && /Flag of/.test(f.label) && f.text.includes(f.code))
+        || (f.code === "" && /no country flag/.test(f.label)))
+      && flags106.cardFlags.some(f => /^[A-Z]{2}$/.test(f.code))
       && search106.flag && search106.flag.code === "JP" && /Flag of Japan/.test(search106.flag.label)
+      && all106.status === 200 && all106.flags.length >= 50
+      && all106.flags.every(f => (/^[A-Z]{2}$/.test(f.code) && /Flag of/.test(f.label))
+        || (f.code === "" && /no country flag/.test(f.label)))
+      && all106.flags.some(f => f.code === "US") && all106.flags.some(f => f.code === "GB")
+      && all106.overflow <= 1 && all106.theme === view.scheme
       && dest106.status === 200 && dest106.flag && dest106.flag.code === "JP"
       && flags106.overflow <= 1 && dest106.overflow <= 1
       && flags106.theme === view.scheme && dest106.theme === view.scheme,

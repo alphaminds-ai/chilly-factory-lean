@@ -1,5 +1,5 @@
 """Story 106: country flags (DEF-067)."""
-import json, pathlib, unittest
+import json, pathlib, shutil, subprocess, unittest
 R=pathlib.Path(__file__).resolve().parents[1]
 FN=(R/"wp-content/themes/chilly-lean/functions.php").read_text()
 JS=(R/"wp-content/themes/chilly-lean/assets/search-header.js").read_text()
@@ -31,3 +31,29 @@ class Story106(unittest.TestCase):
         i=ids.index("DEF-067"); self.assertEqual(ids[i-1],"DEF-066")
         self.assertIn("flags-106",DEFECTS["defects"][i]["marker"])
 if __name__=="__main__": unittest.main()
+
+class Story106Executed(unittest.TestCase):
+    def test_parenthetical_and_unknown_executed(self):
+        php=shutil.which("php")
+        if not php: self.skipTest("php missing")
+        code=r"""
+function add_action(...$a) {} function add_shortcode(...$a) {} function add_filter(...$a) {}
+function __($s,$d=null){return $s;} function esc_html__($s,$d=null){return $s;}
+function esc_attr__($s,$d=null){return $s;} function esc_html($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
+function esc_attr($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
+function esc_url($s){return $s;} function home_url($p="/"){return $p;}
+class FakeCountries{function get_countries(){return ["US"=>"United States (US)","GB"=>"United Kingdom (UK)","JP"=>"Japan"];}}
+class FakeWC{public $countries;function __construct(){$this->countries=new FakeCountries();}}
+function WC(){static $w=null;if(!$w)$w=new FakeWC();return $w;}
+require "wp-content/themes/chilly-lean/functions.php";
+assert(chilly_lean_country_code("United States","united-states")==="US","US parenthetical");
+assert(chilly_lean_country_code("United Kingdom","united-kingdom")==="GB","GB parenthetical");
+assert(chilly_lean_country_code("Japan","japan")==="JP","JP plain");
+assert(chilly_lean_country_code("Europe","europe")==="","regional unknown");
+assert(str_contains(chilly_lean_flag_html("Europe","europe"),"no country flag"),"globe label");
+assert(str_contains(chilly_lean_flag_html("United States","united-states"),'data-country-code="US"'),"US flag");
+echo "flags executed OK";
+"""
+        out=subprocess.run([php,"-d","zend.assertions=1","-d","assert.exception=1","-r",code],cwd=R,capture_output=True,text=True)
+        self.assertEqual(out.returncode,0,out.stderr+out.stdout)
+        self.assertIn("flags executed OK",out.stdout)

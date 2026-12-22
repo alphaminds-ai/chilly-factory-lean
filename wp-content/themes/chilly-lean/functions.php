@@ -81,7 +81,12 @@ function chilly_lean_country_code( string $name, string $slug = '' ): string {
 		if ( is_array( $list ) ) { $countries = $list; }
 	}
 	foreach ( $countries as $code => $country ) {
-		if ( is_string( $country ) && 0 === strcasecmp( trim( $country ), trim( $name ) ) ) {
+		if ( ! is_string( $country ) ) { continue; }
+		// WooCommerce names can carry a parenthetical code,
+		// for example United States (US); compare both forms.
+		$plain = trim( (string) preg_replace( '/\s*\([^)]*\)\s*$/', '', $country ) );
+		if ( 0 === strcasecmp( trim( $country ), trim( $name ) )
+			|| 0 === strcasecmp( $plain, trim( $name ) ) ) {
 			return strtoupper( (string) $code );
 		}
 	}
