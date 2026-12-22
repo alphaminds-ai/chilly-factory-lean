@@ -22,3 +22,10 @@ story-20-login-social-dashboard,unknown,unknown,unknown,unknown,unknown,no,4,4,0
 story-21-parity-qa-policy,unknown,unknown,unknown,unknown,unknown,no,1,2,1
 story-22-factory-dashboard,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
 story-26-metrics-recording,unknown,unknown,unknown,unknown,unknown,unknown,0,0,0
+story-86-terms-refund,12.43,unknown,unknown,unknown,unknown,yes,0,0,unknown
+story-87-search-fuzzy,9.38,unknown,unknown,unknown,unknown,no,1,2,unknown
+story-88-about-esim,19.1,unknown,unknown,unknown,unknown,yes,0,0,unknown
+story-89-accessibility,19.92,unknown,unknown,unknown,unknown,no,1,1,unknown
+story-90-accessibility-skip-link,7.57,unknown,unknown,unknown,unknown,yes,0,0,unknown
+story-91-logo-mark,8.72,unknown,unknown,unknown,unknown,yes,0,0,unknown
+story-92-chatbot-plugin,18.1,unknown,unknown,unknown,unknown,no,1,1,unknown
