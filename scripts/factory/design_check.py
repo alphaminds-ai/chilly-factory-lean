@@ -14,10 +14,11 @@ PALETTE = {"canvas", "surface", "surface-soft", "surface-hover",
            "ink", "muted", "line", "accent", "accent-ink"}
 COLOUR = re.compile(
     r"(?<![\w&])#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|lab|lch|"
-    r"color-mix|linear-gradient|radial-gradient|hwb|color)\s*\("
+    r"color-mix|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|light-dark|hwb|color)\s*\("
     r"|var\(\s*--[\w-]+\s*,"
     r"|(?<![\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w-])", re.I)
-ALLOW = {"assets/tokens.css", "theme.json"}
+ALLOW = {"assets/tokens.css", "theme.json",
+         "assets/hero.svg"}  # artwork asset, DESIGN.md exemption
 
 def check(root: pathlib.Path) -> list:
     theme, findings = root / THEME, []
@@ -61,7 +62,7 @@ def check(root: pathlib.Path) -> list:
                 findings.append(
                     f"{tpl.name}: exactly one {slug} part, found {count}")
     for path in sorted(theme.rglob("*")):
-        if path.suffix not in {".css", ".html", ".php"}:
+        if path.suffix not in {".css", ".html", ".php", ".js", ".svg"}:
             continue
         rel = path.relative_to(theme).as_posix()
         if rel == "assets/tokens.css":
@@ -79,6 +80,11 @@ def check(root: pathlib.Path) -> list:
         if rel in ALLOW:
             continue
         body = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+        for decl in re.findall(r"(?<![\w-])box-shadow\s*:\s*([^;}]+)",
+                               body):
+            if decl.strip() not in ("var(--chilly-shadow-card)", "none"):
+                findings.append(
+                    f"shadow second home in {rel}: {decl.strip()}")
         for hit in COLOUR.findall(body):
             findings.append(f"hardcoded colour in {rel}: {hit}")
     return findings

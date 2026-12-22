@@ -279,3 +279,7 @@ IMPLEMENTATION-NOTES.md, Sohail pasted draft corrections.
   Site Builder MCP tools call this same checker; they do not
   duplicate its rules. Offline checker behaviour never replaces
   pinned official schema validation in CI.
+- Artwork exemption: assets/hero.svg is a background artwork
+  asset and cannot read CSS variables as an external file. Its
+  raw colours are the one named exemption in the checker.
+  Every other js and svg file is scanned like css.

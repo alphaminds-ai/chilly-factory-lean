@@ -20,12 +20,18 @@ class Story121(unittest.TestCase):
                         ".x{color:var(--chilly-ink, red)}",
                         ".x{border:1px solid red}",
                         ".x{color:hwb(0 0% 0%)}",
-                        ".x{color:color(display-p3 1 0 0)}"):
+                        ".x{color:color(display-p3 1 0 0)}",
+                        ".x{background:conic-gradient(red,blue)}",
+                        ".x{color:light-dark(red,blue)}",
+                        ".x{box-shadow:0 0 99px var(--chilly-ink)}"):
                 css.write_text(original + bad)
                 self.assertTrue(design_check.check(root), bad)
             tpl = root / "wp-content/themes/chilly-vanilla/templates/page.html"
             css.write_text(original)
             tokens = root / "wp-content/themes/chilly-vanilla/assets/tokens.css"
+            js = root / "wp-content/themes/chilly-vanilla/assets/theme-toggle.js"
+            js.write_text(js.read_text() + "var c='#fff';")
+            self.assertTrue(design_check.check(root), "js hex")
             tokens_original = tokens.read_text()
             for bad in (":root{--chilly-shadow-card:0 0 99px red;}",
                         ":root{--chilly-shadow-card:0 0 99px red}",
