@@ -293,6 +293,13 @@
    "clause": "/hotspot-guide/ general steps only: hotspot depends on plan fine print, supplier-silent is unknown and never promised, daily/fair-use limits apply while sharing, dual-SIM keep home line for calls/texts and travel line for data, home roaming charges unknown to guide, no invented carrier/plan facts, linked from help search; QA hotspot-guide all 4 views no overflow",
    "test": "tests/test_story82_hotspot_dual_sim.py",
    "marker": "qa hotspot-guide live fine-print honesty all 4 views; data-hotspot-guide"
+  },
+  {
+   "id": "DEF-044",
+   "name": "Bug Hunter 2026-12-22: anonymous /wp-json/wp/v2/users returned 200 with admin username, slug and Gravatar hash; /?author=1 redirected to author archive; generator meta named exact WordPress/WooCommerce versions (issue 130)",
+   "clause": "anonymous REST /wp/v2/users routes removed (404, no username/slug/avatar hash), author archives 404, avatars render nothing so Gravatar stays off, generator meta removed, signed-in REST access kept, nothing deleted; readme.html/license.txt static hosting files named unknown follow-up; QA user-enumeration-locked all 4 views",
+   "test": "tests/test_story83_user_enumeration.py",
+   "marker": "qa user-enumeration-locked users 404 author 404 no generator all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

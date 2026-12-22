@@ -2458,3 +2458,46 @@ function chilly_legal_version_cookies( string $output, string $tag ): string {
 	return str_contains( $output, 'data-legal-version' ) ? $output : $output . chilly_legal_version_line( 'unknown' );
 }
 add_filter( 'do_shortcode_tag', 'chilly_legal_version_cookies', 20, 2 );
+
+/**
+ * Story 83 (DEF-044): Bug Hunter user-enumeration repair.
+ * Anonymous GET /wp-json/wp/v2/users returned 200 with the admin
+ * username, slug and Gravatar hash, /?author=1 redirected to the
+ * author archive, and generator meta named exact versions.
+ * Anonymous visitors get no user routes, author archives answer
+ * 404, avatars render nothing, generator meta is removed.
+ * Signed-in users keep normal access; nothing is deleted.
+ */
+function chilly_user_enum_rest_endpoints( array $endpoints ): array {
+	if ( is_user_logged_in() ) {
+		return $endpoints;
+	}
+	foreach ( array_keys( $endpoints ) as $route ) {
+		if ( str_starts_with( (string) $route, '/wp/v2/users' ) ) {
+			unset( $endpoints[ $route ] );
+		}
+	}
+	return $endpoints;
+}
+add_filter( 'rest_endpoints', 'chilly_user_enum_rest_endpoints' );
+
+function chilly_user_enum_author_404(): void {
+	if ( ! is_author() ) {
+		return;
+	}
+	global $wp_query;
+	$wp_query->set_404();
+	status_header( 404 );
+	nocache_headers();
+}
+add_action( 'template_redirect', 'chilly_user_enum_author_404', 1 );
+
+/** Gravatar stays off: no avatar markup, no hash leaves the site. */
+function chilly_user_enum_no_avatar(): string {
+	return '';
+}
+add_filter( 'get_avatar', 'chilly_user_enum_no_avatar' );
+add_filter( 'get_avatar_url', 'chilly_user_enum_no_avatar' );
+
+remove_action( 'wp_head', 'wp_generator' );
+add_filter( 'woocommerce_generator_tag', 'chilly_user_enum_no_avatar' );

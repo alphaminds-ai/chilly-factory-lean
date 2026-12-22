@@ -886,6 +886,18 @@ for (const view of views) {
       && hotspot.links.some(h => h.includes("/support/"))
       && hotspot.overflow <= 1 && hotspot.theme === view.scheme,
       JSON.stringify({ ...hotspot, text: hotspot.text.slice(0, 160) }));
+    // STORY 83: Bug Hunter user enumeration locked. Anonymous
+    // REST users and author routes leak no username or Gravatar.
+    const usersProbe = await adminLockedFetch("/wp-json/wp/v2/users");
+    const authorProbe = await adminLockedFetch("/?author=1");
+    r = await go("/");
+    const generator = await page.evaluate(() =>
+      document.querySelector('meta[name="generator"]')?.getAttribute("content") || "");
+    rec("user-enumeration-locked", view.name,
+      usersProbe.status === 404 && !/v2admin|gravatar|avatar_urls/i.test(usersProbe.body)
+      && authorProbe.status === 404 && !/v2admin|gravatar/i.test(authorProbe.body)
+      && generator === "",
+      `users=${usersProbe.status} author=${authorProbe.status} generator=${generator || "none"}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

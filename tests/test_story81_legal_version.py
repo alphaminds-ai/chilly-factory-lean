@@ -5,7 +5,7 @@ P = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-81-legal-version.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
-BLOCK = P.split("Story 81 (DEF-042): legal pages")[1]
+BLOCK = P.split("Story 81 (DEF-042): legal pages")[1].split("Story 83 (DEF-044)")[0]
 THEME = (R / "wp-content/themes/chilly-lean/functions.php").read_text()
 
 class Story81(unittest.TestCase):
