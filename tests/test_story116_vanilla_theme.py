@@ -9,6 +9,9 @@ T = R / "wp-content/themes/chilly-vanilla"
 PLUGIN = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 WF = (R / ".github/workflows/staging-deploy.yml").read_text()
 SMOKE = (R / "scripts/staging_smoke.mjs").read_text()
+CI = (R / ".github/workflows/ci.yml").read_text()
+PREVIEW = (R / "scripts/preview_screenshots.mjs").read_text()
+PURCHASE_JS = (R / "wp-content/plugins/example-hello-v2/assets/purchase.js").read_text()
 
 
 class Story116(unittest.TestCase):
@@ -24,6 +27,7 @@ class Story116(unittest.TestCase):
             "patterns/plan-picker.php", "patterns/how-it-works.php",
             "assets/tokens.css", "assets/components.css",
             "assets/theme-toggle.js", "assets/hero.svg",
+            "assets/components.css",
         ]:
             self.assertTrue((T / p).exists(), p)
         self.assertIn("Theme Name: Chilly Vanilla", (T / "style.css").read_text())
@@ -55,6 +59,13 @@ class Story116(unittest.TestCase):
         self.assertIn("function chilly_vanilla_activate_theme", PLUGIN)
         self.assertIn("switch_theme( 'chilly-vanilla' )", PLUGIN)
         self.assertIn("wp_get_theme( 'chilly-vanilla' )", PLUGIN)
+        # Repair: exact test2 host gate only, once, errors checked,
+        # so rollback is never undone by a later request.
+        self.assertIn("chilly_catalogue_host_ok()", PLUGIN)
+        self.assertIn("'test2.blackbyte.net' === $host", PLUGIN)
+        self.assertIn("chilly_vanilla_activation_done_v1", PLUGIN)
+        self.assertIn("$theme->errors()", PLUGIN)
+        self.assertIn("get_option( 'chilly_vanilla_activation_done_v1' )", PLUGIN)
         self.assertNotIn("switch_theme( 'chilly-lean' )", PLUGIN)
         self.assertIn('"chilly-vanilla"', WF)
         self.assertNotIn('"chilly-lean"', WF)
@@ -87,10 +98,51 @@ class Story116(unittest.TestCase):
         self.assertIn("data-popular-destinations", PLUGIN)
         self.assertIn("data-all-destinations", PLUGIN)
         self.assertIn("array_slice( $entries, 0, 8 )", PLUGIN)
+        # Repair: purchase flow in destination and single product.
+        for hook in ["chilly-plan-form", "chilly-plan-row",
+                     "chilly-days-input", "chilly-travellers-input",
+                     "chilly-selected-price", "chilly-price-breakdown",
+                     "chilly-add-to-cart", "chilly-view-cart",
+                     "chilly-checkout-btn", "chilly-single-purchase",
+                     "data-dryrun-panel", "chilly-pay-btn",
+                     "chilly-cart-count"]:
+            self.assertIn(hook, PLUGIN, hook)
+            self.assertIn(hook, PURCHASE_JS + PLUGIN, hook)
+        self.assertIn("[chilly_plan_purchase]",
+                      (T / "templates/single-product.html").read_text())
+        self.assertIn("add_shortcode( 'chilly_plan_purchase'", PLUGIN)
+        self.assertIn("assets/purchase.js", PLUGIN)
+        self.assertIn("'chilly-vanilla' !== get_stylesheet()", PLUGIN)
+        self.assertIn("chilly-dryrun-cart", PURCHASE_JS)
+        self.assertIn("Added to cart.", PURCHASE_JS)
+        # Destination count matches linked page: same-name groups,
+        # distinct count, all term ids rendered, no 100 cap.
+        self.assertIn("GROUP BY LOWER(TRIM(t.name))", PLUGIN)
+        self.assertIn("COUNT(DISTINCT p.ID)", PLUGIN)
+        self.assertIn("chilly_vanilla_destination_term_ids( $term )", PLUGIN)
+        self.assertIn("'posts_per_page' => -1", PLUGIN)
+        self.assertNotIn("'posts_per_page' => 100", PLUGIN.split(
+            "function chilly_vanilla_destination()")[1].split(
+            "add_shortcode( 'chilly_destination'")[0])
+        # No wp:html anywhere in the vanilla theme.
+        for item in list(T.rglob("*.html")) + list(T.rglob("*.php")):
+            self.assertNotIn("wp:html", item.read_text(), str(item))
+        # Screenshot evidence: CI artifact job, labelled sample
+        # data, real clicks, mobile/tablet/desktop light/dark.
+        self.assertIn("preview-screenshots", CI)
+        self.assertIn("upload-artifact", CI)
+        self.assertIn("types: [opened, synchronize, reopened, labeled]", CI)
+        self.assertIn("Preview sample data", PREVIEW)
+        self.assertIn("chilly-add-to-cart", PREVIEW)
+        for view in ["mobile", "tablet", "desktop"]:
+            self.assertIn(view, PREVIEW)
         # Smoke asserts vanilla marker, destinations and India.
         self.assertIn('theme !== "chilly-vanilla"', SMOKE)
         self.assertIn("/product-category/india/", SMOKE)
         self.assertIn("India smoke", SMOKE)
+        self.assertIn("India purchase smoke", SMOKE)
+        self.assertIn("Single purchase smoke", SMOKE)
+        self.assertIn("data-dest-plans", SMOKE)
         self.assertIn(
             'data-chilly-theme="chilly-vanilla"',
             (T / "functions.php").read_text(),

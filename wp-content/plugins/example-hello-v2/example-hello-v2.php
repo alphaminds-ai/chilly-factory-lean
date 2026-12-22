@@ -93,12 +93,28 @@ function example_hello_v2_search(): string {
 }
 add_shortcode( 'chilly_search', 'example_hello_v2_search' );
 
-/** Activate Chilly Vanilla theme on test2 when present (Story 116: chilly-lean parked, files kept for rollback; invalid theme never switches). */
+/**
+ * Activate Chilly Vanilla once, on the test2 host only (Story 116
+ * repair). Host gate is the exact test2 host from the site URL, so
+ * this plugin reaching live or another staging host can never
+ * switch that site's theme. The done option makes activation
+ * one-time: a manual rollback to chilly-lean is never undone by a
+ * later request. A theme with errors never switches, and the done
+ * option is not set, so a fixed theme can still activate once.
+ */
 function chilly_vanilla_activate_theme(): void {
-	if ( 'chilly-vanilla' === get_stylesheet() ) { return; }
+	if ( get_option( 'chilly_vanilla_activation_done_v1' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	if ( 'chilly-vanilla' === get_stylesheet() ) {
+		update_option( 'chilly_vanilla_activation_done_v1', '1', false );
+		return;
+	}
 	$theme = wp_get_theme( 'chilly-vanilla' );
-	if ( ! $theme->exists() ) { return; }
+	if ( ! $theme->exists() || $theme->errors() ) { return; }
 	switch_theme( 'chilly-vanilla' );
+	if ( 'chilly-vanilla' === get_stylesheet() ) {
+		update_option( 'chilly_vanilla_activation_done_v1', '1', false );
+	}
 }
 add_action( 'init', 'chilly_vanilla_activate_theme' );
 
@@ -1606,10 +1622,11 @@ function chilly_structured_data(): void {
 				'item' => is_string( $term_url ) ? $term_url : home_url( '/' ) ),
 		) );
 		$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish',
-			'posts_per_page' => 100, 'fields' => 'ids', 'meta_key' => '_price',
+			'posts_per_page' => -1,
+			'no_found_rows'  => true, 'fields' => 'ids', 'meta_key' => '_price',
 			'orderby' => 'meta_value_num', 'order' => 'ASC',
 			'tax_query' => array( array( 'taxonomy' => 'product_cat', 'field' => 'term_id',
-				'terms' => array( $term->term_id ) ) ) ) );
+				'terms' => chilly_vanilla_destination_term_ids( $term ) ) ) ) );
 		$items = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
@@ -2281,28 +2298,36 @@ add_action( 'admin_post_chilly_delete_request', 'chilly_delete_request_submit' )
  */
 
 /**
- * Destination index from published products, one row per category.
+ * Destination index from published products, one row per
+ * destination name. Same-name categories are grouped: plans is
+ * the distinct published product count across every same-name
+ * category, term_ids lists them all, and slug/url point at the
+ * shortest-slug category. The destination page renders exactly
+ * that same set, so a card count always matches its linked page.
  *
- * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}>
+ * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float,term_ids:array<int,int>}>
  */
 function chilly_vanilla_destination_index(): array {
 	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
 		return array();
 	}
-	$cached = get_transient( 'chilly_vanilla_destination_index_v1' );
+	$cached = get_transient( 'chilly_vanilla_destination_index_v2' );
 	if ( is_array( $cached ) ) {
-		/** @var array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}> $cached */
+		/** @var array<int,array{name:string,slug:string,url:string,plans:int,min_price:float,term_ids:array<int,int>}> $cached */
 		return $cached;
 	}
 	global $wpdb;
 	$rows  = $wpdb->get_results(
-		"SELECT t.name, t.slug, COUNT(DISTINCT p.ID) AS plans, MIN(CAST(pm.meta_value AS DECIMAL(12,4))) AS min_price
+		"SELECT MIN(t.name) AS name,
+		 SUBSTRING_INDEX(GROUP_CONCAT(t.slug ORDER BY LENGTH(t.slug) ASC, t.slug ASC), ',', 1) AS slug,
+		 GROUP_CONCAT(DISTINCT tt.term_id) AS term_ids,
+		 COUNT(DISTINCT p.ID) AS plans, MIN(CAST(pm.meta_value AS DECIMAL(12,4))) AS min_price
 		 FROM {$wpdb->terms} t
 		 JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id AND tt.taxonomy = 'product_cat'
 		 JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id
 		 JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'product' AND p.post_status = 'publish'
 		 JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_price' AND pm.meta_value <> ''
-		 GROUP BY t.term_id, t.name, t.slug ORDER BY t.name ASC, LENGTH(t.slug) ASC"
+		 GROUP BY LOWER(TRIM(t.name)) ORDER BY name ASC"
 	);
 	$index = array();
 	if ( is_array( $rows ) ) {
@@ -2317,15 +2342,17 @@ function chilly_vanilla_destination_index(): array {
 				'url'       => $link,
 				'plans'     => (int) $row->plans,
 				'min_price' => round( (float) $row->min_price, 2 ),
+				'term_ids'  => array_values( array_filter( array_map( 'intval', explode( ',', (string) $row->term_ids ) ) ) ),
 			);
 		}
 	}
-	set_transient( 'chilly_vanilla_destination_index_v1', $index, HOUR_IN_SECONDS );
+	set_transient( 'chilly_vanilla_destination_index_v2', $index, HOUR_IN_SECONDS );
 	return $index;
 }
 
 /** Flush the destination index when catalogue data changes. */
 function chilly_vanilla_destination_index_flush(): void {
+	delete_transient( 'chilly_vanilla_destination_index_v2' );
 	delete_transient( 'chilly_vanilla_destination_index_v1' );
 }
 add_action( 'save_post_product', 'chilly_vanilla_destination_index_flush' );
@@ -2335,10 +2362,12 @@ add_action( 'created_product_cat', 'chilly_vanilla_destination_index_flush' );
 add_action( 'deleted_product_cat', 'chilly_vanilla_destination_index_flush' );
 
 /**
- * Deduplicate destinations by name: plans sum, least price wins,
- * plain country page (shortest slug) is the link target.
+ * Destinations deduplicated by name. The index query already
+ * groups same-name categories with a distinct plan count; this
+ * keeps one row per name as the single entry point for cards,
+ * search and the destination page term set.
  *
- * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}>
+ * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float,term_ids:array<int,int>}>
  */
 function chilly_vanilla_destinations_deduped(): array {
 	$by_name = array();
@@ -2346,16 +2375,25 @@ function chilly_vanilla_destinations_deduped(): array {
 		$key = strtolower( trim( $dest['name'] ) );
 		if ( ! isset( $by_name[ $key ] ) ) {
 			$by_name[ $key ] = $dest;
-			continue;
-		}
-		$by_name[ $key ]['plans']     += $dest['plans'];
-		$by_name[ $key ]['min_price']  = min( $by_name[ $key ]['min_price'], $dest['min_price'] );
-		if ( strlen( $dest['slug'] ) < strlen( $by_name[ $key ]['slug'] ) ) {
-			$by_name[ $key ]['slug'] = $dest['slug'];
-			$by_name[ $key ]['url']  = $dest['url'];
 		}
 	}
 	return array_values( $by_name );
+}
+
+/**
+ * Every category id sharing the queried term's destination name,
+ * so the destination page renders the exact set its card counted.
+ *
+ * @return array<int,int>
+ */
+function chilly_vanilla_destination_term_ids( WP_Term $term ): array {
+	$key = strtolower( trim( $term->name ) );
+	foreach ( chilly_vanilla_destinations_deduped() as $dest ) {
+		if ( strtolower( trim( $dest['name'] ) ) === $key && array() !== $dest['term_ids'] ) {
+			return $dest['term_ids'];
+		}
+	}
+	return array( (int) $term->term_id );
 }
 
 /** Two-letter country code from the WooCommerce list, or empty. */
@@ -2588,8 +2626,12 @@ function chilly_vanilla_plan_type( string $title, string $validity, string $fup 
 	return 'fixed';
 }
 
-/** Plan fine print from published meta, absent facts stated plainly. */
-function chilly_vanilla_fine_print( int $product_id ): string {
+/**
+ * Plan fine print from published meta, absent facts stated
+ * plainly. Plain form is carried into the dry-run cart so fine
+ * print repeats in cart and checkout before any checkout path.
+ */
+function chilly_vanilla_fine_print( int $product_id, bool $plain = false ): string {
 	$fields = array(
 		'_chilly_data'       => __( 'Data', 'example-hello-v2' ),
 		'_chilly_validity'   => __( 'Validity', 'example-hello-v2' ),
@@ -2599,13 +2641,15 @@ function chilly_vanilla_fine_print( int $product_id ): string {
 		'_chilly_hotspot'    => __( 'Hotspot', 'example-hello-v2' ),
 		'_chilly_activation' => __( 'Activation', 'example-hello-v2' ),
 	);
-	$parts  = '';
+	$parts = array();
 	foreach ( $fields as $key => $label ) {
-		$val    = get_post_meta( $product_id, $key, true );
-		$val    = is_string( $val ) && '' !== trim( $val ) ? trim( $val ) : __( 'not provided by supplier', 'example-hello-v2' );
-		$parts .= '<span class="chilly-fine-item"><strong>' . esc_html( $label ) . ':</strong> ' . esc_html( $val ) . '</span>';
+		$val     = get_post_meta( $product_id, $key, true );
+		$val     = is_string( $val ) && '' !== trim( $val ) ? trim( $val ) : __( 'not provided by supplier', 'example-hello-v2' );
+		$parts[] = $plain ? $label . ': ' . $val
+			: '<span class="chilly-fine-item"><strong>' . esc_html( $label ) . ':</strong> ' . esc_html( $val ) . '</span>';
 	}
-	return '<span class="chilly-plan-fine">' . $parts . '</span>';
+	return $plain ? implode( ' · ', $parts )
+		: '<span class="chilly-plan-fine">' . implode( '', $parts ) . '</span>';
 }
 
 /** Fine print shortcode for the single product template. */
@@ -2620,10 +2664,210 @@ function chilly_vanilla_plan_fine_print_shortcode(): string {
 }
 add_shortcode( 'chilly_plan_fine_print', 'chilly_vanilla_plan_fine_print_shortcode' );
 
+
+/** One-day plan from published validity meta only. */
+function chilly_vanilla_one_day( mixed $validity ): bool {
+	return is_string( $validity ) && 1 === preg_match( '/^\s*1\s*day/i', $validity );
+}
+
 /**
- * Destination plans: one card per published plan in the queried
- * category, price inside its own card, details inside the same
- * card, toggle counts from the same classification as the cards.
+ * Checkout bar shared by destination and single-product pages:
+ * selected price, days selector for one-day plans, travellers
+ * selector, add to cart, view cart and dry-run checkout (disabled).
+ * Dry-run unchanged: the cart lives in the browser only, no
+ * payment, order or provisioning path exists here.
+ */
+function chilly_vanilla_checkout_bar( string $first_label, string $first_price, bool $first_one_day ): string {
+	$days       = '<span class="chilly-days-selector"' . ( $first_one_day ? '' : ' hidden' ) . '>'
+		. '<span class="chilly-days-label">' . esc_html__( 'Days', 'example-hello-v2' ) . '</span>'
+		. '<button type="button" class="chilly-days-minus" aria-label="' . esc_attr__( 'Remove one day', 'example-hello-v2' ) . '">&minus;</button>'
+		. '<input class="chilly-days-input" type="number" min="1" max="30" step="1" value="1" aria-label="' . esc_attr__( 'Number of days', 'example-hello-v2' ) . '" />'
+		. '<button type="button" class="chilly-days-plus" aria-label="' . esc_attr__( 'Add one day', 'example-hello-v2' ) . '">+</button></span>';
+	$travellers = '<span class="chilly-travellers-selector">'
+		. '<span class="chilly-travellers-label">' . esc_html__( 'Travellers', 'example-hello-v2' ) . '</span>'
+		. '<button type="button" class="chilly-travellers-minus" aria-label="' . esc_attr__( 'Remove one traveller', 'example-hello-v2' ) . '">&minus;</button>'
+		. '<input class="chilly-travellers-input" type="number" min="1" max="10" step="1" value="1" aria-label="' . esc_attr__( 'Number of travellers', 'example-hello-v2' ) . '" />'
+		. '<button type="button" class="chilly-travellers-plus" aria-label="' . esc_attr__( 'Add one traveller', 'example-hello-v2' ) . '">+</button></span>';
+	return '<div class="chilly-checkout-bar"><span>' . esc_html__( 'Selected plan', 'example-hello-v2' )
+		. ': <strong class="chilly-selected-price" data-chilly-price-usd="' . esc_attr( $first_price ) . '">' . esc_html( $first_label ) . '</strong>'
+		. ' <span class="chilly-price-breakdown"></span></span>' . $days . $travellers
+		. '<button type="button" class="chilly-add-to-cart">' . esc_html__( 'Add to cart', 'example-hello-v2' ) . '</button>'
+		. '<a class="chilly-view-cart" href="' . esc_url( home_url( '/cart/' ) ) . '">' . esc_html__( 'View cart', 'example-hello-v2' ) . '</a>'
+		. '<span class="chilly-added-note" role="status"></span>'
+		. '<button type="button" class="chilly-checkout-btn" disabled aria-disabled="true" data-dry-run="1">'
+		. esc_html__( 'Checkout (dry-run)', 'example-hello-v2' ) . '</button></div>'
+		. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: adding to cart takes no payment and provisions no eSIM.', 'example-hello-v2' ) . '</p>';
+}
+
+/**
+ * Selectable plan radio carrying only published plan facts for
+ * the browser dry-run cart. Escaped at every attribute.
+ */
+function chilly_vanilla_plan_radio( WP_Post $product, string $destination, bool $checked ): string {
+	$price    = get_post_meta( $product->ID, '_price', true );
+	$currency = get_post_meta( $product->ID, '_chilly_currency', true );
+	$validity = get_post_meta( $product->ID, '_chilly_validity', true );
+	$label    = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : 'USD ' )
+		. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
+	return '<input type="radio" name="chilly-plan" value="' . esc_attr( (string) $product->ID )
+		. '" data-price-label="' . esc_attr( $label )
+		. '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
+		. '" data-one-day="' . ( chilly_vanilla_one_day( $validity ) ? '1' : '0' )
+		. '" data-plan-title="' . esc_attr( get_the_title( $product ) )
+		. '" data-destination="' . esc_attr( $destination )
+		. '" data-fine-print="' . esc_attr( chilly_vanilla_fine_print( (int) $product->ID, true ) ) . '"'
+		. ( $checked ? ' checked' : '' ) . ' />';
+}
+
+/**
+ * Single-product purchase form: the same days, travellers,
+ * selected price, add to cart and dry-run checkout bar as the
+ * destination page, for the queried published product only.
+ */
+function chilly_vanilla_plan_purchase(): string {
+	$product_id = get_the_ID();
+	if ( ! $product_id || 'product' !== get_post_type( $product_id ) || 'publish' !== get_post_status( $product_id ) ) {
+		return '';
+	}
+	$product = get_post( $product_id );
+	if ( ! $product instanceof WP_Post ) {
+		return '';
+	}
+	$terms       = get_the_terms( $product_id, 'product_cat' );
+	$destination = is_array( $terms ) && isset( $terms[0] ) && $terms[0] instanceof WP_Term ? $terms[0]->name : '';
+	$price       = get_post_meta( $product_id, '_price', true );
+	$currency    = get_post_meta( $product_id, '_chilly_currency', true );
+	$validity    = get_post_meta( $product_id, '_chilly_validity', true );
+	$label       = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : 'USD ' )
+		. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
+	return '<form class="chilly-plan-form chilly-single-purchase" data-plan-purchase="1">'
+		. '<div class="chilly-plan-row" data-plan-type="' . esc_attr( chilly_vanilla_plan_type( get_the_title( $product ), is_string( $validity ) ? $validity : '', is_string( get_post_meta( $product_id, '_chilly_fup', true ) ) ? get_post_meta( $product_id, '_chilly_fup', true ) : '' ) ) . '">'
+		. '<label class="chilly-plan-select">' . chilly_vanilla_plan_radio( $product, $destination, true )
+		. '<span>' . esc_html__( 'Select this plan', 'example-hello-v2' ) . '</span></label></div>'
+		. chilly_vanilla_checkout_bar( $label, is_string( $price ) ? (string) (float) $price : '0', chilly_vanilla_one_day( $validity ) )
+		. '</form>';
+}
+add_shortcode( 'chilly_plan_purchase', 'chilly_vanilla_plan_purchase' );
+
+/** Theme toggle button for the native header part. */
+function chilly_vanilla_theme_toggle(): string {
+	return '<button type="button" class="chilly-theme-toggle" aria-pressed="false" aria-label="'
+		. esc_attr__( 'Switch to dark mode', 'example-hello-v2' ) . '">&#9790;</button>';
+}
+add_shortcode( 'chilly_theme_toggle', 'chilly_vanilla_theme_toggle' );
+
+/** Cart link with dry-run basket count for the header part. */
+function chilly_vanilla_cart_link(): string {
+	return '<a class="chilly-cart-link" href="' . esc_url( home_url( '/cart/' ) ) . '">'
+		. esc_html__( 'Cart', 'example-hello-v2' )
+		. ' <span class="chilly-cart-count" hidden>0</span></a>';
+}
+add_shortcode( 'chilly_cart_link', 'chilly_vanilla_cart_link' );
+
+/**
+ * Purchase script, vanilla theme only: the parked chilly-lean
+ * theme carries its own destination script, and loading both
+ * would double-bind add to cart after a rollback.
+ */
+function chilly_vanilla_purchase_assets(): void {
+	if ( 'chilly-vanilla' !== get_stylesheet() ) {
+		return;
+	}
+	wp_enqueue_script(
+		'chilly-vanilla-purchase',
+		plugins_url( 'assets/purchase.js', __FILE__ ),
+		array(),
+		'1.0.0',
+		array(
+			'strategy'  => 'defer',
+			'in_footer' => true,
+		)
+	);
+}
+add_action( 'wp_enqueue_scripts', 'chilly_vanilla_purchase_assets' );
+
+/**
+ * Dry-run cart and checkout panels, vanilla theme only. The cart
+ * lives only in the browser; products stay not purchasable, no
+ * WooCommerce order, payment or provisioning is created. Coupon
+ * check and terms tick-box never enable payment in dry-run.
+ */
+function chilly_vanilla_cart_checkout_panel( string $content ): string {
+	static $done = false;
+	if ( $done || 'chilly-vanilla' !== get_stylesheet() || ! is_main_query() || ! in_the_loop() ) {
+		return $content;
+	}
+	$is_cart_page     = function_exists( 'is_cart' ) && is_cart();
+	$is_checkout_page = function_exists( 'is_checkout' ) && is_checkout();
+	if ( ! $is_cart_page && ! $is_checkout_page ) {
+		return $content;
+	}
+	$done  = true;
+	$kind  = $is_checkout_page ? 'checkout' : 'cart';
+	$panel = '<section class="' . ( $is_checkout_page ? 'chilly-dryrun-checkout' : 'chilly-dryrun-cart' )
+		. '" data-dryrun-panel="' . $kind . '"><h2>'
+		. esc_html( $is_checkout_page ? __( 'Checkout summary (dry-run)', 'example-hello-v2' ) : __( 'Your cart (dry-run)', 'example-hello-v2' ) ) . '</h2>'
+		. '<div class="chilly-cart-items"></div>'
+		. '<p class="chilly-cart-empty">' . esc_html__( 'Your cart is empty.', 'example-hello-v2' )
+		. ' <a href="' . esc_url( home_url( '/destinations/' ) ) . '">' . esc_html__( 'Browse destinations', 'example-hello-v2' ) . '</a></p>'
+		. '<p class="chilly-cart-total-row">' . esc_html__( 'Total', 'example-hello-v2' )
+		. ': <strong class="chilly-cart-total">USD 0.00</strong></p>';
+	$coupon_state   = isset( $_GET['coupon_state'] ) && is_string( $_GET['coupon_state'] ) ? sanitize_text_field( wp_unslash( $_GET['coupon_state'] ) ) : 'idle';
+	if ( ! in_array( $coupon_state, array( 'invalid-format', 'unknown', 'recognised-dry-run', 'rate-limited' ), true ) ) {
+		$coupon_state = 'idle';
+	}
+	$coupon_message = 'idle' !== $coupon_state && function_exists( 'chilly_coupon_dry_run_message' ) ? chilly_coupon_dry_run_message( $coupon_state ) : '';
+	$panel         .= '<form class="chilly-coupon-dry-run" data-coupon-dry-run="1" method="post" action="'
+		. esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_coupon_dry_run', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_coupon_dry_run_check" />'
+		. '<input type="hidden" name="chilly_coupon_return" value="' . $kind . '" />'
+		. '<label for="chilly-coupon-code-' . $kind . '">' . esc_html__( 'Coupon code (dry-run check)', 'example-hello-v2' ) . '</label>'
+		. '<input id="chilly-coupon-code-' . $kind . '" class="chilly-coupon-code" type="text" name="chilly_coupon_code" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="chilly-coupon-note-' . $kind . '" />'
+		. '<button type="submit" class="chilly-coupon-check">' . esc_html__( 'Check code (dry-run)', 'example-hello-v2' ) . '</button>'
+		. '<p class="chilly-coupon-note" id="chilly-coupon-note-' . $kind . '">'
+		. esc_html__( 'Dry-run check only: checking a code does not change your total or payment on this staging site.', 'example-hello-v2' ) . '</p>'
+		. '<p class="chilly-coupon-status" data-coupon-state="' . esc_attr( $coupon_state ) . '" aria-live="polite">'
+		. esc_html( $coupon_message ) . '</p></form>';
+	if ( $is_cart_page ) {
+		$panel .= '<p class="chilly-cart-actions"><button type="button" class="chilly-clear-cart">'
+			. esc_html__( 'Clear cart', 'example-hello-v2' ) . '</button> '
+			. '<a class="chilly-go-checkout" href="' . esc_url( home_url( '/checkout/?chilly-dry-run=1' ) ) . '">'
+			. esc_html__( 'Go to checkout', 'example-hello-v2' ) . '</a></p>';
+	} else {
+		$panel .= '<label class="chilly-terms-consent" data-terms-consent="1">'
+			. '<input type="checkbox" name="chilly_terms_accept" value="1" required aria-describedby="chilly-terms-note" /> '
+			. esc_html__( 'I have read and agree to the', 'example-hello-v2' ) . ' '
+			. '<a href="' . esc_url( home_url( '/terms/' ) ) . '">' . esc_html__( 'Terms', 'example-hello-v2' ) . '</a> '
+			. esc_html__( 'and', 'example-hello-v2' ) . ' '
+			. '<a href="' . esc_url( home_url( '/refund-policy/' ) ) . '">' . esc_html__( 'Refund policy', 'example-hello-v2' ) . '</a>.'
+			. '</label>'
+			. '<p class="chilly-terms-note" id="chilly-terms-note" data-terms-state="unticked" aria-live="polite">'
+			. esc_html__( 'Tick the box to confirm you accept the terms. Payment stays disabled on this dry-run staging site either way.', 'example-hello-v2' ) . '</p>'
+			. '<p><button type="button" class="chilly-pay-btn" disabled aria-disabled="true" data-dry-run="1">'
+			. esc_html__( 'Pay (dry-run disabled)', 'example-hello-v2' ) . '</button></p>'
+			. '<p class="chilly-dryrun-note">' . esc_html__( 'Dry-run staging: no payment is taken, no eSIM is provisioned and no order is created.', 'example-hello-v2' ) . '</p>';
+	}
+	return $panel . '</section>';
+}
+add_filter( 'the_content', 'chilly_vanilla_cart_checkout_panel' );
+
+/** Let the dry-run checkout summary render though the Woo cart is empty. */
+function chilly_vanilla_dryrun_checkout_no_redirect( bool $redirect ): bool {
+	if ( 'chilly-vanilla' !== get_stylesheet() ) {
+		return $redirect;
+	}
+	return isset( $_GET['chilly-dry-run'] ) ? false : $redirect;
+}
+add_filter( 'woocommerce_checkout_redirect_empty_cart', 'chilly_vanilla_dryrun_checkout_no_redirect' );
+
+/**
+ * Destination plans: one selectable card per published plan in
+ * every same-name category (the exact set the destination card
+ * counted, no page cap), price and details inside its own card,
+ * toggle counts from the same classification as the cards, then
+ * the shared checkout bar: days, travellers, selected price, add
+ * to cart, view cart and dry-run checkout (disabled).
  */
 function chilly_vanilla_destination(): string {
 	$term = get_queried_object();
@@ -2634,7 +2878,8 @@ function chilly_vanilla_destination(): string {
 		array(
 			'post_type'      => 'product',
 			'post_status'    => 'publish',
-			'posts_per_page' => 100,
+			'posts_per_page' => -1,
+			'no_found_rows'  => true,
 			'meta_key'       => '_price',
 			'orderby'        => 'meta_value_num',
 			'order'          => 'ASC',
@@ -2642,7 +2887,7 @@ function chilly_vanilla_destination(): string {
 				array(
 					'taxonomy' => 'product_cat',
 					'field'    => 'term_id',
-					'terms'    => array( $term->term_id ),
+					'terms'    => chilly_vanilla_destination_term_ids( $term ),
 				),
 			),
 		)
@@ -2682,14 +2927,17 @@ function chilly_vanilla_destination(): string {
 			'fixed'     => __( 'Fixed', 'example-hello-v2' ),
 		) as $filter => $label
 	) {
-		$toggle .= '<button type="button" data-plan-filter="' . esc_attr( $filter )
+		$toggle .= '<button type="button" class="chilly-data-toggle-btn" data-filter="' . esc_attr( $filter ) . '" data-plan-filter="' . esc_attr( $filter )
 			. '" aria-pressed="' . ( 'all' === $filter ? 'true' : 'false' ) . '">'
 			. esc_html( $label ) . ' (' . esc_html( (string) $counts[ $filter ] ) . ')</button>';
 	}
 	$toggle .= '</div><p class="chilly-unlimited-note">'
 		. esc_html__( 'Unlimited includes daily plans that continue at the fair-use speed shown on each plan after the daily allowance.', 'example-hello-v2' )
 		. '</p>';
-	$cards = '';
+	$cards          = '';
+	$first_label    = '';
+	$first_price    = '0';
+	$first_one_day  = false;
 	foreach ( $products as $i => $product ) {
 		$price    = get_post_meta( $product->ID, '_price', true );
 		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
@@ -2704,7 +2952,14 @@ function chilly_vanilla_destination(): string {
 		if ( is_string( $validity ) && '' !== trim( $validity ) ) {
 			$meta[] = trim( $validity ) . ' ' . __( 'validity', 'example-hello-v2' );
 		}
-		$cards .= '<li class="chilly-plan-card" data-plan-type="' . esc_attr( $types[ $i ] ) . '">'
+		if ( 0 === $i ) {
+			$first_label   = $label;
+			$first_price   = is_string( $price ) ? (string) (float) $price : '0';
+			$first_one_day = chilly_vanilla_one_day( $validity );
+		}
+		$cards .= '<li class="chilly-plan-card chilly-plan-row" data-plan-type="' . esc_attr( $types[ $i ] ) . '">'
+			. '<label class="chilly-plan-select">' . chilly_vanilla_plan_radio( $product, $term->name, 0 === $i )
+			. '<span>' . esc_html__( 'Select plan', 'example-hello-v2' ) . '</span></label>'
 			. '<div class="chilly-plan-main"><span class="chilly-plan-name">'
 			. esc_html( get_the_title( $product ) ) . '</span>'
 			. ( array() === $meta ? '' : '<span class="chilly-plan-meta">' . esc_html( implode( ' · ', $meta ) ) . '</span>' )
@@ -2720,12 +2975,12 @@ function chilly_vanilla_destination(): string {
 		. esc_attr( (string) count( $products ) ) . '" data-plan-picker="1">' . $crumb . $head
 		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'example-hello-v2' ) . '</p>'
 		. $toggle
-		. '<ul class="chilly-plan-grid">' . $cards . '</ul>'
-		. '<p class="chilly-plan-empty chilly-empty" hidden>'
+		. '<form class="chilly-plan-form"><ul class="chilly-plan-grid">' . $cards . '</ul>'
+		. '<p class="chilly-plan-empty chilly-no-matching-plans chilly-empty" hidden>'
 		. esc_html__( 'No plans of this type for this destination yet. Choose All plans to see every published plan.', 'example-hello-v2' )
-		. '</p><p class="chilly-dryrun-note">'
-		. esc_html__( 'Dry-run staging: no payment is taken and no eSIM is provisioned on this site.', 'example-hello-v2' )
-		. '</p></section>';
+		. '</p>'
+		. chilly_vanilla_checkout_bar( $first_label, $first_price, $first_one_day )
+		. '</form></section>';
 }
 add_shortcode( 'chilly_destination', 'chilly_vanilla_destination' );
 add_shortcode( 'chilly_plan_picker', 'chilly_vanilla_destination' );

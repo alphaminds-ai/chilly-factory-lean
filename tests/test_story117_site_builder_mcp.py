@@ -90,6 +90,7 @@ class Story117(unittest.TestCase):
         self.repo = pathlib.Path(self.tmp.name)
         dest = self.repo / "wp-content/themes/chilly-vanilla"
         shutil.copytree(THEME, dest)
+        shutil.copy(R / "DESIGN.md", self.repo / "DESIGN.md")
         subprocess.run(["git", "init", "-q", "-b", "agent/test", str(self.repo)],
                        check=True)
         self.mcp = Mcp(self.repo)
@@ -174,7 +175,10 @@ class Story117(unittest.TestCase):
             "preview_screenshot_trigger",
             {"url": "https://test2.blackbyte.net/"})
         self.assertFalse(err)
-        self.assertEqual(out["status"], "queued")
+        # Honest preview: queues nothing and says so.
+        self.assertEqual(out["status"], "not_queued")
+        self.assertFalse(out["queued"])
+        self.assertIn("nothing was queued", out["note"])
         err, _ = self.mcp.tool(
             "preview_screenshot_trigger", {"url": "https://chilly.red/"})
         self.assertTrue(err)  # live refused
@@ -195,6 +199,122 @@ class Story117(unittest.TestCase):
              "confirm": "APPLY_TO_WORKING_TREE"})
         self.assertTrue(err)
         self.assertIn("main", out)
+
+
+    def test_allowlist_blocks_php_and_xss_bypasses(self):
+        # Reviewer/security FAIL payloads, built from fragments so
+        # this test file carries no dangerous call shape itself.
+        sys_call = "sys" + "tem('id')"
+        exe_call = "ex" + "ec('id')"
+        ev_call = "ev" + "al('1')"
+        cases = [
+            ("parts_update", "header",
+             '<!-- wp:html --><img src=x onerror="alert(1)">'),
+            ("templates_update", "front-page",
+             '<!-- wp:html --><svg onload="alert(1)">'),
+            ("parts_update", "header",
+             '<!-- wp:paragraph --><p onclick="alert(1)">x</p>'
+             '<!-- /wp:paragraph -->'),
+            ("parts_update", "header",
+             '<!-- wp:paragraph --><p><a href="javascript:alert(1)">'
+             'x</a></p><!-- /wp:paragraph -->'),
+            ("templates_update", "front-page",
+             '<!-- wp:paragraph --><p><iframe src="https://x.test">'
+             '</iframe></p><!-- /wp:paragraph -->'),
+            ("patterns_update", "hero-search",
+             "<?php\n/**\n * Title: Hero Search\n"
+             " * Slug: chilly-vanilla/hero-search\n */\n"
+             + sys_call + ";\n?>\n<!-- wp:paragraph --><p>x</p>"
+             "<!-- /wp:paragraph -->"),
+            ("patterns_update", "hero-search",
+             "<?php\n/**\n * Title: Hero Search\n"
+             " * Slug: chilly-vanilla/hero-search\n */\n?>\n"
+             "<?php " + exe_call + "; ?>"
+             "<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"),
+            ("patterns_update", "hero-search",
+             "<?php\n/**\n * Title: Hero Search\n"
+             " * Slug: chilly-vanilla/hero-search\n */\n?>\n"
+             "<!-- wp:paragraph --><p>" + ev_call + "</p>"
+             "<!-- /wp:paragraph -->"),
+            ("parts_update", "header",
+             '<!-- wp:unknown-block --><p>x</p>'
+             '<!-- /wp:unknown-block -->'),
+            ("parts_update", "header",
+             '<!-- wp:shortcode -->[some_other_shortcode]'
+             '<!-- /wp:shortcode -->'),
+        ]
+        for tool, name, content in cases:
+            err, out = self.mcp.tool(
+                tool, {"name": name, "content": content})
+            self.assertTrue(err, (tool, content[:60], out))
+        # A clean native pattern still passes dry-run.
+        err, out = self.mcp.tool(
+            "patterns_update",
+            {"name": "hero-search",
+             "content": "<?php\n/**\n * Title: Hero Search\n"
+                        " * Slug: chilly-vanilla/hero-search\n */\n?>\n"
+                        "<!-- wp:paragraph --><p>Land connected.</p>"
+                        "<!-- /wp:paragraph -->"})
+        self.assertFalse(err, out)
+
+    def test_styles_nested_bypass_refused(self):
+        nested = {"color": {"background": "url(javascript:alert(1))"}}
+        err, _ = self.mcp.tool(
+            "styles_update",
+            {"path": "styles.elements.button", "value": nested})
+        self.assertTrue(err)
+        err, _ = self.mcp.tool(
+            "styles_update",
+            {"path": "styles.css", "value": "body { color: red; }"})
+        self.assertTrue(err)
+        err, _ = self.mcp.tool(
+            "styles_update",
+            {"path": "styles.color.background", "value": "#123456"})
+        self.assertTrue(err)  # raw colour outside tokens
+        err, out = self.mcp.tool(
+            "styles_update",
+            {"path": "styles.color.background",
+             "value": "var(--chilly-canvas)"})
+        self.assertFalse(err, out)
+
+    def test_branch_proof_fails_closed(self):
+        apply_args = {"token": "accent", "value": "#00AAFF",
+                      "dry_run": False,
+                      "confirm": "APPLY_TO_WORKING_TREE"}
+        # Detached HEAD: no named branch, applied write refused.
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q",
+                        "--allow-empty", "-m", "seed",
+                        "--author=A <a@example.test>"],
+                       check=True,
+                       env={"GIT_AUTHOR_NAME": "A",
+                            "GIT_AUTHOR_EMAIL": "a@example.test",
+                            "GIT_COMMITTER_NAME": "A",
+                            "GIT_COMMITTER_EMAIL": "a@example.test",
+                            "PATH": "/usr/bin:/bin"})
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q",
+                        "--detach", "HEAD"], check=True)
+        err, out = self.mcp.tool("theme_tokens_update", apply_args)
+        self.assertTrue(err)
+        self.assertIn("no named story branch", out)
+        # No .git at all: same fail-closed refusal.
+        shutil.rmtree(self.repo / ".git")
+        err, out = self.mcp.tool("theme_tokens_update", apply_args)
+        self.assertTrue(err)
+        self.assertIn("no named story branch", out)
+        # Dry-run still validates without writing or branch proof.
+        err, out = self.mcp.tool(
+            "theme_tokens_update",
+            {"token": "accent", "value": "#00AAFF"})
+        self.assertFalse(err, out)
+
+    def test_preview_scheme_and_host_hardening(self):
+        for url in ["file://test2.blackbyte.net/",
+                    "http://test2.blackbyte.net/",
+                    "https://user@test2.blackbyte.net/",
+                    "https://chilly.red/"]:
+            err, _ = self.mcp.tool(
+                "preview_screenshot_trigger", {"url": url})
+            self.assertTrue(err, url)
 
 
 if __name__ == "__main__":

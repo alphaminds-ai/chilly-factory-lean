@@ -17,8 +17,12 @@ no longer deployed or activated on test2.
   how it works.
 - Business logic stays in plugins. Destination derivation, plan
   cards, search, login, wallet, chatbot and checkout dry-run are
-  plugin shortcodes and data. Nothing product-related is hardcoded
-  in this theme.
+  plugin shortcodes and data. The purchase flow (days and
+  travellers selectors, selected price, add to cart, view cart,
+  cart and checkout panels, checkout button disabled in dry-run
+  is the plugin gap on destination and single-product pages.
+  Nothing product-related is hardcoded in this theme, and no
+  template, part or pattern uses the raw HTML block.
 
 Test2 only. Dry-run on. Live parked.
 

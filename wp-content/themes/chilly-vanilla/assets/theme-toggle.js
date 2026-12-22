@@ -60,25 +60,5 @@
       var wanted = params.get("chilly_destination") || params.get("q") || "";
       if (filter && wanted) { filter.value = wanted; apply(); }
     });
-    // Plan type toggle: All, Unlimited, Fixed. Counts are rendered by
-    // the plugin from published plans; this only shows and hides cards.
-    document.querySelectorAll("[data-plan-picker]").forEach(function (wrap) {
-      var buttons = wrap.querySelectorAll("[data-plan-filter]");
-      var cards = wrap.querySelectorAll(".chilly-plan-card");
-      var empty = wrap.querySelector(".chilly-plan-empty");
-      buttons.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var want = btn.getAttribute("data-plan-filter");
-          buttons.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
-          var shown = 0;
-          cards.forEach(function (card) {
-            var match = want === "all" || card.getAttribute("data-plan-type") === want;
-            card.hidden = !match;
-            if (match) { shown += 1; }
-          });
-          if (empty) { empty.hidden = shown !== 0; }
-        });
-      });
-    });
   });
 })();

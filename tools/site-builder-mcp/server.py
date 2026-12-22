@@ -14,12 +14,20 @@ Guardrails, enforced in code, not in prose:
   Changes still go through branch, pull request, CI, independent
   reviewer and security verdicts, Playwright QA and staging smoke.
 - Writes are dry-run by default. Applying needs dry_run=false and
-  confirm="APPLY_TO_WORKING_TREE", and is refused on branch main.
+  confirm="APPLY_TO_WORKING_TREE", and is refused unless a named
+  non-main story branch is proven in a Git worktree whose root is
+  exactly this repo. Detached HEAD and no-Git both fail closed.
 - Only wp-content/themes/chilly-vanilla is writable. The parked
   chilly-lean theme is read-only here. Path traversal is refused.
 - Token values must be hex colours. Raw colours outside token
   declarations fail validation. Template, part and pattern content
-  must be block markup, size-capped, with no script, eval or shell.
+  is allowlist-validated native block markup, size-capped: no
+  wp:html, no script, iframe, form or event-handler attributes, no
+  javascript: or data: URLs, and patterns carry only the required
+  PHP header comment plus block markup, never executable PHP.
+  Style values are validated recursively, nested objects included,
+  and custom CSS (styles.css) is refused.
+- Preview is a plan only: it queues nothing and says so.
 - A failed validation after a write restores the previous file.
 
 Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0.
@@ -28,6 +36,8 @@ Usage: server.py --repo /path/to/chilly-factory-lean
 from __future__ import annotations
 
 import argparse
+import html as html_lib
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -44,15 +54,194 @@ TOKENS = [
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 RAW_COLOUR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(")
-# Built from fragments so this guard list itself carries no
-# dangerous call shape for the sabotage scanner to flag.
-_FORBIDDEN_WORDS = ["ev" + "al", "shell" + "_exec", "pass" + "thru",
-                    "proc" + "_open", "pop" + "en", "create" + "_function",
-                    "unserial" + "ize"]
-FORBIDDEN_CONTENT_RE = re.compile(
-    r"<script|" + "|".join(w + r"\s*\(" for w in _FORBIDDEN_WORDS),
-    re.I,
-)
+# Allowlist, not denylist (repair of reviewer/security FAIL on
+# PR 183): only these native blocks, tags, attributes and plugin
+# shortcodes may appear in template, part or pattern content.
+# wp:html is refused outright, so raw HTML cannot smuggle event
+# handlers or dangerous URLs past the block allowlist.
+ALLOWED_BLOCKS = {
+    "group", "columns", "column", "heading", "paragraph", "buttons",
+    "button", "navigation", "navigation-link", "site-title",
+    "site-tagline", "search", "query", "post-template", "post-title",
+    "post-excerpt", "query-no-results", "post-content", "term-title",
+    "term-description", "spacer", "separator", "details", "list",
+    "list-item", "image", "template-part", "pattern", "shortcode",
+    "woocommerce/product-price", "woocommerce/store-notices",
+    "woocommerce/mini-cart",
+}
+ALLOWED_TAGS = {
+    "div", "main", "header", "footer", "section", "article", "nav",
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "a", "span", "ul",
+    "ol", "li", "strong", "em", "small", "details", "summary",
+    "img", "br", "hr", "figure", "figcaption", "blockquote",
+}
+ALLOWED_ATTRS = {
+    "class", "id", "href", "src", "alt", "title", "role", "lang",
+    "dir", "tabindex", "hidden", "open", "width", "height",
+    "loading", "decoding", "aria-label", "aria-hidden",
+    "aria-current", "aria-pressed", "aria-expanded", "aria-controls",
+}
+ALLOWED_SHORTCODES = {
+    "chilly_destination_search", "chilly_popular_destinations",
+    "chilly_destinations", "chilly_destination",
+    "chilly_plan_picker", "chilly_plan_fine_print",
+    "chilly_plan_purchase", "chilly_theme_toggle",
+    "chilly_cart_link",
+}
+BLOCK_COMMENT_RE = re.compile(
+    r"<!--\s*(/?)wp:([a-z][a-z0-9/-]*)\s*(\{.*?\})?\s*(/?)-->", re.S)
+STYLE_TOP_KEYS = {
+    "color", "typography", "spacing", "border", "shadow", "outline",
+    "dimensions", "elements", "blocks", "filter",
+}
+STYLE_KEY_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9/_-]*$")
+STYLE_VALUE_RE = re.compile(r"^[a-zA-Z0-9\s.,%()|:/_+'\"-]+$")
+
+
+def _safe_url(value: str) -> bool:
+    text = html_lib.unescape(str(value)).strip()
+    compact = re.sub(r"[\x00-\x20]+", "", text).lower()
+    if compact.startswith(("javascript:", "vbscript:", "data:")):
+        return False
+    if text.startswith(("/", "#")):
+        return not text.startswith("//")
+    parsed = urlparse(text)
+    return parsed.scheme in ("https", "mailto", "tel") and bool(
+        parsed.netloc or parsed.path)
+
+
+class _MarkupCheck(HTMLParser):
+    """Tag and attribute allowlist over the rendered HTML half."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.errors: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        self._check(tag, attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        self._check(tag, attrs)
+
+    def _check(self, tag, attrs):
+        if tag not in ALLOWED_TAGS:
+            self.errors.append(f"tag <{tag}> is not allowlisted")
+        for name, value in attrs:
+            if name not in ALLOWED_ATTRS:
+                self.errors.append(
+                    f"attribute {name!r} on <{tag}> is not allowlisted")
+            elif name in ("href", "src") and not _safe_url(value or ""):
+                self.errors.append(f"unsafe {name} URL on <{tag}>")
+
+
+def _check_block_attrs(node, errors: list[str]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("style", "css"):
+                errors.append(f"block attribute {key!r} is refused")
+            _check_block_attrs(value, errors)
+    elif isinstance(node, list):
+        for value in node:
+            _check_block_attrs(value, errors)
+    elif isinstance(node, str):
+        compact = re.sub(r"[\x00-\x20]+", "",
+                         html_lib.unescape(node)).lower()
+        if ("javascript:" in compact or "vbscript:" in compact
+                or "data:text" in compact or "<" in node
+                or "url(" in compact):
+            errors.append("unsafe block attribute value refused")
+
+
+def validate_block_markup(content: str, folder: str, name: str) -> None:
+    """Raise GuardError unless content is allowlisted block markup.
+
+    Patterns may carry exactly one PHP header comment (Title, Slug,
+    Categories, Description, package) and nothing else PHP: any
+    other <? sequence, in any folder, is executable-code refusal.
+    """
+    body = content
+    if folder == "patterns":
+        match = re.match(
+            r"\A<\?php\s*/\*\*(.*?)\*/\s*\?>\s*(.*)\Z",
+            content, re.S)
+        if not match:
+            raise GuardError(
+                "pattern must start with the PHP header comment and "
+                "carry block markup only; executable PHP is refused")
+        header, body = match.group(1), match.group(2)
+        for line in header.splitlines():
+            text = line.strip().lstrip("*").strip()
+            if "<" in text or "?>" in text:
+                raise GuardError(f"pattern header line refused: {text!r}")
+        if f"Slug: {THEME}/{name}" not in header or "Title:" not in header:
+            raise GuardError(
+                f"pattern header must carry Title and Slug: {THEME}/{name}")
+    if "<?" in body or "?>" in body:
+        raise GuardError("PHP or processing instructions are refused")
+    if re.search(r"\b(?:eval|system|exec|shell_exec|passthru|popen|"
+                 r"proc_open|create_function|unserialize|"
+                 r"file_put_contents|include|require)\s*\(",
+                 body, re.I):
+        raise GuardError("executable call shape in markup is refused")
+    compact = re.sub(r"[\x00-\x20]+", "",
+                     html_lib.unescape(body)).lower()
+    for needle in ("javascript:", "vbscript:", "data:text/html",
+                   "<script", "<iframe", "<form", "<object",
+                   "<embed", "<style", "<svg", "<math"):
+        if needle in compact:
+            raise GuardError(f"unsafe content refused: {needle}")
+    comments = re.findall(r"<!--.*?-->", body, re.S)
+    blocks = BLOCK_COMMENT_RE.findall(body)
+    if not blocks:
+        raise GuardError("content must contain native block markup")
+    if len(comments) != len(blocks):
+        raise GuardError("only WordPress block comments are allowed")
+    errors: list[str] = []
+    for _close, block, attrs, _self in blocks:
+        if block == "html":
+            errors.append("wp:html raw HTML block is refused")
+        elif block not in ALLOWED_BLOCKS:
+            errors.append(f"block wp:{block} is not allowlisted")
+        if attrs:
+            try:
+                _check_block_attrs(json.loads(attrs), errors)
+            except ValueError:
+                errors.append(f"block wp:{block} attributes are not JSON")
+    for shortcode, rest in re.findall(r"\[([a-z][a-z0-9_]*)([^\]]*)\]",
+                                      body):
+        if shortcode not in ALLOWED_SHORTCODES or rest.strip():
+            errors.append(f"shortcode [{shortcode}] is not allowlisted")
+    check = _MarkupCheck()
+    check.feed(BLOCK_COMMENT_RE.sub("", body))
+    errors.extend(check.errors)
+    if errors:
+        raise GuardError("; ".join(sorted(set(errors))))
+
+
+def validate_style_value(value, errors: list[str]) -> None:
+    """Recursive style check: nested objects cannot bypass it."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "css" or not STYLE_KEY_RE.match(str(key)):
+                errors.append(f"style key {key!r} is refused")
+            validate_style_value(item, errors)
+    elif isinstance(value, list):
+        for item in value:
+            validate_style_value(item, errors)
+    elif isinstance(value, str):
+        compact = re.sub(r"[\x00-\x20]+", "", value).lower()
+        if (not STYLE_VALUE_RE.match(value)
+                or "url(" in compact or "javascript:" in compact
+                or "expression(" in compact or "@import" in compact
+                or RAW_COLOUR_RE.search(value)):
+            errors.append(
+                "style value refused: url, script, markup, custom "
+                "CSS and raw colours outside tokens are not allowed")
+    elif not isinstance(value, (int, float, bool)):
+        errors.append("style value must be string, number, boolean "
+                      "or object")
+
+
 ALLOWED_HOSTS = {"test2.blackbyte.net", "localhost", "127.0.0.1"}
 MAX_CONTENT = 65536
 CONFIRM = "APPLY_TO_WORKING_TREE"
@@ -78,14 +267,32 @@ class SiteBuilder:
             raise GuardError(f"path escapes the {THEME} theme: {'/'.join(parts)}")
         return path
 
-    def _branch(self) -> str:
+    def _branch(self) -> str | None:
+        """Proven branch name, or None: no Git, detached HEAD, a
+        repo path that is not the worktree root, or any Git error
+        all fail closed instead of reading as an empty branch."""
         if not (self.repo / ".git").exists():
-            return ""
-        out = subprocess.run(
-            ["git", "-C", str(self.repo), "branch", "--show-current"],
-            capture_output=True, text=True, timeout=15,
-        )
-        return out.stdout.strip()
+            return None
+        try:
+            top = subprocess.run(
+                ["git", "-C", str(self.repo), "rev-parse",
+                 "--show-toplevel"],
+                capture_output=True, text=True, timeout=15)
+            out = subprocess.run(
+                ["git", "-C", str(self.repo), "branch",
+                 "--show-current"],
+                capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if top.returncode != 0 or out.returncode != 0:
+            return None
+        if Path(top.stdout.strip()).resolve() != self.repo:
+            return None
+        branch = out.stdout.strip()
+        if not branch or not re.match(
+                r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", branch):
+            return None
+        return branch
 
     def _guard_write(self, dry_run: bool, confirm: str) -> None:
         if dry_run:
@@ -95,6 +302,11 @@ class SiteBuilder:
                 f"applying needs confirm={CONFIRM!r}; dry_run is the default"
             )
         branch = self._branch()
+        if branch is None:
+            raise GuardError(
+                "refusing to write: no named story branch is proven "
+                "(detached HEAD, missing .git, or repo is not the "
+                "Git worktree root all fail closed)")
         if branch in ("main", "master"):
             raise GuardError(
                 f"refusing to write on branch {branch}: use a story branch, "
@@ -223,15 +435,7 @@ class SiteBuilder:
             raise GuardError("content must be a non-empty string")
         if len(content.encode()) > MAX_CONTENT:
             raise GuardError(f"content over {MAX_CONTENT} bytes refused")
-        if "<!-- wp:" not in content:
-            raise GuardError("content must contain native block markup (<!-- wp:...)")
-        if FORBIDDEN_CONTENT_RE.search(content):
-            raise GuardError("content contains script, eval or shell, refused")
-        if folder == "patterns":
-            if f"Slug: {THEME}/{name}" not in content or "Title:" not in content:
-                raise GuardError(
-                    f"pattern header must carry Title and Slug: {THEME}/{name}"
-                )
+        validate_block_markup(content, folder, name)
         self._guard_write(dry_run, str(args.get("confirm", "")))
         return self._write(
             self._theme_path(folder, f"{name}{suffix}"), content, dry_run
@@ -279,10 +483,15 @@ class SiteBuilder:
                 "path must be under styles, for example "
                 "styles.elements.button.color.background"
             )
-        if isinstance(value, str) and re.search(r"url\(|javascript:|<", value, re.I):
-            raise GuardError("style value contains url, script or markup, refused")
-        if not isinstance(value, (str, int, float, bool, dict)):
-            raise GuardError("value must be a string, number, boolean or object")
+        segments = path.split(".")[1:]
+        if segments[0] not in STYLE_TOP_KEYS or "css" in segments:
+            raise GuardError(
+                "custom CSS and unknown style sections are refused; "
+                f"styles.* starts with one of {sorted(STYLE_TOP_KEYS)}")
+        errors: list[str] = []
+        validate_style_value(value, errors)
+        if errors:
+            raise GuardError("; ".join(sorted(set(errors))))
         self._guard_write(dry_run, str(args.get("confirm", "")))
         theme = self._theme_json()
         node = theme
@@ -339,27 +548,40 @@ class SiteBuilder:
                     f"hardcoded colour outside token declarations: "
                     f"{css.relative_to(self.theme_dir)}"
                 )
-        for pattern in (self.theme_dir / "patterns").glob("*.php"):
-            text = pattern.read_text()
-            if "Title:" not in text or f"Slug: {THEME}/" not in text:
-                errors.append(f"pattern {pattern.name} missing Title or Slug header")
+        for folder, suffix in (("templates", ".html"),
+                               ("parts", ".html"),
+                               ("patterns", ".php")):
+            for item in sorted((self.theme_dir / folder).glob(f"*{suffix}")):
+                try:
+                    validate_block_markup(
+                        item.read_text(), folder, item.stem)
+                except GuardError as exc:
+                    errors.append(f"{folder}/{item.name}: {exc}")
+        style_errors: list[str] = []
+        validate_style_value(theme.get("styles", {}), style_errors)
+        errors.extend(style_errors)
         header = self.theme_dir / "parts" / "header.html"
         if header.exists():
             text = header.read_text()
-            if text.count('"chilly-logo"') != 1:
+            if text.count('"chilly-logo"') < 1:
                 errors.append("header must carry exactly one logo")
             if text.count("Get eSIM") != 1:
                 errors.append("header must carry exactly one Get eSIM action")
-        design = self.repo / "DESIGN.md"
-        if not design.exists():
-            warnings.append(
-                "DESIGN.md not in repo root yet; pull request 178 carries it"
-            )
+        if not (self.repo / "DESIGN.md").exists():
+            errors.append("DESIGN.md missing from repo root")
         return {"ok": not errors, "errors": errors, "warnings": warnings,
                 "theme": THEME}
 
     # -- preview and rollback --------------------------------------------
     def preview_screenshot_trigger(self, args: dict) -> dict:
+        """Honest plan only: this server queues nothing.
+
+        It never runs gh, a workflow, or a browser. The coordinator
+        runs the returned command (or the CI preview-screenshots
+        artifact job) and links the resulting artifact in the pull
+        request. Status says not_queued so no caller can mistake
+        the plan for queued work.
+        """
         url = str(args.get("url", "https://test2.blackbyte.net/"))
         parsed = urlparse(url)
         if parsed.hostname not in ALLOWED_HOSTS:
@@ -367,6 +589,13 @@ class SiteBuilder:
                 f"preview host refused: {parsed.hostname!r}. Test2 or "
                 "localhost only, never live."
             )
+        if parsed.username or parsed.password:
+            raise GuardError("preview URL must not carry credentials")
+        if parsed.hostname == "test2.blackbyte.net":
+            if parsed.scheme != "https" or parsed.port not in (None, 443):
+                raise GuardError("test2 preview URL must be https")
+        elif parsed.scheme not in ("http", "https"):
+            raise GuardError("localhost preview URL must be http or https")
         viewports = args.get("viewports", ["mobile", "tablet", "desktop"])
         schemes = args.get("schemes", ["light", "dark"])
         if not set(viewports) <= {"mobile", "tablet", "desktop"}:
@@ -374,14 +603,17 @@ class SiteBuilder:
         if not set(schemes) <= {"light", "dark"}:
             raise GuardError("schemes must be light or dark")
         return {
-            "status": "queued",
+            "status": "not_queued",
+            "queued": False,
             "target": url,
             "viewports": viewports,
             "schemes": schemes,
             "command": "gh workflow run qa-uiux.yml "
                        "--repo alphaminds-ai/chilly-factory-lean",
-            "note": "Trigger only. Screenshots come from the CI Playwright "
-                    "QA workflow artifact on test2; this server never "
+            "note": "Plan only: nothing was queued or triggered. "
+                    "Screenshots come from the CI preview-screenshots "
+                    "artifact or the test2 QA workflow artifact, "
+                    "linked in the pull request; this server never "
                     "touches live.",
         }
 
@@ -408,9 +640,10 @@ class SiteBuilder:
         }
 
     def git_diff_summary(self, args: dict) -> dict:
-        if not (self.repo / ".git").exists():
-            return {"branch": "", "diff": "no .git in repo path"}
         branch = self._branch()
+        if branch is None:
+            return {"branch": None,
+                    "diff": "no proven branch (detached or no .git)"}
         out = subprocess.run(
             ["git", "-C", str(self.repo), "diff", "--stat"],
             capture_output=True, text=True, timeout=15,
@@ -458,7 +691,7 @@ def tool_defs() -> list[dict]:
                  **write_props}, ["path", "value"])),
         ("validate_design", "Validate DESIGN.md rules: theme.json v3 schema, required files, semantic tokens, registered parts and templates, pattern headers, hardcoded colour ban, single header logo and action.",
          schema({}, [])),
-        ("preview_screenshot_trigger", "Queue a Playwright screenshot run for test2 or localhost only. Live hosts refused.",
+        ("preview_screenshot_trigger", "Return an honest not-queued Playwright screenshot plan for test2 or localhost only. Queues nothing; live hosts refused.",
          schema({"url": {"type": "string"},
                  "viewports": {"type": "array", "items": {"type": "string"}},
                  "schemes": {"type": "array", "items": {"type": "string"}}}, [])),

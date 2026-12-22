@@ -295,6 +295,30 @@ try {
       || indiaCards < 1 || !indiaAll || Number(indiaAll[1]) !== indiaCards)
     throw new Error(`Smoke India plans status=${india.status} cards=${indiaCards} all=${indiaAll?.[1]}`);
   console.log(`India smoke: status=${india.status} planCards=${indiaCards}`);
+  // Story 116 repair: purchase flow restored in vanilla (days,
+  // travellers, selected price, add to cart, dry-run checkout),
+  // destination card count matches the linked India page, and a
+  // single product page carries the same purchase bar.
+  const indiaDest = destBody.match(/data-dest-name="India" data-dest-plans="(\d+)"/i);
+  const purchaseHooks = ["chilly-plan-form", "chilly-days-input",
+    "chilly-travellers-input", "chilly-selected-price",
+    "chilly-add-to-cart", "chilly-view-cart", "chilly-checkout-btn",
+    'data-dry-run="1"'];
+  const missingHooks = purchaseHooks.filter((h) => !indiaBody.includes(h));
+  if (!indiaDest || Number(indiaDest[1]) !== indiaCards || missingHooks.length)
+    throw new Error(`Smoke India purchase/count card=${indiaDest?.[1]} cards=${indiaCards} missing=${missingHooks.join(",")}`);
+  console.log(`India purchase smoke: cardCount=${indiaDest[1]} cards=${indiaCards} hooks=ok`);
+  const productHref = indiaBody.match(/class="chilly-plan-view" href="([^"]+)"/)?.[1] || "";
+  const productUrl = new URL(productHref, target);
+  if (productUrl.hostname !== "test2.blackbyte.net")
+    throw new Error(`Smoke product link host ${productUrl.hostname}`);
+  const product = await fetch(productUrl, { signal: AbortSignal.timeout(15000) });
+  const productBody = await product.text();
+  const missingSingle = purchaseHooks.filter((h) => !productBody.includes(h));
+  if (product.status !== 200 || !productBody.includes("chilly-single-purchase")
+      || missingSingle.length)
+    throw new Error(`Smoke single purchase status=${product.status} missing=${missingSingle.join(",")}`);
+  console.log(`Single purchase smoke: status=${product.status} hooks=ok`);
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",

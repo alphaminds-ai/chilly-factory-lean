@@ -49,7 +49,8 @@ class Story67(unittest.TestCase):
                        "'name' => 'Destinations', 'item' => home_url( '/shop/' )",
                        "$term->name", "get_term_link( $term )",
                        "'@type' => 'ItemList'", "'post_status' => 'publish'",
-                       "'posts_per_page' => 100", "'orderby' => 'meta_value_num'",
+                       "'posts_per_page' => -1", "'orderby' => 'meta_value_num'",
+                       "chilly_vanilla_destination_term_ids( $term )",
                        "chilly_product_schema( $product )"]:
             self.assertIn(marker, BLOCK, marker)
         self.assertIn("if ( array() !== $items )", BLOCK)  # empty means no ItemList

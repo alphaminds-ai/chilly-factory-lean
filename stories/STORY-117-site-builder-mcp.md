@@ -14,14 +14,22 @@ Git rollback planning, at exact head?
   tools/list proof and typed input schemas, additional
   properties refused.
 - requires-2: writes dry-run by default, confirm required,
-  refused on main, only chilly-vanilla writable, traversal,
-  script, eval and shell refused, failed validation restores
-  the previous file.
+  applied writes refused unless a named non-main story branch is
+  proven in a Git worktree rooted at the repo (detached HEAD and
+  no-Git fail closed), only chilly-vanilla writable, traversal
+  refused, allowlist block markup only: wp:html, script, iframe,
+  form, event handlers, javascript: URLs and unknown blocks or
+  shortcodes refused, patterns carry only the PHP header comment
+  plus block markup with executable PHP refused, style values
+  validated recursively with custom CSS refused, failed
+  validation restores the previous file.
 - ensures-1: token, template, part, pattern and style read and
   update work in a test working tree; validate_design catches
-  hardcoded colours; preview trigger queues test2 and refuses
-  live; rollback plan accepts backup tags and pull request
-  reverts only.
+  hardcoded colours and unsafe markup in existing theme files;
+  preview returns an honest not-queued plan for test2 or
+  localhost, queues nothing, and refuses live, non-https test2
+  and credential URLs; rollback plan accepts backup tags and
+  pull request reverts only.
 - invariants-1: server never commits, pushes, merges, deploys
   or calls WordPress; test2 only, dry-run ON, live parked.
 - failure-1: any guardrail breach fails the test suite.

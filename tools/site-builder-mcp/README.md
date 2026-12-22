@@ -27,7 +27,7 @@ Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0
 | `patterns_list` / `patterns_read` / `patterns_update` | `name`, `content`, `dry_run`, `confirm` | Block patterns in `patterns/`, Title and Slug header required |
 | `styles_read` / `styles_update` | `path` under `styles.*`, `value`, `dry_run`, `confirm` | Global and block styles in theme.json |
 | `validate_design` | none | DESIGN.md rules: theme.json version 3 and schema, required files, semantic tokens, registered parts and templates, pattern headers, hardcoded colour ban, one header logo and one Get eSIM action |
-| `preview_screenshot_trigger` | `url`, `viewports`, `schemes` | Queue Playwright screenshots for test2 or localhost only |
+| `preview_screenshot_trigger` | `url`, `viewports`, `schemes` | Honest not-queued screenshot plan for test2 or localhost only; queues nothing |
 | `git_rollback_plan` | `ref` (`theme-backup-*` or `revert-pr-<n>`) | Guarded rollback steps, plan only |
 | `git_diff_summary` | none | Current branch and working-tree diff summary |
 
@@ -41,11 +41,20 @@ Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0
   verdicts at the exact head, Playwright QA and test2 smoke
   still decide every change.
 - Dry-run is the default. Applying needs `dry_run=false` and
-  `confirm="APPLY_TO_WORKING_TREE"`, and is refused on `main`.
+  `confirm="APPLY_TO_WORKING_TREE"`, and is refused unless a
+  named non-main story branch is proven in a Git worktree rooted
+  at the repo. Detached HEAD and no-Git fail closed.
 - Only `wp-content/themes/chilly-vanilla` is writable. The parked
-  `chilly-lean` theme is read-only here. Path traversal, script,
-  eval and shell content are refused. Content is size-capped and
-  must be native block markup.
+  `chilly-lean` theme is read-only here. Path traversal is
+  refused. Content is size-capped allowlist native block markup:
+  `wp:html`, script, iframe, form, event handlers, `javascript:`
+  URLs, unknown blocks and unknown shortcodes are refused, and
+  patterns carry only the PHP header comment plus block markup,
+  never executable PHP. Style values are checked recursively,
+  nested objects included, and custom CSS is refused.
+- Preview queues nothing and returns `status: not_queued` with
+  the command for the coordinator; screenshots come from the CI
+  preview-screenshots artifact or the test2 QA workflow.
 - Token values must be hex colours from the semantic allowlist.
   Raw colours outside token declarations fail validation, and a
   failed validation after a write restores the previous file.
@@ -54,5 +63,8 @@ Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0
 
 `tests/test_story117_site_builder_mcp.py` starts the real server,
 lists the tools, and exercises read, dry-run, apply, confirm,
-main-branch refusal, traversal refusal, script refusal, hardcoded
-colour validation, live-host refusal and rollback planning.
+main, detached-HEAD and no-Git refusal, traversal refusal,
+allowlist refusals for event handlers, `javascript:` URLs,
+`wp:html` and arbitrary pattern PHP, nested style bypass,
+hardcoded colour validation, honest not-queued preview,
+live-host refusal and rollback planning.

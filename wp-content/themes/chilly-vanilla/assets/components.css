@@ -168,3 +168,47 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
   .chilly-search-btn { width: 100%; }
   .chilly-footer-grid { grid-template-columns: 1fr; }
 }
+
+/* Purchase flow (plugin gap markup, token skin only): selectable
+   plan cards, days and travellers steppers, selected price,
+   add to cart, view cart and checkout in dry-run (disabled). */
+.chilly-logo { margin: 0; }
+.chilly-logo a { text-decoration: none; }
+.chilly-cart-link { display: inline-flex; align-items: center; gap: 6px; }
+.chilly-cart-count { background: var(--chilly-accent); color: var(--chilly-accent-ink); border-radius: var(--chilly-radius-control); padding: 2px 8px; font-size: 0.8125rem; font-weight: 800; }
+.chilly-cart-count[hidden] { display: none; }
+.chilly-footer-col p { margin: 0 0 10px; }
+.chilly-footer-col a { color: var(--chilly-muted); text-decoration: none; }
+.chilly-footer-col a:hover { color: var(--chilly-ink); text-decoration: underline; }
+.chilly-plan-card { cursor: pointer; }
+.chilly-plan-select { display: flex; align-items: center; gap: 10px; font-weight: 700; margin-bottom: 10px; }
+.chilly-plan-select input { width: 22px; height: 22px; accent-color: var(--chilly-ink); }
+.chilly-plan-card:has(input:checked) { border-color: var(--chilly-ink); }
+.chilly-checkout-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 24px; background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-card); box-shadow: var(--chilly-shadow-card); padding: 20px 24px; }
+.chilly-selected-price { font-size: 1.25rem; }
+.chilly-price-breakdown { color: var(--chilly-muted); }
+.chilly-days-selector, .chilly-travellers-selector { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.chilly-days-selector[hidden] { display: none; }
+.chilly-days-minus, .chilly-days-plus, .chilly-travellers-minus, .chilly-travellers-plus, .chilly-cart-qty-btn { width: 44px; height: 44px; border-radius: var(--chilly-radius-control); border: 1px solid var(--chilly-line); background: var(--chilly-surface-soft); color: var(--chilly-ink); font: inherit; font-size: 1.125rem; cursor: pointer; }
+.chilly-days-input, .chilly-travellers-input { width: 64px; height: 44px; text-align: center; font: inherit; color: var(--chilly-ink); background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); }
+.chilly-add-to-cart { border: 0; border-radius: var(--chilly-radius-control); background: var(--chilly-accent); color: var(--chilly-accent-ink); font: inherit; font-weight: 800; padding: 14px 28px; min-height: 48px; cursor: pointer; }
+.chilly-add-to-cart[disabled] { opacity: 0.5; cursor: not-allowed; }
+.chilly-view-cart, .chilly-go-checkout { font-weight: 800; }
+.chilly-added-note { color: var(--chilly-muted); font-weight: 700; }
+.chilly-checkout-btn, .chilly-pay-btn { border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); background: var(--chilly-surface-soft); color: var(--chilly-muted); font: inherit; font-weight: 800; padding: 14px 28px; min-height: 48px; cursor: not-allowed; }
+.chilly-dryrun-note { color: var(--chilly-muted); }
+.chilly-dryrun-cart, .chilly-dryrun-checkout { background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-card); box-shadow: var(--chilly-shadow-card); padding: 24px; margin: 24px 0; }
+.chilly-cart-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 0; border-bottom: 1px solid var(--chilly-line); }
+.chilly-cart-item-main { font-weight: 800; flex: 1; min-width: 180px; }
+.chilly-cart-fine { flex-basis: 100%; color: var(--chilly-muted); font-size: 0.875rem; }
+.chilly-cart-remove, .chilly-clear-cart, .chilly-coupon-check { border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); background: var(--chilly-surface-soft); color: var(--chilly-ink); font: inherit; font-weight: 700; padding: 10px 20px; min-height: 44px; cursor: pointer; }
+.chilly-cart-total-row { font-size: 1.125rem; }
+.chilly-coupon-dry-run { margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.chilly-coupon-code { font: inherit; color: var(--chilly-ink); background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); padding: 12px 18px; min-height: 48px; }
+.chilly-terms-consent { display: block; margin-top: 20px; }
+@media (max-width: 640px) {
+  .chilly-checkout-bar { align-items: stretch; flex-direction: column; }
+  .chilly-add-to-cart, .chilly-checkout-btn { width: 100%; }
+}
+
+.chilly-get-esim { background: var(--chilly-accent); color: var(--chilly-accent-ink); border-radius: var(--chilly-radius-control); padding: 12px 24px; text-decoration: none; }
