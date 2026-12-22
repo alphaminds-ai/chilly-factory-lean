@@ -1,6 +1,6 @@
 {
  "version": 1,
- "rule": "Ask Check Decide Save Pick at every gate. Unknown never PASS. No secret values in any saved record.",
+ "rule": "Ask Check Decide Save Pick at every gate. Unknown never PASS. No secret values in any saved record. Watchdog DEF-039: idle line with ready work must start-next-lane in the same hourly run via scripts/factory/watchdog.py, not only report idle; idle with no ready story or unknown state is raise-defect; active lane or open pull request is report-progress, never a duplicate lane; parked items never auto-started.",
  "definitions": {
   "ask": "ASK = what question must this gate answer, who or what is asked, exact head and story named.",
   "check": "CHECK = evidence checked (checks run, reviewer, security, QA, deploy, phone); unknown stays unknown; a stale head does not count.",
