@@ -52,6 +52,20 @@ function chilly_vanilla_assets(): void {
 		$version( 'assets/components.css' )
 	);
 	wp_enqueue_script(
+		'chilly-vanilla-cookie-consent',
+		get_theme_file_uri( 'assets/cookie-consent.js' ),
+		array(),
+		$version( 'assets/cookie-consent.js' ),
+		array( 'strategy' => 'defer', 'in_footer' => true )
+	);
+	wp_enqueue_script(
+		'chilly-vanilla-autocomplete',
+		get_theme_file_uri( 'assets/autocomplete.js' ),
+		array(),
+		$version( 'assets/autocomplete.js' ),
+		array( 'strategy' => 'defer', 'in_footer' => true )
+	);
+	wp_enqueue_script(
 		'chilly-vanilla-toggle',
 		get_theme_file_uri( 'assets/theme-toggle.js' ),
 		array(),
@@ -82,3 +96,21 @@ function chilly_vanilla_marker(): void {
 	echo '<p data-chilly-theme="chilly-vanilla" hidden>Chilly Vanilla theme</p>';
 }
 add_action( 'wp_footer', 'chilly_vanilla_marker' );
+
+/** Cookie consent banner, hidden until script finds no choice. */
+function chilly_vanilla_cookie_banner(): void {
+	$btn = static fn( string $v, string $label ): string =>
+		'<button type="button" class="chilly-cookie-btn" data-cookie-choice="'
+		. $v . '">' . esc_html( $label ) . '</button>';
+	echo '<section class="chilly-cookie-banner" data-cookie-consent hidden aria-label="'
+		. esc_attr__( 'Cookie choice', 'chilly-vanilla' ) . '"><p><strong>'
+		. esc_html__( 'Your cookie choice', 'chilly-vanilla' ) . '</strong> '
+		. esc_html__( 'We use necessary cookies to run the shop and remember this choice. Optional cookies are off unless you accept. We do not currently use analytics or advertising cookies; the only optional cookie is affiliate attribution.', 'chilly-vanilla' )
+		. ' <a href="' . esc_url( home_url( '/cookies/' ) ) . '">'
+		. esc_html__( 'Read the cookie page', 'chilly-vanilla' ) . '</a></p>'
+		. '<div class="chilly-cookie-actions">'
+		. $btn( 'accepted', __( 'Accept optional', 'chilly-vanilla' ) )
+		. $btn( 'rejected', __( 'Reject optional', 'chilly-vanilla' ) )
+		. '</div></section>';
+}
+add_action( 'wp_footer', 'chilly_vanilla_cookie_banner' );

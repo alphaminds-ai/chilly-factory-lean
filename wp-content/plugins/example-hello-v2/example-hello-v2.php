@@ -348,6 +348,13 @@ function chilly_ensure_chatbot_plugin(): void {
 	}
 }
 add_action( 'init', 'chilly_ensure_chatbot_plugin', 6 );
+/** Activate autocomplete plugin on test2 only. */
+function chilly_ensure_autocomplete_plugin(): void {
+	if ( ! chilly_catalogue_host_ok() || ! file_exists( WP_PLUGIN_DIR . '/chilly-autocomplete/chilly-autocomplete.php' ) ) { return; }
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	if ( ! is_plugin_active( 'chilly-autocomplete/chilly-autocomplete.php' ) ) { activate_plugin( 'chilly-autocomplete/chilly-autocomplete.php' ); }
+}
+add_action( 'init', 'chilly_ensure_autocomplete_plugin', 6 );
 
 /** Install + activate WooCommerce on test2 only, once, native upgrader. */
 function chilly_ensure_woocommerce(): void {
@@ -2577,12 +2584,17 @@ add_action( 'template_redirect', 'chilly_vanilla_destinations_page' );
 function chilly_vanilla_search_form(): string {
 	static $n = 0;
 	++$n;
-	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) ) . '">'
+	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) )
+		. '" toolname="search_destinations" tooldescription="Search published eSIM destinations by name or country code. Read-only navigation search." toolautosubmit>'
 		. '<div class="chilly-search-pill"><label class="screen-reader-text" for="chilly-search-input-' . $n . '">'
 		. esc_html__( 'Where are you travelling?', 'example-hello-v2' ) . '</label>'
 		. '<input id="chilly-search-input-' . $n . '" class="chilly-search-input" type="search" name="chilly_destination" '
-		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'example-hello-v2' ) . '" autocomplete="off" maxlength="80" />'
-		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'example-hello-v2' ) . '</button></div></form>';
+		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'example-hello-v2' ) . '" autocomplete="off" maxlength="80" '
+		. 'role="combobox" aria-expanded="false" aria-controls="chilly-autocomplete-' . $n . '" aria-autocomplete="list" '
+		. 'toolparamdescription="Destination name or two-letter country code" />'
+		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'example-hello-v2' ) . '</button></div>'
+		. '<ul id="chilly-autocomplete-' . $n . '" class="chilly-autocomplete" role="listbox" hidden></ul>'
+		. '<p class="screen-reader-text chilly-autocomplete-status" role="status" aria-live="polite"></p></form>';
 }
 add_shortcode( 'chilly_destination_search', 'chilly_vanilla_search_form' );
 
@@ -3554,4 +3566,5 @@ function chilly_default_category_404(): void {
 	nocache_headers();
 }
 add_action( 'template_redirect', 'chilly_default_category_404', 1 );
+
 

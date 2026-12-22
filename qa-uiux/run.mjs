@@ -160,6 +160,34 @@ for (const view of views) {
       && !consent0.ref && consent0.choice === null && consent0.overflow <= 1
       && consent1.hidden && consent1.choice === "rejected" && !consent1.ref && consent1.theme === view.scheme,
       JSON.stringify({ consent0, consent1 }));
+    // Story 122 autocomplete: UAE exact code, keyboard, empty,
+    // currency refusal, floating gap at least 12px, WebMCP attrs.
+    await page.fill(".chilly-search-input", "AE");
+    await page.waitForSelector(".chilly-autocomplete li", { timeout: 10000 });
+    const ac = await page.evaluate(() => {
+      const list = document.querySelector(".chilly-autocomplete");
+      const first = list?.querySelector("li");
+      const ask = document.querySelector("[data-chilly-chatbot-open], .chilly-chatbot-open");
+      const lr = list?.getBoundingClientRect(), ar = ask?.getBoundingClientRect();
+      return { first: first?.textContent || "", expanded:
+        document.querySelector(".chilly-search-input")?.getAttribute("aria-expanded"),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        toolname: document.querySelector(".chilly-search")?.getAttribute("toolname"),
+        gap: lr && ar ? Math.max(ar.top - lr.bottom, lr.top - ar.bottom) : -1, askExists: !!ask };
+    });
+    await page.keyboard.press("ArrowDown");
+    const acActive = await page.evaluate(() =>
+      document.querySelector(".chilly-search-input")?.getAttribute("aria-activedescendant") || "");
+    await page.keyboard.press("Escape");
+    const acClosed = await page.evaluate(() =>
+      document.querySelector(".chilly-autocomplete")?.hidden === true);
+    const acCurrency = (await ctx.request.get(
+      BASE + "/wp-json/chilly/v1/autocomplete?q=AE&currency=AED")).status();
+    rec("autocomplete-122", view.name,
+      /United Arab Emirates/.test(ac.first) && ac.expanded === "true"
+      && ac.overflow <= 1 && ac.toolname === "search_destinations"
+      && ac.askExists && ac.gap >= 12 && !!acActive && acClosed && acCurrency === 400,
+      JSON.stringify({ ac, acActive, acClosed, acCurrency }));
     rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
     // Story 68/72: gates panel is admin-only; logged out = 200
     // locked/login page (DEF-032), no leak, no 404 console error.

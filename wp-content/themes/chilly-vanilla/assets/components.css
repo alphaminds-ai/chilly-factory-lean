@@ -212,3 +212,15 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
 }
 
 .chilly-get-esim { background: var(--chilly-accent); color: var(--chilly-accent-ink); border-radius: var(--chilly-radius-control); padding: 12px 24px; text-decoration: none; }
+
+/* Cookie consent and autocomplete, token skin only. */
+.chilly-cookie-banner { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 60; max-width: 760px; margin: 0 auto; background: var(--chilly-surface); color: var(--chilly-ink); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-card); box-shadow: var(--chilly-shadow-card); padding: 20px; }
+.chilly-cookie-banner[hidden] { display: none; }
+.chilly-cookie-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.chilly-cookie-btn { flex: 1; min-height: 48px; border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); background: var(--chilly-surface-soft); color: var(--chilly-ink); font: inherit; font-weight: 800; cursor: pointer; padding: 12px 20px; }
+.chilly-search { position: relative; }
+.chilly-autocomplete { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 50; list-style: none; margin: 0; padding: 8px; max-height: 320px; overflow-y: auto; background: var(--chilly-surface); color: var(--chilly-ink); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-card); box-shadow: var(--chilly-shadow-card); }
+.chilly-autocomplete[hidden] { display: none; }
+.chilly-autocomplete li { display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: 16px; cursor: pointer; overflow-wrap: anywhere; }
+.chilly-autocomplete li.is-active, .chilly-autocomplete li:hover { background: var(--chilly-surface-hover); }
+.chilly-autocomplete-meta { color: var(--chilly-muted); white-space: nowrap; }
