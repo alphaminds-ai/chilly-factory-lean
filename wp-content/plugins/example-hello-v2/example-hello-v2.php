@@ -2468,6 +2468,10 @@ add_filter( 'do_shortcode_tag', 'chilly_legal_version_cookies', 20, 2 );
  * 404, avatars render nothing, generator meta is removed.
  * Signed-in users keep normal access; nothing is deleted.
  */
+/**
+ * @param array<string,mixed> $endpoints Registered REST routes.
+ * @return array<string,mixed> Routes with user routes removed for anonymous visitors.
+ */
 function chilly_user_enum_rest_endpoints( array $endpoints ): array {
 	if ( is_user_logged_in() ) {
 		return $endpoints;
