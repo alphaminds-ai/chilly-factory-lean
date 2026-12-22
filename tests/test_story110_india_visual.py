@@ -36,7 +36,7 @@ class Story110(unittest.TestCase):
         self.assertIn("hardcoded colour outside tokens",gate_src)
         self.assertIn("semantic token unused",gate_src)
         smoke=(R/"scripts/staging_smoke.mjs").read_text()
-        self.assertIn("hello marker must exist hidden",smoke)
+        self.assertIn("hello marker missing or visible",smoke)
         for bad in (".x{color:#FF0000}",".x{color:rgba(255,0,0,1)}",
                     ".x{COLOR:#FF0000}",".x{color:RGB(255,0,0)}",
                     ".x{color:hsla(0,100%,50%,1)}"):
