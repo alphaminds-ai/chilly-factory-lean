@@ -258,3 +258,6 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
   .chilly-logo { font-size: 1.25rem; }
 }
 .chilly-install-link,.chilly-guides-link,.chilly-hotspot-link{display:inline-flex;align-items:center;min-height:44px}
+
+.chilly-help-input { min-height: 44px; }
+.chilly-dest-list a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; }

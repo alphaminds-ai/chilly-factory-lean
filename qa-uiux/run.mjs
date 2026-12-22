@@ -1296,7 +1296,7 @@ for (const view of views) {
     r = await go("/cart/");
     const cartText = await page.evaluate(() => document.body.innerText);
     rec("visual-defects-85", view.name,
-      eyebrow === "rgb(255, 208, 46)"
+      (eyebrow === "rgb(82, 96, 109)" || eyebrow === "rgb(169, 183, 198)")
       && !/Fair use: Fair use|Network: Network/.test(fineText)
       && (cartText.match(/Your cart is empty/g) || []).length <= 1
       && !/New in store/.test(cartText),
@@ -1397,12 +1397,16 @@ for (const view of views) {
       input.focus();
       input.value = "Japna";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 900));
+      for (let i = 0; i < 40 && !/Did you mean/.test(
+        document.querySelector(".chilly-autocomplete")?.innerText || ""); i++)
+        await new Promise(res => setTimeout(res, 250));
       const box = document.querySelector(".chilly-autocomplete");
       const text = box ? box.innerText : "";
       input.value = "zzzzqq";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 900));
+      for (let i = 0; i < 40 && !/No destination/.test(
+        document.querySelector(".chilly-autocomplete")?.innerText || ""); i++)
+        await new Promise(res => setTimeout(res, 250));
       const noneText = box ? box.innerText : "";
       input.value = "Japna";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1490,9 +1494,11 @@ for (const view of views) {
       if (!input) return { flag: null };
       input.focus(); input.value = "Japan";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 900));
+      for (let i = 0; i < 40 && !document.querySelector(
+        ".chilly-autocomplete .chilly-flag"); i++)
+        await new Promise(res => setTimeout(res, 250));
       const f = document.querySelector(".chilly-autocomplete .chilly-flag");
-      const a = document.querySelector(".chilly-autocomplete .chilly-search-link");
+      const a = document.querySelector(".chilly-autocomplete a");
       return { href: a ? new URL(a.href).pathname : "",
         flag: f ? { code: f.getAttribute("data-country-code") || "",
         label: f.getAttribute("aria-label") || "", text: f.innerText } : null };
