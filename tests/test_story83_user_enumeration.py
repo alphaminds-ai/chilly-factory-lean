@@ -33,6 +33,12 @@ class Story83(unittest.TestCase):
         self.assertIn('rec("user-enumeration-locked"', QA)
         clause = QA.split("STORY 83")[1].split("STORY 65")[0]
         self.assertIn("/wp-json/wp/v2/users", clause)
+        for probe in ("/wp-json/wp/v2/users/me", "/wp-json/wp/v2/users/1",
+                      "oembed", "wp-sitemap-users-1.xml"):
+            self.assertIn(probe, clause)
+        for marker in ("oembed_response_data", "wp_sitemaps_add_provider",
+                       "the_generator", "get_avatar_data"):
+            self.assertIn(marker, BLOCK)
         self.assertIn("gravatar", clause.lower())
         self.assertIn("DEF-044", STORY)
         self.assertIn("issue #130", STORY)

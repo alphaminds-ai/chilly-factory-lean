@@ -889,15 +889,22 @@ for (const view of views) {
     // STORY 83: Bug Hunter user enumeration locked. Anonymous
     // REST users and author routes leak no username or Gravatar.
     const usersProbe = await adminLockedFetch("/wp-json/wp/v2/users");
+    const usersMeProbe = await adminLockedFetch("/wp-json/wp/v2/users/me");
+    const usersOneProbe = await adminLockedFetch("/wp-json/wp/v2/users/1");
+    const oembedProbe = await adminLockedFetch("/wp-json/oembed/1.0/embed?url=" + encodeURIComponent(BASE + "/terms/"));
+    const usersSitemapProbe = await adminLockedFetch("/wp-sitemap-users-1.xml");
     const authorProbe = await adminLockedFetch("/?author=1");
     r = await go("/");
     const generator = await page.evaluate(() =>
       document.querySelector('meta[name="generator"]')?.getAttribute("content") || "");
     rec("user-enumeration-locked", view.name,
       usersProbe.status === 404 && !/v2admin|gravatar|avatar_urls/i.test(usersProbe.body)
+      && [usersMeProbe, usersOneProbe].every(p => p.status === 404 && !/v2admin|gravatar/i.test(p.body))
+      && !/author_name|author_url|v2admin|gravatar/i.test(oembedProbe.body)
+      && usersSitemapProbe.status === 404 && !/v2admin|author/i.test(usersSitemapProbe.body)
       && authorProbe.status === 404 && !/v2admin|gravatar/i.test(authorProbe.body)
       && generator === "",
-      `users=${usersProbe.status} author=${authorProbe.status} generator=${generator || "none"}`);
+      `users=${usersProbe.status} me=${usersMeProbe.status} one=${usersOneProbe.status} oembed=${oembedProbe.status} sitemap=${usersSitemapProbe.status} author=${authorProbe.status} generator=${generator || "none"}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

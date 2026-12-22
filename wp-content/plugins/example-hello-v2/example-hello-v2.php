@@ -2505,3 +2505,32 @@ add_filter( 'get_avatar_url', 'chilly_user_enum_no_avatar' );
 
 remove_action( 'wp_head', 'wp_generator' );
 add_filter( 'woocommerce_generator_tag', 'chilly_user_enum_no_avatar' );
+
+/** Story 83 repair: oEmbed, users sitemap and feed residuals. */
+/**
+ * @param array<string,mixed> $data oEmbed response data.
+ * @return array<string,mixed> Data without author fields.
+ */
+function chilly_user_enum_oembed( array $data ): array {
+	unset( $data['author_name'], $data['author_url'] );
+	return $data;
+}
+add_filter( 'oembed_response_data', 'chilly_user_enum_oembed' );
+
+function chilly_user_enum_no_users_sitemap( mixed $provider, string $name ): mixed {
+	return 'users' === $name ? false : $provider;
+}
+add_filter( 'wp_sitemaps_add_provider', 'chilly_user_enum_no_users_sitemap', 10, 2 );
+
+add_filter( 'the_generator', 'chilly_user_enum_no_avatar' );
+
+/**
+ * @param array<string,mixed> $args Avatar data arguments.
+ * @return array<string,mixed> Arguments with no avatar found.
+ */
+function chilly_user_enum_avatar_data( array $args ): array {
+	$args['found_avatar'] = false;
+	$args['url']          = '';
+	return $args;
+}
+add_filter( 'get_avatar_data', 'chilly_user_enum_avatar_data' );

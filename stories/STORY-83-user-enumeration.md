@@ -15,8 +15,12 @@ WooCommerce versions. That is DEF-044, after DEF-043.
   and avatars render nothing, so Gravatar stays off.
 - ensures-1: signed-in users keep normal REST access, no
   account or content is deleted, generator meta is removed.
-- ensures-2: QA proves anonymous user routes locked, author
-  route 404 and no generator meta, mobile/desktop light/dark.
+- ensures-2: QA proves anonymous user routes, users/me,
+  users/1, oEmbed author fields, users sitemap and author
+  route locked with no slug or Gravatar, and no generator
+  meta, mobile/desktop light/dark. oEmbed author fields are
+  stripped, the users sitemap provider is disabled, feed
+  generator is blank and avatar data carries no URL.
 - invariants-1: dry-run ON, live parked, test2 only, no
   money, secrets, payment or provisioning.
 - failure-1: readme.html and license.txt are static hosting
