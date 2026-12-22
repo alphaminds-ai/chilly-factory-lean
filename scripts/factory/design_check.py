@@ -14,10 +14,10 @@ PALETTE = {"canvas", "surface", "surface-soft", "surface-hover",
            "ink", "muted", "line", "accent", "accent-ink"}
 COLOUR = re.compile(
     r"(?<![\w&])#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|lab|lch|"
-    r"color-mix|linear-gradient|radial-gradient)\s*\("
-    r"|var\(\s*--[\w-]+\s*,\s*(?:#|rgb|hsl|oklch|white|black)"
-    r"|:\s*(?:white|black|red|blue|green|grey|gray|yellow|orange|"
-    r"purple|pink|brown)\b", re.I)
+    r"color-mix|linear-gradient|radial-gradient|hwb|color)\s*\("
+    r"|var\(\s*--[\w-]+\s*,"
+    r"|(?<![\w-])(?:white|black|red|blue|green|grey|gray|yellow|"
+    r"orange|purple|pink|brown)(?![\w-])", re.I)
 ALLOW = {"assets/tokens.css", "theme.json"}
 
 def check(root: pathlib.Path) -> list:
@@ -43,15 +43,15 @@ def check(root: pathlib.Path) -> list:
     custom = settings.get("custom", {})
     for key in ("radiusCard", "radiusControl",
                 "shadowCard", "shadowRaised"):
-        if key not in custom:
-            findings.append(f"custom token {key} missing")
+        if not str(custom.get(key) or "").strip():
+            findings.append(f"custom token {key} missing or empty")
     for part in data.get("templateParts", []):
         if not (theme / "parts" / f"{part.get('name')}.html").is_file():
             findings.append(f"template part file missing {part.get('name')}")
     for tpl in sorted((theme / "templates").glob("*.html")):
         text = tpl.read_text()
         for slug in ("header", "footer"):
-            count = text.count(f'"slug":"{slug}"')
+            count = len(re.findall(r'"slug"\s*:\s*"'+slug+r'"', text))
             if count != 1:
                 findings.append(
                     f"{tpl.name}: exactly one {slug} part, found {count}")
