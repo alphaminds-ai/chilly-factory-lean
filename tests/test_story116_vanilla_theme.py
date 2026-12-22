@@ -124,9 +124,15 @@ class Story116(unittest.TestCase):
         self.assertNotIn("'posts_per_page' => 100", PLUGIN.split(
             "function chilly_vanilla_destination()")[1].split(
             "add_shortcode( 'chilly_destination'")[0])
-        # No wp:html anywhere in the vanilla theme.
+        # DEF-077: no wp:html except the exact pattern shortcode
+        # echo shape; wp:shortcode in patterns renders raw.
+        import re as _re
         for item in list(T.rglob("*.html")) + list(T.rglob("*.php")):
-            self.assertNotIn("wp:html", item.read_text(), str(item))
+            text = _re.sub(
+                r"<!-- wp:html --><\?php echo do_shortcode\( "
+                r"'\[[a-z_]+\]' \); \?><!-- /wp:html -->",
+                "", item.read_text())
+            self.assertNotIn("wp:html", text, str(item))
         # Screenshot evidence: CI artifact job, labelled sample
         # data, real clicks, mobile/tablet/desktop light/dark.
         self.assertIn("preview-screenshots", CI)

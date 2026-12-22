@@ -10,4 +10,4 @@
  * @package chilly_vanilla
  */
 ?>
-<!-- wp:shortcode -->[chilly_destination]<!-- /wp:shortcode -->
+<!-- wp:html --><?php echo do_shortcode( '[chilly_destination]' ); ?><!-- /wp:html -->

@@ -510,6 +510,13 @@
    "clause": "destination shortcode block rendered raw via render_block filter, exact shortcode only; QA plan-cards-110 visible equals count, plan row click works all views",
    "test": "tests/test_story117_no_autop.py",
    "marker": "qa plan-cards-110 destination click no view-exception"
+  },
+  {
+   "id": "DEF-077",
+   "name": "QA 51121685982 vanilla pattern wp:shortcode renders raw, home search and popular destinations empty, smoke derived price missing (Story 118)",
+   "clause": "vanilla patterns wp:html exact do_shortcode echo allowlisted only, MCP validator exact shape; smoke derived price, QA home-hero-search home-destinations-plans home-priced-fineprint all views",
+   "test": "tests/test_story118_shortcode_patterns.py",
+   "marker": "qa home-hero-search popular price raw shortcode absent"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

@@ -196,6 +196,20 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
         if f"Slug: {THEME}/{name}" not in header or "Title:" not in header:
             raise GuardError(
                 f"pattern header must carry Title and Slug: {THEME}/{name}")
+    if folder == "patterns":
+        # DEF-077: wp:shortcode inside a pattern renders raw on
+        # test2 (QA 51121685982). The proven shape is wp:html with
+        # one exact do_shortcode echo of an allowlisted shortcode.
+        # Strip only that exact shape; every other PHP or wp:html
+        # use still fails the checks below.
+        def _strip_echo(match):
+            if match.group(1) not in ALLOWED_SHORTCODES:
+                raise GuardError("pattern shortcode echo not allowlisted")
+            return f"<!-- wp:shortcode -->[{match.group(1)}]<!-- /wp:shortcode -->"
+        body = re.sub(
+            r"<!-- wp:html --><\?php echo do_shortcode\( "
+            r"'\[([a-z][a-z0-9_]*)\]' \); \?><!-- /wp:html -->",
+            _strip_echo, body)
     if "<?" in body or "?>" in body:
         raise GuardError("PHP or processing instructions are refused")
     if re.search(r"\b(?:eval|system|exec|shell_exec|passthru|popen|"
