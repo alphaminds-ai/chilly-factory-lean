@@ -4,7 +4,7 @@ def read(p): return (ROOT/p).read_text()
 class Story21(unittest.TestCase):
     def test_privacy_repair_and_cache(self):
         php=read("wp-content/plugins/example-hello-v2/example-hello-v2.php")
-        for k in ["chilly_parity_pages_v2","DEF-008","data-privacy","chilly_staging_no_cache","X-LiteSpeed-Purge","nocache_headers"]:
+        for k in ["chilly_parity_pages_v3","DEF-008","data-privacy","chilly_staging_no_cache","X-LiteSpeed-Purge","nocache_headers"]:
             self.assertIn(k,php)
     def test_policy_register_complete(self):
         reg=json.loads(read("policy/defects.json"))
