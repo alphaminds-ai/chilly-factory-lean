@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Chilly Chatbot
  * Description: Grounded help chatbot answering only from published site content, with a ticket hook for a future free SaaS provider. Dry-run by default; no internal ticketing system.
- * Version: 0.1.4
+ * Version: 0.1.5
  * Requires at least: 6.5
  * Requires PHP: 8.3
  * WC requires at least: 8.0
@@ -12,7 +12,7 @@
  * @package chilly_chatbot
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
-define( 'CHILLY_CHATBOT_VERSION', '0.1.4' );
+define( 'CHILLY_CHATBOT_VERSION', '0.1.5' );
 
 /** Declare WooCommerce HPOS compatibility; this plugin stores no orders. */
 add_action( 'before_woocommerce_init', static function (): void {
@@ -554,9 +554,10 @@ function chilly_chatbot_widget(): string {
 		. ' <a href="' . esc_url( home_url( '/privacy-policy/' ) ) . '">'
 		. esc_html__( 'Privacy policy', 'chilly-chatbot' ) . '</a></label>'
 		. '<button type="submit" class="chilly-ai-send">' . esc_html__( 'Send', 'chilly-chatbot' ) . '</button>'
+		. '</form>'
 		. '<button type="button" class="chilly-ai-confirm" hidden>'
 		. esc_html__( 'Confirm ticket', 'chilly-chatbot' ) . '</button>'
-		. '</form></section></div>';
+		. '</section></div>';
 }
 add_action( 'wp_footer', static function (): void {
 	echo chilly_chatbot_widget(); // Markup escaped in the builder.
@@ -589,13 +590,23 @@ add_action( 'wp_enqueue_scripts', 'chilly_chatbot_assets' );
  * log scrolls internally; on very short screens the form row can
  * shrink and scroll, and the script scrolls Confirm into view
  * when it appears, as a chat app would.
+ * Story 104 (DEF-065): QA run 51046280207 mobile-light read
+ * Confirm rect [0,0,0,0] with the panel at max height, so
+ * Confirm was not rendered at all, not merely below a fold.
+ * Confirm was the last item inside the shrinkable scrollable
+ * form row and its shown state relied on the browser default
+ * for a button with no display rule of its own. Confirm now
+ * sits in its own pinned panel row after the form, the log
+ * and form rows shrink and scroll instead, and its shown and
+ * hidden display are both stated explicitly, so unhiding it
+ * always renders it inside the panel.
  */
 function chilly_chatbot_css(): string {
 	return '.chilly-ai{position:fixed;right:12px;bottom:72px;z-index:9990;color:#101418;pointer-events:none}'
 		. '.chilly-ai-btn,.chilly-ai-panel{pointer-events:auto}'
 		. '.chilly-ai-panel[hidden]{display:none}'
 		. '.chilly-ai-btn{min-height:44px;padding:10px 16px;border:0;border-radius:999px;background:#101418;color:#FFD02E;cursor:pointer}'
-		. '.chilly-ai-panel{position:absolute;right:0;bottom:56px;display:grid;grid-template-rows:auto minmax(48px,1fr) minmax(0,auto);gap:8px;width:min(360px,calc(100vw - 24px));max-height:min(720px,calc(100vh - 136px));max-height:min(720px,calc(100dvh - 136px));overflow:hidden;box-sizing:border-box;padding:14px;border-radius:16px;background:#fff;color:#101418;border:1px solid #d8dde3;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
+		. '.chilly-ai-panel{position:absolute;right:0;bottom:56px;display:grid;grid-template-rows:auto minmax(48px,1fr) minmax(0,auto) auto;gap:8px;width:min(360px,calc(100vw - 24px));max-height:min(720px,calc(100vh - 136px));max-height:min(720px,calc(100dvh - 136px));overflow:hidden;box-sizing:border-box;padding:14px;border-radius:16px;background:#fff;color:#101418;border:1px solid #d8dde3;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
 		. '.chilly-ai-panel header{display:flex;gap:8px;align-items:center}'
 		. '.chilly-ai-panel header span{flex:1;font-size:.85em}'
 		. '.chilly-ai-close{min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer}'
@@ -603,6 +614,8 @@ function chilly_chatbot_css(): string {
 		. '.chilly-ai-form{display:grid;gap:8px;min-height:0;overflow-y:auto;overscroll-behavior:contain}'
 		. '.chilly-ai-form input[type=text],.chilly-ai-form input[type=email]{min-height:44px;box-sizing:border-box;width:100%;padding:8px;border:1px solid #98a2ad;border-radius:10px;background:inherit;color:inherit}'
 		. '.chilly-ai-send,.chilly-ai-confirm{min-height:44px;border:0;border-radius:10px;background:#FFD02E;color:#101418;cursor:pointer;scroll-margin-bottom:8px}'
+		. '.chilly-ai-panel>.chilly-ai-confirm{display:block;width:100%;box-sizing:border-box}'
+		. '.chilly-ai-panel>.chilly-ai-confirm[hidden]{display:none}'
 		. '.chilly-ai-log p{overflow-wrap:anywhere}'
 		. ':root[data-theme="dark"] .chilly-ai-panel{background:#171c24;color:#f2f4f7;border-color:#39424e}'
 		. '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-ai-panel{background:#171c24;color:#f2f4f7;border-color:#39424e}}';
@@ -614,6 +627,10 @@ function chilly_chatbot_css(): string {
  * before the wp_footer widget markup, so init waits for
  * DOMContentLoaded while loading instead of querying a root that
  * does not exist yet and silently attaching no handlers.
+ * Story 104 (DEF-065): only the newest send may change the
+ * Confirm button or the pending message, so a late answer to
+ * an earlier question can never hide a Confirm that the
+ * newest answer has just shown.
  */
 function chilly_chatbot_js(): string {
 	return <<<'JS'
@@ -622,7 +639,7 @@ var btn=root.querySelector('.chilly-ai-btn'),panel=root.querySelector('.chilly-a
 log=root.querySelector('.chilly-ai-log'),form=root.querySelector('.chilly-ai-form'),
 input=root.querySelector('.chilly-ai-input'),email=root.querySelector('.chilly-ai-email'),
 consent=root.querySelector('.chilly-ai-consent-box'),
-confirm=root.querySelector('.chilly-ai-confirm'),pending='';
+confirm=root.querySelector('.chilly-ai-confirm'),pending='',seq=0;
 function say(text,sources){var p=document.createElement('p');p.textContent=text;log.appendChild(p);
 if(sources&&sources.length){var ul=document.createElement('ul');
 sources.forEach(function(s,i){var li=document.createElement('li'),a=document.createElement('a');
@@ -634,16 +651,17 @@ btn.addEventListener('click',function(){toggle(panel.hidden);});
 root.querySelector('.chilly-ai-close').addEventListener('click',function(){toggle(false);});
 document.addEventListener('keydown',function(e){
 if(e.key==='Escape'&&!panel.hidden){toggle(false);}});
-function send(message,mode){fetch(window.chillyChatbot.url,{method:'POST',
+function send(message,mode){var mine=++seq;fetch(window.chillyChatbot.url,{method:'POST',
 headers:{'Content-Type':'application/json','X-WP-Nonce':window.chillyChatbot.nonce},
 body:JSON.stringify({message:message,mode:mode,email:email.value,consent:consent.checked})})
 .then(function(r){return r.json();}).then(function(d){
+if(mine!==seq)return;
 root.setAttribute('data-external-send',d.external_send?'1':'0');
 say(d.answer||'I do not know.',d.sources||[]);
 if(d.type==='ticket_confirm'){pending=message;confirm.hidden=false;
 confirm.scrollIntoView({block:'nearest'});confirm.focus({preventScroll:true});}
 else{confirm.hidden=true;pending='';}})
-.catch(function(){say('I could not reach the help service. Please use the support page.',[]);});}
+.catch(function(){if(mine!==seq)return;say('I could not reach the help service. Please use the support page.',[]);});}
 form.addEventListener('submit',function(e){e.preventDefault();
 if(!consent.checked){say('Please tick the consent box first.',[]);return;}
 var message=input.value.trim();if(!message)return;say('You: '+message,[]);send(message,'ask');});
