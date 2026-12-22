@@ -2534,3 +2534,42 @@ function chilly_user_enum_avatar_data( array $args ): array {
 	return $args;
 }
 add_filter( 'get_avatar_data', 'chilly_user_enum_avatar_data' );
+
+/**
+ * Story 84 (DEF-045): default WordPress content was published.
+ * Bug Hunter found /hello-world/, /sample-page/ and
+ * /category/uncategorized/ answering 200 on test2. Exact default
+ * slug plus title only is moved to draft, once, on test2; the
+ * default category archive answers 404. Nothing is deleted and
+ * edited content with a different title is never touched.
+ */
+function chilly_default_content_is_default( string $slug, string $title ): bool {
+	return ( 'hello-world' === $slug && 'Hello world!' === $title )
+		|| ( 'sample-page' === $slug && 'Sample Page' === $title );
+}
+
+function chilly_default_content_draft(): void {
+	if ( ! chilly_catalogue_host_ok() || get_option( 'chilly_default_content_v1' ) ) {
+		return;
+	}
+	foreach ( array( 'hello-world', 'sample-page' ) as $slug ) {
+		$post = get_page_by_path( $slug, OBJECT, array( 'post', 'page' ) );
+		if ( $post instanceof WP_Post && 'publish' === $post->post_status
+			&& chilly_default_content_is_default( $slug, $post->post_title ) ) {
+			wp_update_post( array( 'ID' => $post->ID, 'post_status' => 'draft' ) );
+		}
+	}
+	update_option( 'chilly_default_content_v1', 1, false );
+}
+add_action( 'init', 'chilly_default_content_draft', 65 );
+
+function chilly_default_category_404(): void {
+	if ( ! is_category( 'uncategorized' ) ) {
+		return;
+	}
+	global $wp_query;
+	$wp_query->set_404();
+	status_header( 404 );
+	nocache_headers();
+}
+add_action( 'template_redirect', 'chilly_default_category_404', 1 );

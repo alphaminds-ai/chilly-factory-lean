@@ -300,6 +300,13 @@
    "clause": "anonymous REST /wp/v2/users routes removed (404, no username/slug/avatar hash), author archives 404, avatars render nothing so Gravatar stays off, generator meta removed, signed-in REST access kept, nothing deleted; readme.html/license.txt static hosting files named unknown follow-up; QA user-enumeration-locked all 4 views",
    "test": "tests/test_story83_user_enumeration.py",
    "marker": "qa user-enumeration-locked users 404 author 404 no generator all 4 views"
+  },
+  {
+   "id": "DEF-045",
+   "name": "Bug Hunter 2026-12-22: default WordPress content published on test2 - /hello-world/, /sample-page/ and /category/uncategorized/ all answered 200 (issue 132)",
+   "clause": "exact default slug+title pairs hello-world/Hello world! and sample-page/Sample Page move publish to draft once on test2 only, edited titles never touched, nothing deleted, uncategorized category archive 404; QA default-content-404 all 4 views",
+   "test": "tests/test_story84_default_content.py",
+   "marker": "qa default-content-404 hello-world sample-page uncategorized 404 all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
