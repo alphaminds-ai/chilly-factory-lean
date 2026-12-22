@@ -461,6 +461,13 @@
    "clause": "smoke and visual baseline v3 mirror Story 107 colours exact body and card light dark, every other clause kept; smoke bodyBg cardBg all views",
    "test": "tests/test_story108_smoke_bg.py",
    "marker": "smoke bodyBg rgb(241, 245, 249) cardBg all views"
+  },
+  {
+   "id": "DEF-070",
+   "name": "Deploy 51077376590 smoke hero card dark rgb(23,28,36) want rgb(28,37,49), hero-card token lagged Story 107 surface (Story 109)",
+   "clause": "hero-card dark token #1C2531 both dark blocks matching card surface, smoke exact colours kept; smoke cardBg all views",
+   "test": "tests/test_story109_hero_dark.py",
+   "marker": "smoke cardBg rgb(28, 37, 49) dark all views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

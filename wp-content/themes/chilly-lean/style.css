@@ -22,14 +22,14 @@ Text Domain: chilly-lean
 :root[data-theme="dark"]{
   --chilly-paper:#0B0F14;--chilly-card:#1C2531;--chilly-mist:#1C2531;
   --chilly-line:#3D4B5E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
-  --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
+  --chilly-sky:#14202F;--chilly-hero-card:#1C2531;--chilly-chip:#1E2632;
   --chilly-tab-bg:#1E2632;color-scheme:dark;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --chilly-paper:#0B0F14;--chilly-card:#1C2531;--chilly-mist:#1C2531;
     --chilly-line:#3D4B5E;--chilly-text:#F6F7F9;--chilly-muted:#A7B0BE;
-    --chilly-sky:#14202F;--chilly-hero-card:#171C24;--chilly-chip:#1E2632;
+    --chilly-sky:#14202F;--chilly-hero-card:#1C2531;--chilly-chip:#1E2632;
     --chilly-tab-bg:#1E2632;color-scheme:dark;
   }
 }
