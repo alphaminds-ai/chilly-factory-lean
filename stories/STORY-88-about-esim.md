@@ -37,8 +37,8 @@ lead_time: unknown
 tokens: unknown
 ## Ask Check Decide Save Pick
 Gates: policy/gates.json, all 12 gates apply to Story 88.
-Story ask: do /about/ and /what-is-esim/ serve honest plain
-English on test2, at the exact head?
+Story ask: does Story 88 serve honest plain English
+/about/ and /what-is-esim/ pages on test2, at exact head?
 - ASK: each gate names its question, who is asked, Story 88, head.
 - CHECK: CI, reviewer, security, QA and deploy evidence exact head; unknown stays unknown, stale head does not count.
 - DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json decide rules, green auto-approve unchanged.
