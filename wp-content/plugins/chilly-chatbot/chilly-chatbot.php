@@ -267,7 +267,6 @@ function chilly_chatbot_retrieve( string $question ): array {
 		'search' => $question, 'number' => 4 ) );
 	if ( is_array( $terms ) ) {
 		foreach ( $terms as $term ) {
-			if ( ! $term instanceof WP_Term ) { continue; }
 			$link = get_term_link( $term );
 			$sources[] = array( 'title' => $term->name,
 				'url' => is_string( $link ) ? $link : home_url( '/shop/' ),
