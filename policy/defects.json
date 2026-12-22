@@ -548,10 +548,10 @@
   },
   {
    "id": "DEF-082",
-   "title": "Mobile header crowded, locale controls missing in vanilla",
    "evidence": "QA run 51136172698 total 102 pass 72 fail 30",
    "fix": "Story 123 drawer priority and configurable locale",
-   "regression": "qa-uiux clauses"
+   "regression": "qa-uiux clauses",
+   "name": "Mobile header crowded, locale controls missing in vanilla"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
