@@ -71,7 +71,7 @@ add_action( 'wp_footer', 'chilly_lean_marker' );
  * Empty catalogue is an honest placeholder state, never fake rows:
  * the invalid "invented destination" state is unrepresentable here.
  */
-function chilly_lean_destinations(): string {
+function chilly_lean_destinations( bool $popular = false ): string {
 	$empty = '<div class="chilly-empty"><strong>'
 		. esc_html__( 'Plans updating — check back shortly.', 'chilly-lean' )
 		. '</strong><p>'
@@ -91,34 +91,88 @@ function chilly_lean_destinations(): string {
 	if ( is_wp_error( $terms ) || array() === $terms ) {
 		return $empty;
 	}
-	// Story 56: live plan count + least price per destination from
-	// the Story 53 index; a destination absent from it gets no meta.
-	$index = array();
+	// Story 101 (DEF-062): one card per country. Duplicate
+	// categories for the same country merge into one entry with
+	// the least published price and the total plan count; the
+	// plain country page (shortest slug) is the link target.
+	$by_country = array();
 	foreach ( chilly_lean_destination_index() as $dest ) {
-		// Story 29: key by slug; duplicate names keep their own meta.
-		$index[ $dest['slug'] ?? strtolower( $dest['name'] ) ] = $dest;
+		$key  = strtolower( trim( $dest['name'] ) );
+		$slug = (string) ( $dest['slug'] ?? '' );
+		if ( ! isset( $by_country[ $key ] ) ) {
+			$by_country[ $key ] = array(
+				'name'  => $dest['name'],
+				'url'   => $dest['url'],
+				'slug'  => $slug,
+				'plans' => 0,
+				'price' => null,
+			);
+		}
+		$by_country[ $key ]['plans'] += (int) $dest['plans'];
+		$price = (float) $dest['minPriceUsd'];
+		if ( null === $by_country[ $key ]['price'] || $price < $by_country[ $key ]['price'] ) {
+			$by_country[ $key ]['price'] = $price;
+		}
+		if ( '' !== $slug && strlen( $slug ) < strlen( (string) $by_country[ $key ]['slug'] ) ) {
+			$by_country[ $key ]['slug'] = $slug;
+			$by_country[ $key ]['url']  = $dest['url'];
+		}
+	}
+	foreach ( $terms as $term ) {
+		$key = strtolower( trim( $term->name ) );
+		if ( isset( $by_country[ $key ] ) ) {
+			continue;
+		}
+		$link = get_term_link( $term );
+		$by_country[ $key ] = array(
+			'name'  => $term->name,
+			'url'   => is_wp_error( $link ) ? '#' : $link,
+			'slug'  => $term->slug,
+			'plans' => 0,
+			'price' => null,
+		);
+	}
+	$entries = array_values( $by_country );
+	if ( $popular ) {
+		// Most plans first, then name: a stable, data-only order.
+		usort(
+			$entries,
+			static fn( array $a, array $b ): int =>
+				( $b['plans'] <=> $a['plans'] ) ?: strcasecmp( $a['name'], $b['name'] )
+		);
+		$entries = array_slice( $entries, 0, 8 );
+	} else {
+		usort(
+			$entries,
+			static fn( array $a, array $b ): int => strcasecmp( $a['name'], $b['name'] )
+		);
 	}
 	$items = '';
-	foreach ( $terms as $term ) {
-		$link  = get_term_link( $term );
-		$dest  = $index[ $term->slug ] ?? $index[ strtolower( $term->name ) ] ?? null;
-		$plans = null !== $dest ? (int) $dest['plans'] : 0;
-		$price = null !== $dest ? (string) (float) $dest['minPriceUsd'] : '';
-		$meta  = null === $dest ? '' : '<span class="chilly-dest-meta">'
+	foreach ( $entries as $entry ) {
+		$plans = (int) $entry['plans'];
+		$price = null === $entry['price'] ? '' : (string) $entry['price'];
+		$meta  = null === $entry['price'] ? '' : '<span class="chilly-dest-meta">'
 			. esc_html( $plans . ' ' . ( 1 === $plans ? __( 'plan', 'chilly-lean' ) : __( 'plans', 'chilly-lean' ) ) )
 			. ' &middot; ' . esc_html__( 'from', 'chilly-lean' )
 			. ' <span data-chilly-price-usd="' . esc_attr( $price ) . '">USD '
 			. esc_html( number_format( (float) $price, 2 ) ) . '</span></span>';
-		$items .= '<li data-dest-name="' . esc_attr( $term->name )
+		$items .= '<li data-dest-name="' . esc_attr( $entry['name'] )
 			. '" data-dest-plans="' . esc_attr( (string) $plans )
 			. '" data-dest-min-price-usd="' . esc_attr( $price ) . '"><a href="'
-			. esc_url( is_wp_error( $link ) ? '#' : $link ) . '"><span class="chilly-dest-name">'
-			. esc_html( $term->name ) . '</span>' . $meta
+			. esc_url( $entry['url'] ) . '"><span class="chilly-dest-name">'
+			. esc_html( $entry['name'] ) . '</span>' . $meta
 			. '<span aria-hidden="true">&rsaquo;</span></a></li>';
+	}
+	if ( $popular ) {
+		return '<div class="chilly-dest-wrap chilly-popular" data-popular-destinations="live">'
+			. '<ul class="chilly-dest-list">' . $items . '</ul>'
+			. '<p class="chilly-show-all-wrap"><a class="chilly-show-all" href="'
+			. esc_url( home_url( '/destinations/' ) ) . '">'
+			. esc_html__( 'Show all destinations', 'chilly-lean' ) . '</a></p></div>';
 	}
 	static $n = 0;
 	++$n;
-	$total    = count( $terms );
+	$total    = count( $entries );
 	$controls = '<div class="chilly-dest-controls" data-destination-sort-filter="live">'
 		. '<label for="chilly-dest-filter-' . $n . '">' . esc_html__( 'Filter destinations', 'chilly-lean' )
 		. '<input id="chilly-dest-filter-' . $n . '" class="chilly-dest-filter" type="search" '
@@ -133,13 +187,48 @@ function chilly_lean_destinations(): string {
 		. '<p class="chilly-dest-status" role="status" aria-live="polite" data-status-template="'
 		. esc_attr__( '%1$s of %2$s destinations', 'chilly-lean' ) . '">'
 		. esc_html( sprintf( __( '%1$s of %2$s destinations', 'chilly-lean' ), $total, $total ) ) . '</p></div>';
-	return '<div class="chilly-dest-wrap">' . $controls
+	return '<div class="chilly-dest-wrap" data-all-destinations="live">' . $controls
 		. '<ul class="chilly-dest-list">' . $items . '</ul>'
 		. '<p class="chilly-dest-empty chilly-empty" hidden>'
 		. esc_html__( 'No destinations match your filter. Clear the filter to see every destination.', 'chilly-lean' )
 		. '</p></div>';
 }
-add_shortcode( 'chilly_destinations', 'chilly_lean_destinations' );
+/** Shortcode wrapper: WordPress passes attributes as an array,
+ * which must never reach the bool parameter above (TypeError). */
+function chilly_lean_destinations_shortcode(): string {
+	return chilly_lean_destinations();
+}
+add_shortcode( 'chilly_destinations', 'chilly_lean_destinations_shortcode' );
+/** Story 101: home popular destinations, at most eight. */
+function chilly_lean_popular_destinations(): string {
+	return chilly_lean_destinations( true );
+}
+add_shortcode( 'chilly_popular_destinations', 'chilly_lean_popular_destinations' );
+/** Story 101: full destinations list at /destinations/, no DB page. */
+function chilly_lean_destinations_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'destinations' !== $path ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'All destinations', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main id="chilly-main" tabindex="-1" class="chilly-section chilly-all-destinations">'
+		. '<h1>' . esc_html__( 'All destinations', 'chilly-lean' ) . '</h1>'
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every destination with published plans, once each, with the lowest published price. Pick one to see its plans.', 'chilly-lean' ) . '</p>'
+		. chilly_lean_search_form()
+		. chilly_lean_destinations()
+		. '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_destinations_page' );
 
 /**
  * Plan grid derived live from published products (3x2 card grid).
@@ -334,7 +423,11 @@ function chilly_lean_destination(): string {
 		$label = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : '' )
 			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
 		if ( 0 === $i ) { $first_label = $label; $first_price = is_string( $price ) ? (string) (float) $price : '0'; $first_one_day = $one_day; }
-		$fine = chilly_lean_fine_print( (int) $product->ID );
+		// Story 101 (DEF-062): card shows name and price; the full
+		// fine print is one tap away, still before checkout.
+		$fine = '<details class="chilly-plan-details"><summary>'
+			. esc_html__( 'Plan details', 'chilly-lean' ) . '</summary>'
+			. chilly_lean_fine_print( (int) $product->ID ) . '</details>';
 		$rows .= '<label class="chilly-plan-row" data-plan-type="' . esc_attr( $plan_types[ $i ] ) . '"><input type="radio" name="chilly-plan" value="'
 			. esc_attr( (string) $product->ID ) . '" data-price-label="' . esc_attr( $label ) . '" data-price-usd="' . esc_attr( is_string( $price ) ? (string) (float) $price : '0' )
 			. '" data-one-day="' . ( $one_day ? '1' : '0' ) . '" data-plan-title="' . esc_attr( get_the_title( $product ) )

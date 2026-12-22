@@ -25,8 +25,8 @@ class Story100(unittest.TestCase):
         for needle in ("display:grid",
                        "grid-template-rows:auto minmax(48px,1fr) "
                        "minmax(0,auto)",
-                       "max-height:min(720px,calc(100vh - 76px))",
-                       "max-height:min(720px,calc(100dvh - 76px))",
+                       "max-height:min(720px,calc(100vh - 136px))",
+                       "max-height:min(720px,calc(100dvh - 136px))",
                        "overflow:hidden",
                        ".chilly-ai-log{min-height:0;overflow-y:auto",
                        ".chilly-ai-form{display:grid;gap:8px;"
@@ -81,12 +81,12 @@ class Story100(unittest.TestCase):
                        "nothing was sent"):
             self.assertIn(needle, QA)
     def test_plugin_version_bumped_old_test_moved(self):
-        self.assertIn(" * Version: 0.1.2", PHP)
-        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.2' )",
+        self.assertIn(" * Version: 0.1.4", PHP)
+        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.4' )",
                       PHP)
         self.assertNotIn("0.1.1", PHP)
-        self.assertIn('" * Version: 0.1.2"', OLD95)
-        self.assertIn("'0.1.2'", OLD95)
+        self.assertIn('" * Version: 0.1.4"', OLD95)
+        self.assertIn("'0.1.4'", OLD95)
         self.assertNotIn('" * Version: 0.1.1"', OLD95)
         self.assertNotIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.1' )", OLD95)
         self.assertIn("Story ask: does Story 100", STORY)

@@ -137,8 +137,8 @@ for (const view of views) {
     }
     rec("catalogue-complete", view.name, c && c.state === "complete" && c.finished === "1" && c.reason === "ok" && Number(c.published) === Number(c.total) && Number(c.total) >= 3000 && Number(c.destinations) >= 200 && Number(c.categories) >= Number(c.destinations), JSON.stringify(c));
     rec("home-hero-search", view.name, /Land connected/.test(home.text) && home.search, `search=${home.search}`);
-    rec("home-destinations-plans", view.name, home.dest >= 50 && home.plans >= 3, `dest=${home.dest} plans=${home.plans}`);
-    rec("home-priced-fineprint", view.name, /USD \d+\.\d{2}/.test(home.text) && /validity/i.test(home.text), "price+validity in text");
+    rec("home-destinations-plans", view.name, home.dest >= 1 && home.dest <= 8 && home.plans === 0, `popular=${home.dest} plans=${home.plans}`);
+    rec("home-priced-fineprint", view.name, /USD \d+\.\d{2}/.test(home.text) && /from USD/.test(home.text), "popular from-price in text");
     rec("home-no-invented", view.name, !/190\+|SoftBank|KDDI|5G Ready|Sample Page|V2 Hello/.test(home.text), "no invented/nav leak");
     rec("home-overflow-theme", view.name, home.overflow <= 1 && home.theme === view.scheme && home.toggle, `overflow=${home.overflow} theme=${home.theme} toggle=${home.toggle}`);
     // STORY 60: fresh visitor banner, equal choice, reject persists.
@@ -173,7 +173,93 @@ for (const view of views) {
     if (!firstProduct && home.productLinks.length) firstProduct = home.productLinks[0];
     if (!firstCategory && home.catLinks.length) firstCategory = home.catLinks[0];
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-home.png` });
-    // STORY 56: destination sort (name/price/plans) + in-list filter
+    // Story 101 (DEF-062): mirrored hierarchy, footer last,
+    // stacked floating buttons. Rects and names recorded so a
+    // failure names the overlap or duplicate, never only false.
+    const mirror = await page.evaluate(() => {
+      const names = [...document.querySelectorAll(
+        "[data-popular-destinations] .chilly-dest-list li")]
+        .map(li => (li.dataset.destName || "").trim().toLowerCase());
+      const rect = s => { const r = document.querySelector(s)
+        ?.getBoundingClientRect();
+        return r ? { left: Math.round(r.left), right: Math.round(r.right),
+          top: Math.round(r.top), bottom: Math.round(r.bottom),
+          width: Math.round(r.width), height: Math.round(r.height) } : null; };
+      const ask = rect(".chilly-ai-btn"), help = rect(".chilly-chat-btn");
+      const search = rect(".chilly-hero .chilly-search-pill");
+      const overlap = (a, b) => !!a && !!b && a.left < b.right
+        && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const footer = document.querySelector("footer .chilly-footer, footer");
+      let afterFooterProductLinks = 0, seenFooter = false;
+      for (const el of document.body.querySelectorAll("*")) {
+        if (footer && (el === footer || footer.contains(el))) seenFooter = true;
+        else if (seenFooter && el.tagName === "A"
+          && /\/product\//.test(el.getAttribute("href") || ""))
+          afterFooterProductLinks++;
+      }
+      const headings = [...document.querySelectorAll(
+        "main h1, main h2")].map(h => h.textContent.trim());
+      const at = t => headings.findIndex(h => h.includes(t));
+      const sectionOrder = ["Land connected",
+        "Popular destinations", "Connected in three steps",
+        "Built for travellers", "Questions"].map(at);
+      return { headings, sectionOrder,
+        sectionOrderOk: sectionOrder.every(i => i >= 0)
+          && sectionOrder.every((v, i) => i === 0
+            || sectionOrder[i - 1] < v),
+        popularCount: names.length,
+        popularUnique: new Set(names).size === names.length,
+        popularNames: names,
+        showAll: document.querySelector(".chilly-show-all")
+          ?.getAttribute("href") || "",
+        planGrid: document.querySelectorAll(".chilly-plan-grid li").length,
+        photo: !!document.querySelector(".chilly-photo"),
+        queryBelowFooter: !!document.querySelector(".wp-block-query"),
+        afterFooterProductLinks, footerLast: afterFooterProductLinks === 0,
+        ask, help, search,
+        askHelpStacked: !!ask && !!help && !overlap(ask, help)
+          && ask.bottom <= help.top - 8
+          && Math.abs(ask.right - help.right) <= 24,
+        searchClear: !overlap(ask, search) && !overlap(help, search),
+        overflow: document.documentElement.scrollWidth
+          - document.documentElement.clientWidth };
+    });
+    // Reviewer repair: open Ask Chilly and measure the panel
+    // itself; closed buttons alone cannot catch panel overflow.
+    await page.click(".chilly-ai-btn");
+    await page.waitForTimeout(200);
+    const askOpen = await page.evaluate(() => {
+      const panel = document.querySelector(".chilly-ai-panel");
+      const r = panel?.getBoundingClientRect();
+      const askPanel = r ? { left: Math.round(r.left),
+        right: Math.round(r.right), top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        width: Math.round(r.width),
+        height: Math.round(r.height) } : null;
+      return { askPanel,
+        askPanelVisible: !!panel && !panel.hidden
+          && !!askPanel && askPanel.width > 0
+          && askPanel.height > 0,
+        askPanelWithinViewport: !!askPanel
+          && askPanel.left >= -1
+          && askPanel.right <= window.innerWidth + 1,
+        overflow: document.documentElement.scrollWidth
+          - document.documentElement.clientWidth }; });
+    rec("mirror-home-101", view.name,
+      mirror.popularCount >= 1 && mirror.popularCount <= 8
+      && mirror.popularUnique && /\/destinations\/$/.test(mirror.showAll)
+      && mirror.planGrid === 0 && !mirror.photo && !mirror.queryBelowFooter
+      && mirror.footerLast && mirror.askHelpStacked && mirror.searchClear
+      && mirror.sectionOrderOk
+      && askOpen.askPanelVisible && askOpen.askPanelWithinViewport
+      && askOpen.overflow <= 1 && mirror.overflow <= 1,
+      JSON.stringify({ mirror, askOpen }).slice(0, 1600));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-mirror-home-101.png` });
+    await page.click(".chilly-ai-btn");
+    await page.waitForTimeout(100);
+
+    // STORY 56 + 101: sort/filter on the full destinations page
+    await go("/destinations/");
     const destRows = () => page.evaluate(() => [...document.querySelectorAll(".chilly-dest-list li[data-dest-name]")]
       .filter(li => !li.hidden).map(li => ({ name: li.dataset.destName,
         plans: Number(li.dataset.destPlans), price: li.dataset.destMinPriceUsd === "" ? null : Number(li.dataset.destMinPriceUsd) })));
@@ -206,6 +292,7 @@ for (const view of views) {
       && noMatch.overflow <= 1 && noMatch.labels && noMatch.heights.every(h => h >= 48)
       && restored.length === byName.length,
       `price0=${byPrice[0]?.name}:${byPrice[0]?.price} plans0=${byPlans[0]?.name}:${byPlans[0]?.plans} filtered=${filtered.length} status=${noMatch.status} restored=${restored.length}/${byName.length}`);
+    await go("/");
     // STORY 53: type in hero search, dropdown least price, header controls
     await page.click(".chilly-search-input");
     await page.fill(".chilly-search-input", "Japan");
@@ -321,12 +408,12 @@ for (const view of views) {
     await reloadRetry();
 
     // PLAN SELECTION: first plan card link is selectable and navigates
-    const planHref = await page.evaluate(() => document.querySelector(".chilly-plan-grid li a")?.getAttribute("href") || "");
-    rec("plan-selection-link", view.name, /\/product\//.test(planHref), planHref);
+    const planHref = await page.evaluate(() => document.querySelector("[data-popular-destinations] .chilly-dest-list li a")?.getAttribute("href") || "");
+    rec("plan-selection-link", view.name, /\/product-category\//.test(planHref), planHref);
     if (planHref) {
-      await page.click(".chilly-plan-grid li a");
+      await page.click("[data-popular-destinations] .chilly-dest-list li a");
       await page.waitForLoadState("domcontentloaded");
-      rec("plan-selection-navigates", view.name, /\/product\//.test(page.url()), page.url());
+      rec("plan-selection-navigates", view.name, /\/product-category\//.test(page.url()), page.url());
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-plan-selected.png` });
     }
     // SEARCH real destination
@@ -345,8 +432,10 @@ for (const view of views) {
     const shop = await page.evaluate(() => ({
       products: document.querySelectorAll('li.product, .wc-block-grid__product, a[href*="/product/"]').length,
       text: document.body.innerText.slice(0, 2000),
+      firstProduct: document.querySelector('a[href*="/product/"]')?.getAttribute("href") || "",
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }));
+    if (!firstProduct && shop.firstProduct) firstProduct = shop.firstProduct;
     rec("shop-catalogue", view.name, r.status() < 400 && shop.products > 0 && shop.overflow <= 1, `status=${r.status()} items=${shop.products} overflow=${shop.overflow}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-shop.png` });
 
@@ -385,7 +474,14 @@ for (const view of views) {
     }));
     rec("destination-breadcrumb-heading", view.name, dest.crumb && /eSIM plans/.test(dest.h1), `crumb=${dest.crumb} h1=${dest.h1}`);
     rec("destination-plan-rows", view.name, dest.marker?.destinationPage === "live" && dest.rows >= 1 && dest.checked === 1, JSON.stringify(dest.marker)+` rows=${dest.rows} checked=${dest.checked}`);
-    rec("destination-fineprint", view.name, dest.fine, "fine print or plain silent state");
+    await page.click(".chilly-plan-details summary");
+    await page.waitForTimeout(200);
+    const fineOpen = await page.evaluate(() => ({
+      open: !!document.querySelector(".chilly-plan-details[open]"),
+      fine: /not provided by supplier|Fair use|Network/.test(document.body.innerText),
+      cards: document.querySelectorAll(".chilly-plan-row").length }));
+    rec("destination-fineprint", view.name, fineOpen.open && fineOpen.fine && fineOpen.cards >= 1, JSON.stringify(fineOpen));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination-plans-101.png` });
     let selChanged = dest.rows < 2;
     if (dest.rows >= 2) {
       const before = dest.selPrice;

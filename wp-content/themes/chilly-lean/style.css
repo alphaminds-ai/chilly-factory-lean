@@ -3,7 +3,7 @@ Theme Name: Chilly Lean
 Theme URI: https://test2.blackbyte.net/
 Author: Chilly
 Description: Native WordPress block theme. Approved Stitch direction, original copy and assets.
-Version: 2.4.2
+Version: 2.5.1
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.3
@@ -472,4 +472,49 @@ select:focus,textarea:focus,[tabindex]:focus-visible{
   .chilly-header .wc-block-mini-cart__button{min-width:44px;
     min-height:44px;display:inline-flex;align-items:center;
     justify-content:center}
+}
+
+/* Story 101 (DEF-062): homepage declutter. One job per section,
+   roomy cards, adaptive spacing, stacked floating buttons above
+   a reserved footer safe area so nothing covers content. */
+html{scroll-padding-bottom:150px}
+.chilly-footer{padding-bottom:150px!important}
+.chilly-section{padding-left:clamp(16px,4vw,24px);padding-right:clamp(16px,4vw,24px)}
+.chilly-popular .chilly-dest-list{grid-template-columns:repeat(4,1fr);gap:16px}
+.chilly-popular .chilly-dest-list a{min-height:72px;padding:18px 20px;align-content:center}
+.chilly-dest-name{font-size:1.05rem}
+.chilly-show-all-wrap{margin:24px 0 0;text-align:center}
+.chilly-show-all{display:inline-flex;align-items:center;min-height:52px;padding:0 32px;
+  border-radius:999px;background:#101418;color:var(--chilly-yellow);font-weight:800;
+  text-decoration:none}
+.chilly-all-destinations{padding-top:40px;padding-bottom:64px}
+.chilly-all-destinations .chilly-search{margin:20px 0 28px;max-width:640px}
+.chilly-dest-controls{display:grid;grid-template-columns:1fr 240px auto;gap:16px;
+  align-items:end;margin:0 0 20px}
+.chilly-dest-controls label{flex:none}
+.chilly-plan-form{grid-template-columns:1fr;gap:16px}
+.chilly-checkout-bar,.chilly-no-matching-plans{grid-column:1/-1}
+.chilly-plan-row{padding:20px}
+.chilly-plan-details summary{min-height:44px;display:flex;align-items:center;
+  font-weight:700;cursor:pointer;color:var(--chilly-text)}
+.chilly-plan-details .chilly-plan-fine{display:grid;gap:6px;padding:4px 0 2px}
+.chilly-chat{right:12px;bottom:12px;z-index:9990}
+.chilly-chat-btn{min-height:48px}
+@media (min-width:641px) and (max-width:1024px){
+  .chilly-popular .chilly-dest-list{grid-template-columns:repeat(2,1fr)}
+  .chilly-dest-list{grid-template-columns:repeat(2,1fr)}
+  .chilly-hero{padding:40px 24px 48px}
+  .chilly-hero-card{padding:32px}
+}
+@media (min-width:760px){
+  .chilly-plan-form{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:640px){
+  .chilly-popular .chilly-dest-list{grid-template-columns:1fr;gap:12px}
+  .chilly-dest-controls{grid-template-columns:1fr;gap:12px}
+  .chilly-dest-status{min-height:0}
+  .chilly-section{padding-top:36px!important;padding-bottom:36px!important}
+  .chilly-show-all{width:100%;justify-content:center;box-sizing:border-box}
+  .chilly-plan-row{padding:16px}
+  .chilly-footer{padding-bottom:160px!important}
 }
