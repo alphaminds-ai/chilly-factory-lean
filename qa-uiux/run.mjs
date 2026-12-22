@@ -10,7 +10,7 @@ mkdirSync(OUT + "screenshots", { recursive: true });
 const results = [];
 const rec = (clause, view, pass, detail) => {
   results.push({ clause, view, pass: !!pass, detail: String(detail).slice(0, 1200) });
-  console.log(`${pass ? "PASS" : "FAIL"} [${view}] ${clause} :: ${String(detail).slice(0, 200)}`);
+  console.log(`${pass ? "PASS" : "FAIL"} [${view}] ${clause} :: ${String(detail).slice(0, 1200)}`);
 };
 const views = [
   { name: "desktop-light", width: 1440, height: 900, scheme: "light" },
@@ -1209,6 +1209,11 @@ for (const view of views) {
       // colour pairs. Header and footer marks share one identical
       // pair and must still count as two visible marks.
       out.logoMarkCount = marks.length;
+      // Story 96 (DEF-057): name which mark is missing. The
+      // language script deleted the header mark on load, so the
+      // total alone read 1 while curl showed 2 server marks.
+      out.headerMarkCount = document.querySelectorAll("header .chilly-logo-mark").length;
+      out.footerMarkCount = document.querySelectorAll("footer .chilly-logo-mark").length;
       out.logoMarks = marks.map(m => { const s = getComputedStyle(m);
         return s.color + "/" + s.backgroundColor; });
       out.logoMarkVisible = out.logoMarkCount >= 2 && marks.every(m => {
@@ -1233,6 +1238,7 @@ for (const view of views) {
       && a11y89.selectOutline === "solid/3px" && a11y89.labels
       && a11y89.aria && a11y89.imgsAlt && a11y89.headings
       && a11y89.tapMin >= 44 && a11y89.chatEscape === true
+      && a11y89.headerMarkCount >= 1 && a11y89.footerMarkCount >= 1
       && a11y89.logoMarkVisible === true
       && a11y89.footerOutsideMain === true
       && a11y89.overflow <= 1 && a11y89.theme === view.scheme,
