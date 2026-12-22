@@ -43,7 +43,7 @@ class Story103(unittest.TestCase):
                 "search button bg ${cs.searchBtnBg}"):
             self.assertIn(needle, SMOKE)
     def test_visual_baseline_v2_search_btn(self):
-        self.assertEqual(BASE["version"], 2)
+        self.assertEqual(BASE["version"], 3  # Story 108 DEF-069)
         self.assertEqual(BASE["common"]["searchBtnBg"],
                          "rgb(16, 20, 24)")
         self.assertNotIn("tabBg", BASE["common"])
@@ -52,7 +52,7 @@ class Story103(unittest.TestCase):
         self.assertIn('got.get("searchBtnBg")', GATE)
         sys.path.insert(0, str(R / "scripts/factory"))
         import visual_gate
-        good = {"bodyBg": "rgb(255, 255, 255)",
+        good = {"bodyBg": "rgb(241, 245, 249)",
                 "cardBg": "rgb(255, 255, 255)", "cardRadius": 28,
                 "wrapRadius": 999,
                 "searchBtnBg": "rgb(16, 20, 24)",

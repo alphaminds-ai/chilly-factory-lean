@@ -4,9 +4,9 @@ sys.path.insert(0, str(ROOT / "scripts/factory"))
 class T(unittest.TestCase):
     def test_baseline_and_gate(self):
         base = json.loads((ROOT/"design/visual-baseline.json").read_text())
-        self.assertEqual(base["version"], 2)  # Story 103 DEF-064 baseline v2
+        self.assertEqual(base["version"], 3)  # Story 108 DEF-069 baseline v3
         import visual_gate
-        good = {"desktop-light": {"bodyBg":"rgb(255, 255, 255)","cardBg":"rgb(255, 255, 255)","cardRadius":28,"wrapRadius":999,"searchBtnBg":"rgb(16, 20, 24)","toggle":True,"theme":"light","heroBg":"url(hero.svg)"}}
+        good = {"desktop-light": {"bodyBg":"rgb(241, 245, 249)","cardBg":"rgb(255, 255, 255)","cardRadius":28,"wrapRadius":999,"searchBtnBg":"rgb(16, 20, 24)","toggle":True,"theme":"light","heroBg":"url(hero.svg)"}}
         full={v:dict(good["desktop-light"], **w) for v,w in base["views"].items()}
         self.assertEqual(visual_gate.compare(base, full), [])
         bad = {"desktop-light": dict(good["desktop-light"], cardBg="rgb(0, 0, 0)")}

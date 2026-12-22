@@ -454,6 +454,13 @@
    "clause": "destination cards one grid flag name-over-meta chevron, long names wrap two lines, card surface border shadow differ from page background light and dark, flag matching normalises accents punctuation parenthetical and supplier extra words with validated aliases, globe only true regional unknown; QA dest-cards-107 computed contrast grid alignment US GB BN CN CI CW CD unknown<=5 overflow theme all 4 views",
    "test": "tests/test_story107_dest_cards.py",
    "marker": "qa dest-cards-107 contrast grid alignment flags unknown overflow theme all 4 views"
+  },
+  {
+   "id": "DEF-069",
+   "name": "Deploy 51073568236 smoke failed body bg rgb(241,245,249) want white after Story 107 contrast change (Story 108)",
+   "clause": "smoke and visual baseline v3 mirror Story 107 colours exact body and card light dark, every other clause kept; smoke bodyBg cardBg all views",
+   "test": "tests/test_story108_smoke_bg.py",
+   "marker": "smoke bodyBg rgb(241, 245, 249) cardBg all views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

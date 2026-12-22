@@ -224,9 +224,9 @@ try {
     if (!cs.toggle) throw new Error(`Smoke ${view.name}: theme toggle missing`);
     const wantTheme = view.scheme;
     if (cs.theme !== wantTheme) throw new Error(`Smoke ${view.name}: data-theme ${cs.theme} want ${wantTheme}`);
-    const wantBody = wantTheme === "dark" ? "rgb(14, 17, 22)" : "rgb(255, 255, 255)";
+    const wantBody = wantTheme === "dark" ? "rgb(11, 15, 20)" : "rgb(241, 245, 249)";
     if (cs.bodyBg !== wantBody) throw new Error(`Smoke ${view.name}: body bg ${cs.bodyBg} want ${wantBody}`);
-    const wantCard = wantTheme === "dark" ? "rgb(23, 28, 36)" : "rgb(255, 255, 255)";
+    const wantCard = wantTheme === "dark" ? "rgb(28, 37, 49)" : "rgb(255, 255, 255)";
     if (cs.cardBg !== wantCard) throw new Error(`Smoke ${view.name}: hero card bg ${cs.cardBg} want ${wantCard}`);
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     // Toggle flips, persists in localStorage, survives reload.
