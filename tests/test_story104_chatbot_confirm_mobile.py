@@ -133,7 +133,7 @@ class Story104(unittest.TestCase):
         self.assertEqual(ids, sorted(ids))
         i = ids.index("DEF-065")
         self.assertEqual(ids[i - 1], "DEF-064")
-        self.assertEqual(i, len(ids) - 1)
+        self.assertEqual(ids[i + 1], "DEF-066")  # Story 105
         self.assertIn("51046280207", DEFECTS["defects"][i]["name"])
         self.assertIn("confirmVisible",
                       DEFECTS["defects"][i]["marker"])

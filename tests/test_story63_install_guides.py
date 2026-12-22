@@ -16,7 +16,7 @@ class Story63(unittest.TestCase):
             self.assertIn(marker, BLOCK)
         # Story 59 class: parts rendered before wp_head().
         self.assertLess(BLOCK.index('do_blocks'), BLOCK.index('wp_head()'))
-        self.assertEqual(F.count("'/install/'"), 2)  # help topic + Story 82 guide link
+        self.assertEqual(F.count("'/install/'"), 3)  # help + Story 82 + Story 105 guides
         self.assertIn("'/install/'", HELP)
         self.assertIn('href="/install/"', FOOTER)
         self.assertIn('"install-guides"', QA)

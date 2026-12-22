@@ -433,6 +433,13 @@
    "clause": "Confirm ticket moves out of the shrinkable scrollable form into its own pinned panel grid row after the form (header, scrolling log, form, Confirm), with shown display block and hidden display none stated explicitly for the panel child button, so unhiding always renders it inside the panel while log and form shrink and scroll; only the newest send may change Confirm or the pending message, so a late earlier answer cannot re-hide it; QA chatbot-plugin-92 records confirmHidden, confirmDisplay and confirmCount and requires one button, not hidden, display not none, rect at least 44 by 44 fully inside both viewport and panel rect, centre hit test on the button, with no QA scrolling to reveal it; chatbot plugin Version 0.1.5 with Story 95, 100 and 101 version assertions moved; QA chatbot-plugin-92 confirmVisible all 4 views",
    "test": "tests/test_story104_chatbot_confirm_mobile.py",
    "marker": "qa chatbot-plugin-92 confirmVisible confirmHidden confirmDisplay confirmCount panelRect all 4 views"
+  },
+  {
+   "id": "DEF-066",
+   "name": "Saily coverage item 12 guides index missing: guides existed at /what-is-esim/, /compatibility/, /install/ and /hotspot-guide/ but no single /guides/ page linked them (Story 105)",
+   "clause": "/guides/ served by theme linking only existing guides plus support, footer Support column links Guides, staging dry-run honesty and fine print decides, no invented article or fact; QA guides-index-105 status heading links honesty overflow theme all 4 views",
+   "test": "tests/test_story105_guides_index.py",
+   "marker": "qa guides-index-105 links honesty overflow theme all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

@@ -900,6 +900,51 @@ function chilly_lean_hotspot_page(): void {
 }
 add_action( 'template_redirect', 'chilly_lean_hotspot_page' );
 
+
+/**
+ * Story 105 (DEF-066): guides index. Links only guides that
+ * already exist; no blog article or fact is invented.
+ */
+function chilly_lean_guides_index(): string {
+	$guides = array(
+		array( __( 'What is an eSIM?', 'chilly-lean' ), '/what-is-esim/', __( 'A SIM built into your phone, with no physical card to insert.', 'chilly-lean' ) ),
+		array( __( 'Phone compatibility check', 'chilly-lean' ), '/compatibility/', __( 'Check your phone is carrier-unlocked and supports eSIM before you buy.', 'chilly-lean' ) ),
+		array( __( 'Install your eSIM', 'chilly-lean' ), '/install/', __( 'General iPhone and Android steps to add an eSIM.', 'chilly-lean' ) ),
+		array( __( 'Hotspot and dual SIM guide', 'chilly-lean' ), '/hotspot-guide/', __( 'Share data if your plan allows it, and keep your own number.', 'chilly-lean' ) ),
+	);
+	$html = '<section class="chilly-install" data-guides-index="live"><h1>'
+		. esc_html__( 'Guides', 'chilly-lean' ) . '</h1><p class="chilly-install-note">'
+		. esc_html__( 'Start here. Each guide below already exists on this site. This is a staging site in dry-run mode: it takes no payment and provisions no eSIM. The plan fine print decides data, validity, hotspot and fair-use limits; unknown is never promised.', 'chilly-lean' )
+		. '</p><ul class="chilly-help-list">';
+	foreach ( $guides as $guide ) {
+		$html .= '<li><a href="' . esc_url( home_url( $guide[1] ) ) . '"><strong>'
+			. esc_html( $guide[0] ) . '</strong><span>' . esc_html( $guide[2] ) . '</span></a></li>';
+	}
+	return $html . '</ul><p><a class="chilly-install-link" href="' . esc_url( home_url( '/support/' ) ) . '">'
+		. esc_html__( 'Still stuck? Contact support', 'chilly-lean' ) . '</a></p></section>';
+}
+add_shortcode( 'chilly_guides_index', 'chilly_lean_guides_index' );
+/** Story 105: serve /guides/ from the theme, no DB page. */
+function chilly_lean_guides_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'guides' !== $path ) { return; }
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'Guides', 'chilly-lean' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main class="chilly-section">' . chilly_lean_guides_index() . '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_lean_guides_page' );
+
 /**
  * Story 62: help centre search on the existing support page. Topics
  * link only to routes that already exist in this theme/plugin (footer,
