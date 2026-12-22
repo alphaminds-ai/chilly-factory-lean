@@ -426,6 +426,13 @@
    "clause": "staging smoke and visual gate mirror the current home: zero home tabs, hero search button computed background exactly rgb(16, 20, 24) in smoke and visual-baseline v2 searchBtnBg, mirror-home popular 1-8 unique Show all footerLast planGrid 0 kept, catalogue complete, search pill radius, theme toggle and overflow clauses unchanged; smoke mirror-home tabs=0 plus Computed searchBtnBg all views",
    "test": "tests/test_story103_smoke_tab_repair.py",
    "marker": "smoke mirror-home tabs=0 searchBtnBg=rgb(16, 20, 24) visual-gate searchBtnBg all views"
+  },
+  {
+   "id": "DEF-065",
+   "name": "QA run 51046280207 TOTAL 352 PASS 351 FAIL 1: only mobile-light chatbot-plugin-92 failed, confirmVisible false with confirmRect [0,0,0,0], panelRect [18,8,378,716] at its max height in a 390x844 viewport, prompt true, citations 1, consent unchecked, dryRun 1, externalSend 0, overflow 0; a zero rect means Confirm was not rendered at all, not merely below a fold, after Story 100 pinned the form in the panel grid (Story 104)",
+   "clause": "Confirm ticket moves out of the shrinkable scrollable form into its own pinned panel grid row after the form (header, scrolling log, form, Confirm), with shown display block and hidden display none stated explicitly for the panel child button, so unhiding always renders it inside the panel while log and form shrink and scroll; only the newest send may change Confirm or the pending message, so a late earlier answer cannot re-hide it; QA chatbot-plugin-92 records confirmHidden, confirmDisplay and confirmCount and requires one button, not hidden, display not none, rect at least 44 by 44 fully inside both viewport and panel rect, centre hit test on the button, with no QA scrolling to reveal it; chatbot plugin Version 0.1.5 with Story 95, 100 and 101 version assertions moved; QA chatbot-plugin-92 confirmVisible all 4 views",
+   "test": "tests/test_story104_chatbot_confirm_mobile.py",
+   "marker": "qa chatbot-plugin-92 confirmVisible confirmHidden confirmDisplay confirmCount panelRect all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
