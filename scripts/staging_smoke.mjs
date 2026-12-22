@@ -113,6 +113,7 @@ try {
     if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
+    let text = await page.evaluate(() => document.body?.innerText || "");
     if (!/Land connected/.test(text)) throw new Error(`Smoke ${view.name}: approved hero missing`);
     let catalogue = await page.evaluate(() => document.querySelector("[data-catalogue]")?.dataset || null);
     if (!catalogueWaited) {

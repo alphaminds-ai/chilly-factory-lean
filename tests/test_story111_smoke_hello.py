@@ -7,6 +7,7 @@ class Story111(unittest.TestCase):
     def test_smoke_reads_hidden_marker(self):
         self.assertIn("helloHidden",SMOKE)
         self.assertNotIn("/hello/i.test(text)",SMOKE)
+        self.assertLess(SMOKE.index("let text ="),SMOKE.index("/Land connected/"))
         ids=[d["id"] for d in DEFECTS["defects"]]
         i=ids.index("DEF-072"); self.assertEqual(ids[i-1],"DEF-071")
 if __name__=="__main__": unittest.main()
