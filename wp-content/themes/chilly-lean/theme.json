@@ -49,7 +49,8 @@
           "color": "#4B5563",
           "name": "Muted"
         }
-      ]
+      ],
+      "custom": false
     },
     "typography": {
       "fontFamilies": [
@@ -90,12 +91,17 @@
           "name": "Extra large"
         }
       ]
+    },
+    "custom": {
+      "radiusCard": "20px",
+      "radiusControl": "14px",
+      "elevationCard": "0 6px 18px rgb(16 20 24 / 10%)"
     }
   },
   "styles": {
     "color": {
-      "background": "#FFFFFF",
-      "text": "#101418"
+      "background": "var:preset|color|paper",
+      "text": "var:preset|color|ink"
     },
     "typography": {
       "fontFamily": "var(--wp--preset--font-family--jakarta)",

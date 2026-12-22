@@ -1513,9 +1513,9 @@ for (const view of views) {
       theme: document.documentElement.getAttribute("data-theme"),
       footerDup: (() => { const t=[...document.querySelectorAll("footer a")].map(a=>a.innerText.trim()).filter(Boolean);
         return t.filter((v,i)=>t.indexOf(v)!==i); })(),
-      floatOverlap: (() => { const a=document.querySelector(".chilly-chat-btn,.chilly-ask-btn");
-        const h=[...document.querySelectorAll("button,a")].find(e=>e.innerText.trim()==="Help");
-        if(!a||!h) return true; const x=a.getBoundingClientRect(),y=h.getBoundingClientRect();
+      floatOverlap: (() => { const a=document.querySelector(".chilly-ai-btn");
+        const h=document.querySelector(".chilly-chat-btn");
+        if(!a||!h||a===h) return true; const x=a.getBoundingClientRect(),y=h.getBoundingClientRect();
         return x.left<y.right&&x.right>y.left&&x.top<y.bottom&&x.bottom>y.top; })() }));
     rec("plan-cards-110", view.name,
       plan110.status === 200

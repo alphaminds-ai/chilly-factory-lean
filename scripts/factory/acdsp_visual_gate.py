@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Ask Check Decide Save Pick visual gate. Unknown never PASS."""
 import json, pathlib, sys
+def colour_errors(css):
+    import re
+    errs = []
+    css_nc = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    for prop, val in re.findall(r"([a-zA-Z-]+)\s*:\s*([^;{}]+)", css_nc):
+        if prop.startswith("--"):
+            continue
+        if re.search(r"#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(", val, re.I):
+            errs.append(f"hardcoded colour outside tokens: {prop}:{val.strip()[:60]}")
+    return errs
 def check(root, policy):
     errs = []
     for key in ("ask", "check", "decide", "save", "pick"):
@@ -30,13 +40,20 @@ def check(root, policy):
     # Declaration-level: colour literals only inside custom
     # property (token) values. Named colours are out of scope
     # by policy; hex, rgb() and hsl() are banned in components.
-    css_nc = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    for decl in re.findall(r"([a-z-]+)\s*:\s*([^;{}]+)", css_nc):
-        prop, val = decl
-        if prop.startswith("--"):
-            continue
-        if re.search(r"#[0-9A-Fa-f]{3,8}\b|\brgb\(|\bhsl\(", val):
-            errs.append(f"hardcoded colour outside tokens: {prop}:{val.strip()[:60]}")
+    errs += colour_errors(css)
+    try:
+        tj = json.loads((root / "wp-content/themes/chilly-lean/theme.json").read_text())
+    except Exception as e:
+        errs.append(f"theme.json invalid JSON: {e}"); tj = {}
+    if tj.get("version") != 3: errs.append("theme.json version must be 3")
+    for k in ("settings", "styles", "templateParts"):
+        if k not in tj: errs.append(f"theme.json missing {k}")
+    slugs = [c.get("slug") for c in tj.get("settings", {}).get("color", {}).get("palette", [])]
+    for slug in ("yellow", "ink", "paper", "surface", "line", "muted"):
+        if slug not in slugs: errs.append(f"theme.json palette missing {slug}")
+    for part in ("templates/index.html", "parts/header.html", "parts/footer.html"):
+        if not (root / "wp-content/themes/chilly-lean" / part).exists():
+            errs.append(f"theme part missing {part}")
     return errs
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parents[2]
