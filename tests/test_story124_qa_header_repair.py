@@ -5,6 +5,7 @@ V = R / "wp-content/themes/chilly-vanilla"
 LOCALE = (V / "assets/locale.js").read_text()
 CSS = (V / "assets/components.css").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
+SMOKE = (R / "scripts/staging_smoke.mjs").read_text()
 STORY = (R / "stories/STORY-124-qa-header-repair.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
 class Story124(unittest.TestCase):
@@ -26,6 +27,7 @@ class Story124(unittest.TestCase):
                        "/wp-json/wc/store/v1/products?per_page=1",
                        '"header-124"', "alreadyOpen"):
             self.assertIn(needle, QA)
+        self.assertIn("responsive-container-open", SMOKE)
         self.assertNotIn("window.chillyDestinations", QA)
         self.assertNotIn('".chilly-search-dropdown"', QA)
 if __name__ == "__main__":

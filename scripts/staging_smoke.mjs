@@ -234,6 +234,12 @@ try {
     if (cs.cardBg !== wantCard) throw new Error(`Smoke ${view.name}: hero card bg ${cs.cardBg} want ${wantCard}`);
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     // Toggle flips, persists in localStorage, survives reload.
+    // Story 124: on mobile the toggle lives in the drawer, so
+    // open the drawer the way a visitor does before clicking.
+    if (!(await page.locator(".chilly-theme-toggle").isVisible().catch(() => false))) {
+      await page.click(".chilly-header .wp-block-navigation__responsive-container-open");
+      await page.waitForTimeout(500);
+    }
     await page.click(".chilly-theme-toggle");
     const flipped = await page.evaluate(() => ({
       theme: document.documentElement.getAttribute("data-theme"),
