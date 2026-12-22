@@ -446,7 +446,7 @@ for (const view of views) {
     await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await langSnapshot();
     const langOk = l => l.value === "es" && l.lang === "es" && l.saved === "es"
-      && /Obtener/.test(l.text + l.textAfter) && /Destinos/.test(l.textAfter)
+      && (/Obtener/.test(l.text) || /Obtener/.test(l.textAfter)) && /Destinos/.test(l.textAfter)
       && l.navVisible === true
       && (view.width > 640 || (l.menuOpened === true && l.menuOpen === true));
     rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
