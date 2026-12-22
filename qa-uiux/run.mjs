@@ -1373,6 +1373,48 @@ for (const view of views) {
       JSON.stringify({ status: guides105.status, links: guides105.links,
         overflow: guides105.overflow, theme: guides105.theme }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-guides-index-105.png` });
+
+    // STORY 106: country flags cards, search, destination.
+    r = await go("/");
+    const flags106 = await page.evaluate(() => ({
+      status: 0,
+      cardFlags: [...document.querySelectorAll("[data-popular-destinations] .chilly-flag")].map(f => ({
+        code: f.getAttribute("data-country-code") || "", label: f.getAttribute("aria-label") || "",
+        text: f.innerText })),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    flags106.status = r.status();
+    const search106 = await page.evaluate(async () => {
+      const input = document.querySelector(".chilly-search-input");
+      if (!input) return { flag: null };
+      input.focus(); input.value = "Japan";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(res => setTimeout(res, 400));
+      const f = document.querySelector(".chilly-search-dropdown .chilly-flag");
+      const a = document.querySelector(".chilly-search-dropdown .chilly-search-link");
+      return { href: a ? new URL(a.href).pathname : "",
+        flag: f ? { code: f.getAttribute("data-country-code") || "",
+        label: f.getAttribute("aria-label") || "", text: f.innerText } : null };
+    });
+    r = await go(search106.href || "/destinations/");
+    const dest106 = await page.evaluate(() => {
+      const f = document.querySelector(".chilly-dest-title .chilly-flag");
+      return { status: 0, flag: f ? { code: f.getAttribute("data-country-code") || "",
+          label: f.getAttribute("aria-label") || "" } : null,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        theme: document.documentElement.getAttribute("data-theme") };
+    });
+    dest106.status = r.status();
+    rec("flags-106", view.name,
+      flags106.status === 200 && flags106.cardFlags.length >= 1
+      && flags106.cardFlags.every(f => /^[A-Z]{2}$/.test(f.code) && /Flag of/.test(f.label) && f.text.includes(f.code))
+      && search106.flag && search106.flag.code === "JP" && /Flag of Japan/.test(search106.flag.label)
+      && dest106.status === 200 && dest106.flag && dest106.flag.code === "JP"
+      && flags106.overflow <= 1 && dest106.overflow <= 1
+      && flags106.theme === view.scheme && dest106.theme === view.scheme,
+      JSON.stringify({ cards: flags106.cardFlags.slice(0, 3), search: search106.flag,
+        dest: dest106.flag }).slice(0, 380));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-flags-106.png` });
     // STORY 89: accessibility — skip link, main, focus, labels.
     // Story 91 (DEF-052): detail slice 1000 so logoMarks,
     // logoMarkVisible, footerOutsideMain, overflow and theme

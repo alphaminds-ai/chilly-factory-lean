@@ -66,6 +66,55 @@ function chilly_lean_marker(): void {
 	echo '<p data-chilly-theme="chilly-lean" hidden>Chilly Lean theme</p>';
 }
 add_action( 'wp_footer', 'chilly_lean_marker' );
+
+/**
+ * Story 106 (DEF-067): country flag derived from the
+ * WooCommerce country list matched by category name, with a
+ * two-letter slug fallback only if that code is in the list.
+ * Regional or unknown destinations get an honest globe
+ * marker; no flag is invented and no image is loaded.
+ */
+function chilly_lean_country_code( string $name, string $slug = '' ): string {
+	$countries = array();
+	if ( function_exists( 'WC' ) && WC() && isset( WC()->countries ) ) {
+		$list = WC()->countries->get_countries();
+		if ( is_array( $list ) ) { $countries = $list; }
+	}
+	foreach ( $countries as $code => $country ) {
+		if ( is_string( $country ) && 0 === strcasecmp( trim( $country ), trim( $name ) ) ) {
+			return strtoupper( (string) $code );
+		}
+	}
+	$slug_code = strtoupper( trim( $slug ) );
+	if ( 2 === strlen( $slug_code ) && isset( $countries[ $slug_code ] ) ) {
+		return $slug_code;
+	}
+	return '';
+}
+/** Flag emoji from a two-letter code; empty when unknown. */
+function chilly_lean_flag_emoji( string $code ): string {
+	if ( 2 !== strlen( $code ) ) { return ''; }
+	$flag = '';
+	foreach ( str_split( strtoupper( $code ) ) as $letter ) {
+		$flag .= mb_chr( 0x1F1E6 + ord( $letter ) - 65, 'UTF-8' );
+	}
+	return $flag;
+}
+/** Accessible flag with visible code badge as fallback. */
+function chilly_lean_flag_html( string $name, string $slug = '' ): string {
+	$code = chilly_lean_country_code( $name, $slug );
+	if ( '' === $code ) {
+		return '<span class="chilly-flag chilly-flag-unknown" role="img" aria-label="'
+			. esc_attr__( 'Regional or unknown destination, no country flag', 'chilly-lean' )
+			. '" data-country-code="">&#127760;</span>';
+	}
+	return '<span class="chilly-flag" role="img" aria-label="'
+		. esc_attr( sprintf( __( 'Flag of %s', 'chilly-lean' ), $name ) )
+		. '" data-country-code="' . esc_attr( $code ) . '"><span aria-hidden="true">'
+		. esc_html( chilly_lean_flag_emoji( $code ) ) . '</span><span class="chilly-flag-code">'
+		. esc_html( $code ) . '</span></span>';
+}
+
 /**
  * Destination list derived live from published product categories.
  * Empty catalogue is an honest placeholder state, never fake rows:
@@ -159,7 +208,8 @@ function chilly_lean_destinations( bool $popular = false ): string {
 		$items .= '<li data-dest-name="' . esc_attr( $entry['name'] )
 			. '" data-dest-plans="' . esc_attr( (string) $plans )
 			. '" data-dest-min-price-usd="' . esc_attr( $price ) . '"><a href="'
-			. esc_url( $entry['url'] ) . '"><span class="chilly-dest-name">'
+			. esc_url( $entry['url'] ) . '">' . chilly_lean_flag_html( $entry['name'], $entry['slug'] )
+			. '<span class="chilly-dest-name">'
 			. esc_html( $entry['name'] ) . '</span>' . $meta
 			. '<span aria-hidden="true">&rsaquo;</span></a></li>';
 	}
@@ -384,7 +434,7 @@ function chilly_lean_destination(): string {
 		. esc_html__( 'Home', 'chilly-lean' ) . '</a> &rsaquo; <a href="' . esc_url( home_url( '/shop/' ) ) . '">'
 		. esc_html__( 'Destinations', 'chilly-lean' ) . '</a> &rsaquo; <span aria-current="page">'
 		. esc_html( $term->name ) . '</span></nav>';
-	$head = '<h1 class="chilly-dest-title">' . esc_html( $term->name ) . ' eSIM plans</h1>';
+	$head = '<h1 class="chilly-dest-title">' . chilly_lean_flag_html( $term->name, $term->slug ) . ' ' . esc_html( $term->name ) . ' eSIM plans</h1>';
 	if ( array() === $products ) {
 		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head . $empty . '</section>';
 	}
@@ -479,7 +529,7 @@ function chilly_lean_destination_index(): array {
 	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
 		return array();
 	}
-	$cached = get_transient( 'chilly_destination_index_v1' );
+	$cached = get_transient( 'chilly_destination_index_v2' );
 	if ( is_array( $cached ) ) {
 		return $cached;
 	}
@@ -500,7 +550,10 @@ function chilly_lean_destination_index(): array {
 			if ( is_wp_error( $link ) ) {
 				continue;
 			}
+			$code = chilly_lean_country_code( (string) $row->name, (string) $row->slug );
 			$index[] = array(
+				'code'        => $code,
+				'flag'        => chilly_lean_flag_emoji( $code ),
 				'slug'        => (string) $row->slug,
 				'name'        => (string) $row->name,
 				'url'         => $link,
@@ -509,7 +562,7 @@ function chilly_lean_destination_index(): array {
 			);
 		}
 	}
-	set_transient( 'chilly_destination_index_v1', $index, HOUR_IN_SECONDS );
+	set_transient( 'chilly_destination_index_v2', $index, HOUR_IN_SECONDS );
 	return $index;
 }
 function chilly_lean_destination_index_script(): void {
@@ -562,6 +615,7 @@ add_action( 'template_redirect', 'chilly_lean_search_redirect' );
 
 /** Story 53: least-price index must not serve stale prices. */
 function chilly_lean_destination_index_flush(): void {
+	delete_transient( 'chilly_destination_index_v2' );
 	delete_transient( 'chilly_destination_index_v1' );
 }
 add_action( 'save_post_product', 'chilly_lean_destination_index_flush' );

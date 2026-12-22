@@ -440,6 +440,13 @@
    "clause": "/guides/ served by theme linking only existing guides plus support, footer Support column links Guides, staging dry-run honesty and fine print decides, no invented article or fact; QA guides-index-105 status heading links honesty overflow theme all 4 views",
    "test": "tests/test_story105_guides_index.py",
    "marker": "qa guides-index-105 links honesty overflow theme all 4 views"
+  },
+  {
+   "id": "DEF-067",
+   "name": "Sohail phone check: country flags missing on destination cards, search and destination page (Story 106)",
+   "clause": "flag derived from WooCommerce country list by category name with two-letter slug fallback in same list, role img Flag of label plus visible code badge fallback, regional/unknown honest globe no invented flag, no external image; QA flags-106 cards search Japan destination overflow theme all 4 views",
+   "test": "tests/test_story106_country_flags.py",
+   "marker": "qa flags-106 cardFlags search JP dest JP overflow theme all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

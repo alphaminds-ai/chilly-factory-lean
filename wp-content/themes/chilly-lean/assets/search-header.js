@@ -128,11 +128,16 @@
           li.className = "chilly-search-option"; li.setAttribute("role", "option");
           li.id = box.id + "-" + i; li.setAttribute("aria-selected", i === active ? "true" : "false");
           var a = document.createElement("a"); a.href = d.url; a.className = "chilly-search-link";
+          var flag = document.createElement("span"); flag.className = "chilly-flag";
+          flag.setAttribute("role", "img");
+          flag.setAttribute("aria-label", d.code ? "Flag of " + d.name : "Regional or unknown destination, no country flag");
+          flag.setAttribute("data-country-code", d.code || "");
+          flag.textContent = d.flag ? d.flag + " " + d.code : "\u{1F310}";
           var name = document.createElement("span"); name.className = "chilly-search-name"; name.textContent = d.name;
           var meta = document.createElement("span"); meta.className = "chilly-search-meta";
           meta.textContent = d.plans + (d.plans === 1 ? " plan · " : " plans · ") + fromLabel() + fmt(d.minPriceUsd);
           meta.setAttribute("data-chilly-min-price-usd", String(d.minPriceUsd));
-          a.appendChild(name); a.appendChild(meta); li.appendChild(a); box.appendChild(li);
+          a.appendChild(flag); a.appendChild(name); a.appendChild(meta); li.appendChild(a); box.appendChild(li);
         });
       }
       box.hidden = false; input.setAttribute("aria-expanded", "true");

@@ -97,9 +97,9 @@ class Story98(unittest.TestCase):
         self.assertIn("headerHeight:", QA)
         self.assertIn("JSON.stringify(dd).slice(0,600)", QA)
     def test_theme_version_bumped_old_tests_moved(self):
-        self.assertIn("Version: 2.5.1", CSS)
-        self.assertIn('self.assertIn("Version: 2.5.1", CSS)', OLD94)
-        self.assertIn('"Version: 2.5.1"', OLD96)
+        self.assertIn("Version: 2.6.0", CSS)
+        self.assertIn('self.assertIn("Version: 2.6.0", CSS)', OLD94)
+        self.assertIn('"Version: 2.6.0"', OLD96)
         self.assertNotIn("2.4.1", OLD94)
         self.assertNotIn("2.4.1", OLD96)
         self.assertIn("Story ask: does Story 98", STORY)
