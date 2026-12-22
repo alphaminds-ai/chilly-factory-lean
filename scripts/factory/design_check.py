@@ -16,8 +16,7 @@ COLOUR = re.compile(
     r"(?<![\w&])#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|lab|lch|"
     r"color-mix|linear-gradient|radial-gradient|hwb|color)\s*\("
     r"|var\(\s*--[\w-]+\s*,"
-    r"|(?<![\w-])(?:white|black|red|blue|green|grey|gray|yellow|"
-    r"orange|purple|pink|brown)(?![\w-])", re.I)
+    r"|(?<![\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w-])", re.I)
 ALLOW = {"assets/tokens.css", "theme.json"}
 
 def check(root: pathlib.Path) -> list:
@@ -51,7 +50,13 @@ def check(root: pathlib.Path) -> list:
     for tpl in sorted((theme / "templates").glob("*.html")):
         text = tpl.read_text()
         for slug in ("header", "footer"):
-            count = len(re.findall(r'"slug"\s*:\s*"'+slug+r'"', text))
+            values = []
+            for raw in re.findall(r'"slug"\s*:\s*("(?:[^"\\]|\\.)*")', text):
+                try:
+                    values.append(json.loads(raw))
+                except Exception:
+                    values.append(raw)
+            count = values.count(slug)
             if count != 1:
                 findings.append(
                     f"{tpl.name}: exactly one {slug} part, found {count}")
@@ -59,9 +64,19 @@ def check(root: pathlib.Path) -> list:
         if path.suffix not in {".css", ".html", ".php"}:
             continue
         rel = path.relative_to(theme).as_posix()
+        if rel == "assets/tokens.css":
+            for decl in re.findall(r"--[\w-]*shadow[\w-]*\s*:\s*([^;]+);",
+                                   path.read_text()):
+                if not re.fullmatch(
+                        r"var\(--wp--custom--shadow-(?:card|raised)\)",
+                        decl.strip()):
+                    findings.append(
+                        f"shadow second home in {rel}: {decl.strip()}")
+            continue
         if rel in ALLOW:
             continue
-        for hit in COLOUR.findall(path.read_text()):
+        body = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
+        for hit in COLOUR.findall(body):
             findings.append(f"hardcoded colour in {rel}: {hit}")
     return findings
 

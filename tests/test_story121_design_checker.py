@@ -12,16 +12,24 @@ class Story121(unittest.TestCase):
             shutil.copytree(R / "wp-content/themes/chilly-vanilla",
                             root / "wp-content/themes/chilly-vanilla")
             css = root / "wp-content/themes/chilly-vanilla/assets/components.css"
+            original = css.read_text()
             for bad in (".x{color:#fff}", ".x{color:white}",
+                        ".x{color:magenta}", ".x{color:rebeccapurple}",
                         ".x{color:oklch(50% 0.1 20)}",
                         ".x{background:linear-gradient(red,blue)}",
                         ".x{color:var(--chilly-ink, red)}",
                         ".x{border:1px solid red}",
                         ".x{color:hwb(0 0% 0%)}",
                         ".x{color:color(display-p3 1 0 0)}"):
-                css.write_text(css.read_text() + bad)
+                css.write_text(original + bad)
                 self.assertTrue(design_check.check(root), bad)
             tpl = root / "wp-content/themes/chilly-vanilla/templates/page.html"
+            css.write_text(original)
+            tokens = root / "wp-content/themes/chilly-vanilla/assets/tokens.css"
+            tokens.write_text(tokens.read_text() +
+                              ":root{--chilly-shadow-card:0 0 99px red;}")
+            self.assertTrue(any("shadow second home" in f
+                                for f in design_check.check(root)))
             tpl.write_text(tpl.read_text() +
                            '<!-- wp:template-part {"slug": "header"} /-->')
             self.assertTrue(any("exactly one header" in f
