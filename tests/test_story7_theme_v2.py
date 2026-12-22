@@ -37,7 +37,7 @@ class ThemeV2(unittest.TestCase):
   self.assertIn("chilly_lean_search_form()",hero)  # Story53 search-render: wp:html echo, not wp:shortcode
   self.assertNotIn("wp:shortcode",hero)
  def test_sections_and_native_blocks(self):
-  for p in ["patterns/hero-search.php","patterns/destinations.php","patterns/regions.php","patterns/steps-faq.php","patterns/why-cta.php","templates/front-page.html","templates/404.html"]:
+  for p in ["patterns/hero-search.php","patterns/destinations.php","patterns/regions.php","patterns/how-it-works.php","patterns/questions.php","patterns/why-cta.php","templates/front-page.html","templates/404.html"]:
    self.assertTrue((T/p).exists(),p)
   s=theme_text()
   for b in ["wp:group","wp:heading","wp:shortcode","wp:details","wp:navigation","wp:html"]:

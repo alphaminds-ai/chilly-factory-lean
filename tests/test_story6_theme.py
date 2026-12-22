@@ -3,7 +3,7 @@ R=pathlib.Path(__file__).resolve().parents[1]
 T=R/"wp-content/themes/chilly-lean"
 class Theme(unittest.TestCase):
  def test_files(self):
-  for p in ["style.css","theme.json","functions.php","templates/index.html","templates/front-page.html","parts/header.html","parts/footer.html","patterns/hero-search.php","patterns/destinations.php","patterns/steps-faq.php"]:
+  for p in ["style.css","theme.json","functions.php","templates/index.html","templates/front-page.html","parts/header.html","parts/footer.html","patterns/hero-search.php","patterns/destinations.php","patterns/how-it-works.php","patterns/questions.php"]:
    self.assertTrue((T/p).exists(),p)
  def test_theme_json_tokens(self):
   d=json.loads((T/"theme.json").read_text()); s=json.dumps(d)

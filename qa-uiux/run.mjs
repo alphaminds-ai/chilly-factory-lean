@@ -197,7 +197,17 @@ for (const view of views) {
           && /\/product\//.test(el.getAttribute("href") || ""))
           afterFooterProductLinks++;
       }
-      return { popularCount: names.length,
+      const headings = [...document.querySelectorAll(
+        "main h1, main h2")].map(h => h.textContent.trim());
+      const at = t => headings.findIndex(h => h.includes(t));
+      const sectionOrder = ["Land connected",
+        "Popular destinations", "Connected in three steps",
+        "Built for travellers", "Questions"].map(at);
+      return { headings, sectionOrder,
+        sectionOrderOk: sectionOrder.every(i => i >= 0)
+          && sectionOrder.every((v, i) => i === 0
+            || sectionOrder[i - 1] < v),
+        popularCount: names.length,
         popularUnique: new Set(names).size === names.length,
         popularNames: names,
         showAll: document.querySelector(".chilly-show-all")
@@ -214,14 +224,39 @@ for (const view of views) {
         overflow: document.documentElement.scrollWidth
           - document.documentElement.clientWidth };
     });
+    // Reviewer repair: open Ask Chilly and measure the panel
+    // itself; closed buttons alone cannot catch panel overflow.
+    await page.click(".chilly-ai-btn");
+    await page.waitForTimeout(200);
+    const askOpen = await page.evaluate(() => {
+      const panel = document.querySelector(".chilly-ai-panel");
+      const r = panel?.getBoundingClientRect();
+      const askPanel = r ? { left: Math.round(r.left),
+        right: Math.round(r.right), top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        width: Math.round(r.width),
+        height: Math.round(r.height) } : null;
+      return { askPanel,
+        askPanelVisible: !!panel && !panel.hidden
+          && !!askPanel && askPanel.width > 0
+          && askPanel.height > 0,
+        askPanelWithinViewport: !!askPanel
+          && askPanel.left >= -1
+          && askPanel.right <= window.innerWidth + 1,
+        overflow: document.documentElement.scrollWidth
+          - document.documentElement.clientWidth }; });
     rec("mirror-home-101", view.name,
       mirror.popularCount >= 1 && mirror.popularCount <= 8
       && mirror.popularUnique && /\/destinations\/$/.test(mirror.showAll)
       && mirror.planGrid === 0 && !mirror.photo && !mirror.queryBelowFooter
       && mirror.footerLast && mirror.askHelpStacked && mirror.searchClear
-      && mirror.overflow <= 1,
-      JSON.stringify(mirror).slice(0, 1200));
+      && mirror.sectionOrderOk
+      && askOpen.askPanelVisible && askOpen.askPanelWithinViewport
+      && askOpen.overflow <= 1 && mirror.overflow <= 1,
+      JSON.stringify({ mirror, askOpen }).slice(0, 1600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-mirror-home-101.png` });
+    await page.click(".chilly-ai-btn");
+    await page.waitForTimeout(100);
 
     // STORY 56 + 101: sort/filter on the full destinations page
     await go("/destinations/");

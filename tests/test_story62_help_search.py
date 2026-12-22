@@ -10,7 +10,7 @@ PLUGIN = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_t
 FOOTER = (T / "parts/footer.html").read_text()
 HEADER = (T / "parts/header.html").read_text()
 CHAT = (T / "assets/chatbot.js").read_text()
-FAQ = (T / "patterns/steps-faq.php").read_text()
+FAQ = (T / "patterns/questions.php").read_text()
 # Route -> evidence it already exists outside the Story 62 topic list.
 ROUTES = {
     "/compatibility/": F.split("Story 62")[0],       # Story 57 virtual route

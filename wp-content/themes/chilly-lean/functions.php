@@ -193,7 +193,12 @@ function chilly_lean_destinations( bool $popular = false ): string {
 		. esc_html__( 'No destinations match your filter. Clear the filter to see every destination.', 'chilly-lean' )
 		. '</p></div>';
 }
-add_shortcode( 'chilly_destinations', 'chilly_lean_destinations' );
+/** Shortcode wrapper: WordPress passes attributes as an array,
+ * which must never reach the bool parameter above (TypeError). */
+function chilly_lean_destinations_shortcode(): string {
+	return chilly_lean_destinations();
+}
+add_shortcode( 'chilly_destinations', 'chilly_lean_destinations_shortcode' );
 /** Story 101: home popular destinations, at most eight. */
 function chilly_lean_popular_destinations(): string {
 	return chilly_lean_destinations( true );

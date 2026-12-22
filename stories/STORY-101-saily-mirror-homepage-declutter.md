@@ -27,8 +27,8 @@ colour and price here is Chilly's own or live catalogue data.
 First-pass checklist from Story 93 applied: story ask anchor
 names Story 101, Ask Check Decide Save Pick section is plain
 markdown with no HTML, old tests checked before the version
-bumps (theme Version 2.4.2 to 2.5.0 moves the Story 94, 96 and
-98 assertions; chatbot Version 0.1.2 to 0.1.3 moves the Story
+bumps (theme Version 2.4.2 to 2.5.1 moves the Story 94, 96 and
+98 assertions; chatbot Version 0.1.2 to 0.1.4 moves the Story
 95 and 100 assertions and the Story 95 fixed-placement
 assertion moves to the stacked placement), defect register
 tail checked (DEF-062 after DEF-061, ids sorted), the sort and
@@ -73,8 +73,8 @@ each other or the search.
   search, chatbot consent and ticket flow keep working; the
   sort and filter QA runs on the full destinations page with
   the same assertions as before.
-- ensures-2: theme Version bumps to 2.5.0 and chatbot plugin
-  Version bumps to 0.1.3, with the old assertions moved, so
+- ensures-2: theme Version bumps to 2.5.1 and chatbot plugin
+  Version bumps to 0.1.4, with the old assertions moved, so
   caches and asset versions move with the declutter.
 - ensures-3: DEF-062 is recorded in policy/defects.json with
   its clause, test and QA marker, ids sorted, after DEF-061.
@@ -104,6 +104,15 @@ each other or the search.
 | invariants-1 | test:tests/test_story101_saily_mirror_homepage.py::test_home_decluttered_footer_last |
 | failure-1 | test:tests/test_story101_saily_mirror_homepage.py::test_qa_mirror_home_101_clauses |
 | forbidden-1 | test:tests/test_story101_saily_mirror_homepage.py::test_popular_dedup_max8_show_all |
+Reviewer repair (FAIL 7947660998): the open Ask Chilly panel
+anchors right:0 inside its right-edge container and the
+mirror-home-101 QA opens it and asserts the panel rect stays
+inside the viewport with no overflow; steps-faq is split into
+how-it-works and questions patterns so the rendered heading
+order is hero, popular, how, why, questions, asserted in the
+unit test and QA; the destinations shortcode registers a
+no-argument wrapper so WordPress attribute arrays cannot
+reach the bool parameter and fatal with a TypeError.
 rework_rounds: unknown
 escaped_defects: unknown
 lead_time: unknown

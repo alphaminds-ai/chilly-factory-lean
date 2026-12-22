@@ -23,13 +23,28 @@ class Story101(unittest.TestCase):
         for tpl in ("front-page.html", "index.html"):
             html = (T / "templates" / tpl).read_text()
             order = [html.index(s) for s in (
-                "hero-search", "destinations", "steps-faq",
-                "why-cta", '"slug":"footer"')]
+                "hero-search", "destinations", "how-it-works",
+                "why-cta", "questions", '"slug":"footer"')]
+            self.assertNotIn("steps-faq", html, tpl)
             self.assertEqual(order, sorted(order), tpl)
             for gone in ("destination-picker", "regions",
                          "wp:query", "chilly-plan-grid",
                          "chilly-photo"):
                 self.assertNotIn(gone, html, tpl)
+        # Rendered heading order is requires-1, not only slug
+        # order: hero, popular, how, why, questions.
+        combined = "".join(
+            (T / "patterns" / name).read_text() for name in (
+                "hero-search.php", "destinations.php",
+                "how-it-works.php", "why-cta.php",
+                "questions.php"))
+        headings = [combined.index(s) for s in (
+            "Land connected", "Popular destinations",
+            "Connected in three steps", "Built for travellers",
+            "Questions")]
+        self.assertEqual(headings, sorted(headings))
+        self.assertFalse(
+            (T / "patterns/steps-faq.php").exists())
         why = (T / "patterns/why-cta.php").read_text()
         self.assertNotIn("chilly-dark", why)
         self.assertEqual(why.count("chilly-card"), 3)
@@ -41,7 +56,9 @@ class Story101(unittest.TestCase):
             pathlib.Path.home() / "workspace/tools/bin/php")
         code = r'''
 define("ABSPATH", "/tmp/");
-function add_action(...$a) {} function add_shortcode(...$a) {}
+function add_action(...$a) {}
+function add_shortcode(...$a) {
+  $GLOBALS["shortcodes"][$a[0]] = $a[1]; }
 function add_filter(...$a) {}
 function __($s, $d = null) { return $s; }
 function esc_html__($s, $d = null) { return $s; }
@@ -84,6 +101,18 @@ assert(!str_contains($pop, "chilly-dest-filter"), "no home controls");
 $all = chilly_lean_destinations();
 assert(substr_count($all, 'data-dest-name="India"') === 1, "all dedup");
 assert(str_contains($all, 'data-destination-sort-filter="live"'), "controls");
+// WordPress passes shortcode attributes as an array; the
+// registered callbacks must accept them without a TypeError.
+$cb = $GLOBALS["shortcodes"]["chilly_destinations"] ?? null;
+assert($cb === "chilly_lean_destinations_shortcode", "wrapper");
+$via = $cb(["foo" => "bar"], "", "chilly_destinations");
+assert(str_contains($via, "data-all-destinations"), "attrs ok");
+$pop_cb = $GLOBALS["shortcodes"]
+  ["chilly_popular_destinations"] ?? null;
+$via_pop = $pop_cb(["foo" => "bar"], "",
+  "chilly_popular_destinations");
+assert(str_contains($via_pop, "data-popular-destinations"),
+  "popular attrs ok");
 echo "render OK";
 '''
         out = subprocess.run(
@@ -94,6 +123,9 @@ echo "render OK";
         self.assertIn("render OK", out.stdout)
         self.assertIn("'destinations' !== $path", FN)
         self.assertIn("data-all-destinations", FN)
+        self.assertNotIn(
+            "add_shortcode( 'chilly_destinations', "
+            "'chilly_lean_destinations' )", FN)
     def test_destination_plan_cards_simple(self):
         self.assertIn('class="chilly-plan-details"', FN)
         self.assertIn("'Plan details'", FN)
@@ -111,6 +143,12 @@ echo "render OK";
     def test_floating_stacked_adaptive_spacing(self):
         self.assertIn(".chilly-ai{position:fixed;right:12px;"
                       "bottom:72px;", BOT)
+        # Open panel anchors to the container's right edge,
+        # never left:0 past the viewport (reviewer repair).
+        self.assertIn(".chilly-ai-panel{position:absolute;"
+                      "right:0;bottom:56px;", BOT)
+        self.assertNotIn(".chilly-ai-panel{position:absolute;"
+                         "left:0;", BOT)
         self.assertIn(".chilly-chat{right:12px;bottom:12px", CSS)
         self.assertIn(".chilly-footer{padding-bottom:150px", CSS)
         self.assertIn("scroll-padding-bottom:150px", CSS)
@@ -126,7 +164,9 @@ echo "render OK";
         for needle in ('rec("mirror-home-101"', "popularUnique",
                        "showAll", "footerLast", "askHelpStacked",
                        "searchClear", "afterFooterProductLinks",
-                       "mirror-home-101.png",
+                       "mirror-home-101.png", "askPanelVisible",
+                       "askPanelWithinViewport", "sectionOrderOk",
+                       "Connected in three steps",
                        "destination-plans-101.png",
                        'await go("/destinations/")',
                        "data-destination-sort-filter-live",
@@ -135,17 +175,17 @@ echo "render OK";
         self.assertIn("home.dest <= 8 && home.plans === 0", QA)
         self.assertNotIn('page.click(".chilly-plan-grid', QA)
     def test_versions_bumped_old_tests_moved(self):
-        self.assertIn("Version: 2.5.0", CSS)
-        self.assertIn(" * Version: 0.1.3", BOT)
-        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.3' )",
+        self.assertIn("Version: 2.5.1", CSS)
+        self.assertIn(" * Version: 0.1.4", BOT)
+        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.4' )",
                       BOT)
         for old in ("test_story94_coupon_dry_run.py",
                     "test_story96_footer_logo_dom.py",
                     "test_story98_mobile_header.py"):
-            self.assertIn("2.5.0", (R / "tests" / old).read_text())
+            self.assertIn("2.5.1", (R / "tests" / old).read_text())
         for old in ("test_story95_chatbot_qa_repair.py",
                     "test_story100_chatbot_confirm_visible.py"):
-            self.assertIn("0.1.3", (R / "tests" / old).read_text())
+            self.assertIn("0.1.4", (R / "tests" / old).read_text())
         self.assertIn("Story ask: does Story 101", STORY)
         acdsp = STORY[STORY.index("## Ask Check Decide Save Pick"):]
         self.assertNotRegex(acdsp, r"<[a-z/][^>]*>")

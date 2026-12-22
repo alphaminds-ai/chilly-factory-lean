@@ -81,12 +81,12 @@ class Story100(unittest.TestCase):
                        "nothing was sent"):
             self.assertIn(needle, QA)
     def test_plugin_version_bumped_old_test_moved(self):
-        self.assertIn(" * Version: 0.1.3", PHP)
-        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.3' )",
+        self.assertIn(" * Version: 0.1.4", PHP)
+        self.assertIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.4' )",
                       PHP)
         self.assertNotIn("0.1.1", PHP)
-        self.assertIn('" * Version: 0.1.3"', OLD95)
-        self.assertIn("'0.1.3'", OLD95)
+        self.assertIn('" * Version: 0.1.4"', OLD95)
+        self.assertIn("'0.1.4'", OLD95)
         self.assertNotIn('" * Version: 0.1.1"', OLD95)
         self.assertNotIn("define( 'CHILLY_CHATBOT_VERSION', '0.1.1' )", OLD95)
         self.assertIn("Story ask: does Story 100", STORY)
