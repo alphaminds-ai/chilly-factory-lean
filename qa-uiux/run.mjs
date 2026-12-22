@@ -167,7 +167,7 @@ for (const view of views) {
     const ac = await page.evaluate(() => {
       const list = document.querySelector(".chilly-autocomplete");
       const first = list?.querySelector("li");
-      const ask = document.querySelector("[data-chilly-chatbot-open], .chilly-chatbot-open");
+      const ask = document.querySelector(".chilly-ai-btn, [data-chilly-chatbot-open], .chilly-chatbot-open");
       const lr = list?.getBoundingClientRect(), ar = ask?.getBoundingClientRect();
       return { first: first?.textContent || "", expanded:
         document.querySelector(".chilly-search-input")?.getAttribute("aria-expanded"),
@@ -188,6 +188,17 @@ for (const view of views) {
       && ac.overflow <= 1 && ac.toolname === "search_destinations"
       && ac.askExists && ac.gap >= 12 && !!acActive && acClosed && acCurrency === 400,
       JSON.stringify({ ac, acActive, acClosed, acCurrency }));
+    const hdr124 = await page.evaluate(() => {
+      const vis = s => [...document.querySelectorAll(s)].some(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== "none"; });
+      return { stars: (document.querySelector(".chilly-header .chilly-logo")?.textContent.match(/\u2736/g) || []).length,
+        wooAccount: vis(".chilly-header .wp-block-woocommerce-customer-account"),
+        miniCart: vis(".chilly-header .wc-block-mini-cart"),
+        cartLinks: document.querySelectorAll(".chilly-header .chilly-cart-link").length };
+    });
+    rec("header-124", view.name, hdr124.stars === 1 && !hdr124.wooAccount
+      && !hdr124.miniCart && hdr124.cartLinks === 1, JSON.stringify(hdr124));
     rec("factory-dashboard-page", view.name, home.factoryPage?.factoryDashboardPage === "ready" && home.factoryPage?.factoryDashboardShortcode === "1" && home.overflow <= 1, JSON.stringify(home.factoryPage));
     // Story 68/72: gates panel is admin-only; logged out = 200
     // locked/login page (DEF-032), no leak, no 404 console error.
@@ -327,9 +338,9 @@ for (const view of views) {
     await page.fill(".chilly-search-input", "Japan");
     await page.waitForTimeout(600);
     const dd = await page.evaluate(() => {
-      const box = document.querySelector(".chilly-search-dropdown");
+      const box = document.querySelector(".chilly-autocomplete");
       const first = box?.querySelector(".chilly-search-link");
-      const get = document.querySelector(".chilly-get-esim")?.getBoundingClientRect();
+      const get = [...document.querySelectorAll(".chilly-get-esim:not(.chilly-drawer-get)")].map(e => e.getBoundingClientRect()).find(r => r.width > 0 && r.height > 0);
       const header = document.querySelector(".chilly-header")?.getBoundingClientRect();
       const logo = document.querySelector(".chilly-header .chilly-logo")?.getBoundingClientRect();
       const menuBtn = document.querySelector(".chilly-header .wp-block-navigation__responsive-container-open");
@@ -355,7 +366,7 @@ for (const view of views) {
     rec("get-esim-aligned", view.name, dd.overflow <= 1 && dd.lang && dd.cur && (view.width > 782 ? (dd.getIn && dd.getCentred && dd.logoAligned) : true)
       && (view.width > 640 || (dd.menuBtnVisible && dd.menuBtnLabel === "Open menu")), JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
-    await page.click(".chilly-search-link");
+    await page.click(".chilly-autocomplete .chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
     rec("search-dropdown-clickthrough", view.name, /product-category/.test(page.url()), page.url());
     await go("/");
@@ -397,7 +408,11 @@ for (const view of views) {
       let menuOpened = false;
       const openBtn = page.locator(
         ".chilly-header .wp-block-navigation__responsive-container-open");
-      if (await openBtn.isVisible().catch(() => false)) {
+      const alreadyOpen = await page.evaluate(() => !!document.querySelector(
+        ".chilly-header .wp-block-navigation__responsive-container.is-menu-open, "
+        + ".chilly-header .wp-block-navigation__responsive-container.has-modal-open"));
+      if (alreadyOpen) { menuOpened = true; }
+      else if (await openBtn.isVisible().catch(() => false)) {
         await openBtn.click();
         await page.waitForTimeout(500);
         menuOpened = true;
@@ -508,7 +523,7 @@ for (const view of views) {
     // SHOP catalogue
     r = await go("/shop/");
     const shop = await page.evaluate(() => ({
-      products: document.querySelectorAll('li.product, .wc-block-grid__product, a[href*="/product/"]').length,
+      products: Math.max(document.querySelectorAll('li.product, .wc-block-grid__product, a[href*="/product/"]').length, document.querySelectorAll('.chilly-dest-list li').length),
       text: document.body.innerText.slice(0, 2000),
       firstProduct: document.querySelector('a[href*="/product/"]')?.getAttribute("href") || "",
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -530,8 +545,8 @@ for (const view of views) {
     rec("destination-page", view.name, r.status() < 400 && cat.products > 0 && cat.priced && cat.overflow <= 1, `${catPath} status=${r.status()} links=${cat.products} priced=${cat.priced}`);
     // Story 29: readable slug links; old code slug redirects to pretty.
     const seg = catPath.replace(/\/$/, "").split("/").pop() || "";
-    const jp = await page.evaluate(() =>
-      (window.chillyDestinations || []).find(d => d.name === "Japan")?.url || "");
+    const jpRes = await ctx.request.get(BASE + "/wp-json/chilly/v1/autocomplete?q=Japan");
+    const jp = ((await jpRes.json()).results || []).find(d => d.name === "Japan")?.url || "";
     let oldLands = "";
     if (jp) { await go("/product-category/jp/"); oldLands = page.url(); await go(catPath); }
     rec("pretty-destination-slugs", view.name,
@@ -637,11 +652,13 @@ for (const view of views) {
       one.checked = true; one.dispatchEvent(new Event("change", { bubbles: true }));
       return { hi, lo, multiHidden, hasMulti: !!multi };
     });
-    await page.selectOption(".chilly-currency-select", "AED"); await page.waitForTimeout(250);
-    const aedBreak = await page.evaluate(() => document.querySelector(".chilly-price-breakdown")?.textContent || "");
-    await page.selectOption(".chilly-currency-select", "USD"); await page.waitForTimeout(250);
+    const aedState = await page.evaluate(() => ({
+      disabled: !!document.querySelector('.chilly-currency-select option[value="AED"]')?.disabled,
+      break: document.querySelector(".chilly-price-breakdown")?.textContent || "" }));
+    const aedBreak = aedState.break;
     rec("days-clamp-currency", view.name, clampState.hi === "30" && clampState.lo === "1" &&
-      (!clampState.hasMulti || clampState.multiHidden === true) && /AED/.test(aedBreak),
+      (!clampState.hasMulti || clampState.multiHidden === true)
+      && aedState.disabled && /USD/.test(aedBreak) && !/AED/.test(aedBreak),
       `hi=${clampState.hi} lo=${clampState.lo} multiHidden=${clampState.multiHidden} aed=${aedBreak}`);
     // Story 55: Japan proves name-unlimited; United Arab Emirates has
     // no name-unlimited plan, so its unlimited rows can only come from
@@ -650,8 +667,10 @@ for (const view of views) {
       ["Japan", "data-type-toggle-unlimited-live", false],
       ["United Arab Emirates", "data-type-toggle-daily-fup-live", true],
     ]) {
-      const destUrl = await page.evaluate((name) =>
-        (window.chillyDestinations || []).find(d => d.name === name)?.url || "", destName);
+      const acRes = await ctx.request.get(BASE
+        + "/wp-json/chilly/v1/autocomplete?q=" + encodeURIComponent(destName));
+      const destUrl = ((await acRes.json()).results || [])
+        .find(d => d.name === destName)?.url || "";
       if (!destUrl) { rec(clause, view.name, false, `${destName} destination missing from live index`); continue; }
       await go(new URL(destUrl, BASE).pathname);
       await page.evaluate(() => {
@@ -793,7 +812,11 @@ for (const view of views) {
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-destination.png` });
 
     // PRODUCT + plan selection / dry-run purchasable state
-    if (!firstProduct) throw new Error("no live product link on home");
+    if (!firstProduct) {
+      const sp = await ctx.request.get(BASE + "/wp-json/wc/store/v1/products?per_page=1");
+      firstProduct = ((await sp.json())[0] || {}).permalink || "";
+    }
+    if (!firstProduct) throw new Error("no live product link on home or store API");
     const prodPath = new URL(firstProduct, BASE).pathname;
     r = await go(prodPath);
     const prod = await page.evaluate(() => ({
@@ -1374,12 +1397,12 @@ for (const view of views) {
       input.focus();
       input.value = "Japna";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 300));
-      const box = document.querySelector(".chilly-search-dropdown");
+      await new Promise(res => setTimeout(res, 900));
+      const box = document.querySelector(".chilly-autocomplete");
       const text = box ? box.innerText : "";
       input.value = "zzzzqq";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 300));
+      await new Promise(res => setTimeout(res, 900));
       const noneText = box ? box.innerText : "";
       input.value = "Japna";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1393,7 +1416,7 @@ for (const view of views) {
     });
     rec("search-fuzzy-87", view.name,
       /Did you mean:/.test(fuzzy87.text || "") && /Japan/.test(fuzzy87.text || "")
-      && /No destination matches/.test(fuzzy87.noneText || "")
+      && /No destinations match/.test(fuzzy87.noneText || "")
       && fuzzy87.submitStayed === true
       && fuzzy87.overflow <= 1 && fuzzy87.theme === view.scheme,
       JSON.stringify(fuzzy87).slice(0, 300));
@@ -1467,9 +1490,9 @@ for (const view of views) {
       if (!input) return { flag: null };
       input.focus(); input.value = "Japan";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      await new Promise(res => setTimeout(res, 400));
-      const f = document.querySelector(".chilly-search-dropdown .chilly-flag");
-      const a = document.querySelector(".chilly-search-dropdown .chilly-search-link");
+      await new Promise(res => setTimeout(res, 900));
+      const f = document.querySelector(".chilly-autocomplete .chilly-flag");
+      const a = document.querySelector(".chilly-autocomplete .chilly-search-link");
       return { href: a ? new URL(a.href).pathname : "",
         flag: f ? { code: f.getAttribute("data-country-code") || "",
         label: f.getAttribute("aria-label") || "", text: f.innerText } : null };

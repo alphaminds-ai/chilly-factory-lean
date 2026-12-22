@@ -20,9 +20,15 @@
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     document.querySelectorAll(".chilly-header a").forEach(function (a) {
-      if (!a.dataset.chillyEn) { a.dataset.chillyEn = a.textContent.trim().replace(/\s*\d+$/, ""); }
+      if (a.closest(".chilly-logo")) { return; }
+      var label = a.querySelector(".wp-block-navigation-item__label");
+      if (!a.dataset.chillyEn) {
+        a.dataset.chillyEn = (label ? label.textContent : a.textContent)
+          .trim().replace(/\s*\d+$/, "");
+      }
       var en = a.dataset.chillyEn;
-      var node = [...a.childNodes].find(function (n) { return n.nodeType === 3 && n.textContent.trim(); });
+      var host = label || a;
+      var node = [...host.childNodes].find(function (n) { return n.nodeType === 3 && n.textContent.trim(); });
       if (!node) { return; }
       if (dict[lang] && dict[lang][en]) { node.textContent = dict[lang][en] + " "; }
       else if (lang === "en") { node.textContent = en + " "; }

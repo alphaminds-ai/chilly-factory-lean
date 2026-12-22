@@ -555,6 +555,16 @@
    "clause": "mobile drawer priority and locale controls",
    "test": "tests/test_story123_drawer_locale.py",
    "marker": "qa drawer-locale-123"
+  },
+  {
+   "id": "DEF-083",
+   "evidence": "QA run 51142606299 total 226 pass 178 fail 48",
+   "fix": "Story 124 header defects and stale QA repair",
+   "regression": "qa-uiux header-124 plus repaired clauses",
+   "name": "Double-star logo, duplicate Woo icons, nav labels untranslated, stale QA selectors and index",
+   "clause": "one logo star, no visible duplicate account/mini-cart, nav labels translate, QA uses visible controls and live autocomplete index, drawer click no timeout",
+   "test": "tests/test_story124_qa_header_repair.py",
+   "marker": "qa header-124 autocomplete-122 search-dropdown-least-price get-esim-aligned language-switch shop-catalogue pretty-destination-slugs days-clamp-currency"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
