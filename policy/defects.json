@@ -545,6 +545,16 @@
    "clause": "cookie banner equal choice reject persists; autocomplete cached index exact code ranking keyboard touch gap at least 12px; QA cookie-consent autocomplete-122 all views",
    "test": "tests/test_story122_cookie_autocomplete.py",
    "marker": "qa cookie-consent autocomplete-122"
+  },
+  {
+   "id": "DEF-082",
+   "evidence": "QA run 51136172698 total 102 pass 72 fail 30",
+   "fix": "Story 123 drawer priority and configurable locale",
+   "regression": "qa-uiux clauses",
+   "name": "Mobile header crowded, locale controls missing in vanilla",
+   "clause": "mobile drawer priority and locale controls",
+   "test": "tests/test_story123_drawer_locale.py",
+   "marker": "qa drawer-locale-123"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

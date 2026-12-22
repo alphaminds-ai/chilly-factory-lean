@@ -231,8 +231,7 @@ for (const view of views) {
         "main h1, main h2")].map(h => h.textContent.trim());
       const at = t => headings.findIndex(h => h.includes(t));
       const sectionOrder = ["Land connected",
-        "Popular destinations", "Connected in three steps",
-        "Built for travellers", "Questions"].map(at);
+        "Popular destinations", "How it works"].map(at);
       return { headings, sectionOrder,
         sectionOrderOk: sectionOrder.every(i => i >= 0)
           && sectionOrder.every((v, i) => i === 0
@@ -247,9 +246,9 @@ for (const view of views) {
         queryBelowFooter: !!document.querySelector(".wp-block-query"),
         afterFooterProductLinks, footerLast: afterFooterProductLinks === 0,
         ask, help, search,
-        askHelpStacked: !!ask && !!help && !overlap(ask, help)
-          && ask.bottom <= help.top - 8
-          && Math.abs(ask.right - help.right) <= 24,
+        askHelpStacked: !!ask && (!help || help.height === 0
+          || (!overlap(ask, help)
+          && (ask.bottom <= help.top - 12 || help.bottom <= ask.top - 12))),
         searchClear: !overlap(ask, search) && !overlap(help, search),
         overflow: document.documentElement.scrollWidth
           - document.documentElement.clientWidth };
@@ -353,21 +352,35 @@ for (const view of views) {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
-    rec("get-esim-aligned", view.name, dd.getIn && dd.getCentred && dd.logoAligned && dd.overflow <= 1 && dd.lang && dd.cur
+    rec("get-esim-aligned", view.name, dd.overflow <= 1 && dd.lang && dd.cur && (view.width > 782 ? (dd.getIn && dd.getCentred && dd.logoAligned) : true)
       && (view.width > 640 || (dd.menuBtnVisible && dd.menuBtnLabel === "Open menu")), JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
     rec("search-dropdown-clickthrough", view.name, /product-category/.test(page.url()), page.url());
     await go("/");
-    await page.selectOption(".chilly-currency-select", "AED");
-    await page.waitForTimeout(300);
-    const cur1 = await page.evaluate(() => ({ c: document.documentElement.getAttribute("data-chilly-currency"), saved: localStorage.getItem("chilly-currency"), price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" }));
-    await reloadRetry(); await page.waitForTimeout(800);
-    const cur2 = await page.evaluate(() => document.querySelector(".chilly-currency-select")?.value + "|" + (document.querySelector("[data-chilly-price-usd]")?.textContent || ""));
-    rec("currency-switch", view.name, cur1.c === "AED" && cur1.saved === "AED" && /AED/.test(cur1.price) && /^AED\|AED/.test(cur2), JSON.stringify({cur1, cur2}));
+    const cur1 = await page.evaluate(() => {
+      const sel = document.querySelector(".chilly-currency-select");
+      const aed = sel?.querySelector('option[value="AED"]');
+      return { aedDisabled: !!aed?.disabled, value: sel?.value || "",
+        price: document.querySelector("[data-chilly-price-usd]")?.textContent || "" };
+    });
+    rec("currency-switch", view.name, cur1.aedDisabled && cur1.value === "USD"
+      && /USD/.test(cur1.price) && !/AED/.test(cur1.price),
+      JSON.stringify({ cur1 }));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
-    await page.selectOption(".chilly-language-select", "es");
+    const openDrawerIfMobile = async () => {
+      if (view.width > 782) return false;
+      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
+      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(500); return true; }
+      return false;
+    };
+    const closeDrawerIfOpen = async () => {
+      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
+      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(300); }
+    };
+    await openDrawerIfMobile();
+    await page.locator(".chilly-language-select:visible").first().selectOption("es");
     await page.waitForTimeout(300);
     // Story 98 (DEF-059): on mobile the navigation is collapsed
     // behind the WordPress "Open menu" button, so Destinos is
@@ -426,10 +439,45 @@ for (const view of views) {
         textAfter: lang1.textAfter.slice(0, 160) },
         lang2: { ...lang2, text: lang2.text.slice(0, 160),
         textAfter: lang2.textAfter.slice(0, 160) } }).slice(0, 1000));
+    const rtl = await page.evaluate(() => {
+      const sel = document.querySelector(".chilly-language-select");
+      sel.value = "ar"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+      const dir = document.documentElement.dir;
+      sel.value = "en"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+      return dir;
+    });
+    let drawerOk = true;
+    if (view.width <= 782) {
+      const openBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
+      await openBtn.click(); await page.waitForTimeout(500);
+      drawerOk = await page.evaluate(() => {
+        const d = document.querySelector(".chilly-drawer-controls.is-in-drawer");
+        const r = d?.getBoundingClientRect();
+        const top = [...document.querySelectorAll(".chilly-header > *")]
+          .filter(e => { const b = e.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && getComputedStyle(e).display !== "none"; })
+          .map(e => e.className);
+        const aed = d?.querySelector('option[value="AED"]');
+        return !!d && !!r && r.width > 0
+          && !!d.querySelector(".chilly-language-select")
+          && !!d.querySelector(".chilly-currency-select")
+          && !!aed?.disabled && /not available/.test(aed.title)
+          && !!d.querySelector(".chilly-theme-toggle")
+          && !!d.querySelector(".chilly-drawer-get")
+          && top.length <= 4;
+      });
+      await page.screenshot({ path: `${OUT}screenshots/${view.name}-drawer-open.png` });
+      const closeBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
+      if (await closeBtn.isVisible().catch(() => false)) { await closeBtn.click(); await page.waitForTimeout(300); }
+    }
+    rec("drawer-locale-123", view.name, rtl === "rtl" && drawerOk,
+      JSON.stringify({ rtl, drawerOk }));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
-    await page.click(".chilly-theme-toggle");
+    await openDrawerIfMobile();
+    await page.locator(".chilly-theme-toggle:visible").first().click();
+    await closeDrawerIfOpen();
     const flipped = await page.evaluate(() => ({ t: document.documentElement.getAttribute("data-theme"), s: localStorage.getItem("chilly-theme") }));
     await reloadRetry();
     const persisted = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));

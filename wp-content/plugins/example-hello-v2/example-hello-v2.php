@@ -2778,6 +2778,39 @@ function chilly_vanilla_cart_link(): string {
 }
 add_shortcode( 'chilly_cart_link', 'chilly_vanilla_cart_link' );
 
+/** Configurable language and currency scope. One approved
+ * configuration filter; final scope is Sohail's choice. Only
+ * currencies with verified prices are enabled. Others are shown
+ * disabled with the reason, never converted from an unproven
+ * rate and never a USD value under another currency label. */
+/** @return array{languages: array<string,string>, currencies: array<string,bool>} */
+function chilly_locale_config(): array {
+	$config = apply_filters( 'chilly_locale_config', array(
+		'languages' => array( 'en' => 'English', 'ar' => 'العربية', 'hi' => 'हिन्दी', 'es' => 'Español' ),
+		'currencies' => array( 'USD' => true, 'AED' => false, 'EUR' => false, 'GBP' => false, 'INR' => false ),
+	) );
+	return is_array( $config ) ? $config : array( 'languages' => array( 'en' => 'English' ), 'currencies' => array( 'USD' => true ) );
+}
+function chilly_locale_controls(): string {
+	$config = chilly_locale_config();
+	$lang = '<label class="chilly-locale-label"><span class="screen-reader-text">Language</span>'
+		. '<select class="chilly-language-select" aria-label="Language">';
+	foreach ( $config['languages'] as $code => $name ) {
+		$lang .= '<option value="' . esc_attr( (string) $code ) . '">' . esc_html( (string) $name ) . '</option>';
+	}
+	$lang .= '</select></label>';
+	$cur = '<label class="chilly-locale-label"><span class="screen-reader-text">Currency</span>'
+		. '<select class="chilly-currency-select" aria-label="Currency">';
+	foreach ( $config['currencies'] as $code => $verified ) {
+		$cur .= '<option value="' . esc_attr( (string) $code ) . '"'
+			. ( $verified ? '' : ' disabled title="Verified prices in this currency are not available yet"' )
+			. '>' . esc_html( (string) $code . ( $verified ? '' : ' (soon)' ) ) . '</option>';
+	}
+	$cur .= '</select></label>';
+	return '<span class="chilly-locale-controls">' . $lang . $cur . '</span>';
+}
+add_shortcode( 'chilly_locale_controls', 'chilly_locale_controls' );
+
 /**
  * Purchase script, vanilla theme only: the parked chilly-lean
  * theme carries its own destination script, and loading both

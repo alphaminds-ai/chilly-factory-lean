@@ -89,7 +89,7 @@ ALLOWED_SHORTCODES = {
     "chilly_destination_search", "chilly_popular_destinations",
     "chilly_destinations", "chilly_destination",
     "chilly_plan_picker", "chilly_plan_fine_print",
-    "chilly_plan_purchase", "chilly_theme_toggle",
+    "chilly_plan_purchase", "chilly_theme_toggle", "chilly_locale_controls",
     "chilly_cart_link",
 }
 BLOCK_COMMENT_RE = re.compile(
@@ -609,8 +609,10 @@ class SiteBuilder:
             text = header.read_text()
             if text.count('"chilly-logo"') < 1:
                 errors.append("header must carry exactly one logo")
-            if text.count("Get eSIM") != 1:
-                errors.append("header must carry exactly one Get eSIM action")
+            # One desktop action plus one drawer action (Story 123);
+            # a third is a duplicate-header defect.
+            if not 1 <= text.count("Get eSIM") <= 2:
+                errors.append("header must carry one Get eSIM action plus drawer copy")
         if not (self.repo / "DESIGN.md").exists():
             errors.append("DESIGN.md missing from repo root")
         return {"ok": not errors, "errors": errors, "warnings": warnings,
