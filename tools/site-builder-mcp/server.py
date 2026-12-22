@@ -169,9 +169,29 @@ def validate_block_markup(content: str, folder: str, name: str) -> None:
                 "pattern must start with the PHP header comment and "
                 "carry block markup only; executable PHP is refused")
         header, body = match.group(1), match.group(2)
+        # Allowlist the header itself (reviewer FAIL 7960096331):
+        # the backtracking regex can capture a comment-close /
+        # call / comment-reopen shape as one big "header", which
+        # WordPress would execute. Refuse comment delimiters and
+        # call shapes anywhere in the captured header, and allow
+        # only Title/Slug/Categories/Description/package lines
+        # plus plain description continuation lines.
+        if "*/" in header or "/*" in header or "<" in header:
+            raise GuardError("pattern header comment shape refused")
+        if re.search(r"\b(?:eval|system|exec|shell_exec|passthru|"
+                     r"popen|proc_open|create_function|unserialize|"
+                     r"file_put_contents|include|require)\s*\(",
+                     header, re.I):
+            raise GuardError("executable call shape in pattern header")
+        header_line = re.compile(
+            r"^(?:(?:Title|Categories|Description): "
+            r"[A-Za-z0-9][A-Za-z0-9 ,.'&();/-]*"
+            r"|Slug: " + re.escape(THEME) + r"/[a-z0-9][a-z0-9-]*"
+            r"|@package [a-z_][a-z0-9_]*"
+            r"|[A-Za-z][A-Za-z0-9 ,.'&();/-]*)$")
         for line in header.splitlines():
             text = line.strip().lstrip("*").strip()
-            if "<" in text or "?>" in text:
+            if text and not header_line.match(text):
                 raise GuardError(f"pattern header line refused: {text!r}")
         if f"Slug: {THEME}/{name}" not in header or "Title:" not in header:
             raise GuardError(

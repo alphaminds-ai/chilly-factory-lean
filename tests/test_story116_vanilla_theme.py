@@ -147,6 +147,22 @@ class Story116(unittest.TestCase):
             'data-chilly-theme="chilly-vanilla"',
             (T / "functions.php").read_text(),
         )
+        # Repair (reviewer FAIL 7960096331): smoke card count must
+        # match the rendered class list, not an exact class attr.
+        self.assertIn(
+            '<li class="chilly-plan-card chilly-plan-row"', PLUGIN)
+        smoke_re = re.search(
+            r"indiaCards = \(indiaBody\.match\(/(.+?)/g\)", SMOKE)
+        self.assertIsNotNone(smoke_re)
+        card = '<li class="chilly-plan-card chilly-plan-row" data-plan-type="fixed">'
+        self.assertEqual(len(re.findall(smoke_re.group(1), card * 3)), 3)
+        # Same set index/page/structured: direct terms only and
+        # empty-string _price excluded everywhere.
+        self.assertEqual(PLUGIN.count("'include_children' => false"), 2)
+        self.assertIn("pm.meta_value <> ''", PLUGIN)
+        self.assertEqual(len(re.findall(
+            r"'key'\s*=>\s*'_price',\s*'value'\s*=>\s*'',"
+            r"\s*'compare'\s*=>\s*'!='", PLUGIN)), 2)
 
 
 if __name__ == "__main__":

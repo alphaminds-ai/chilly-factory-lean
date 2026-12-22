@@ -288,7 +288,7 @@ try {
   const india = await fetch(new URL("/product-category/india/", target),
     { signal: AbortSignal.timeout(15000) });
   const indiaBody = await india.text();
-  const indiaCards = (indiaBody.match(/class="chilly-plan-card"/g) || []).length;
+  const indiaCards = (indiaBody.match(/class="[^"]*\bchilly-plan-card\b[^"]*"/g) || []).length;
   const indiaAll = indiaBody.match(/All plans \((\d+)\)/);
   if (india.status !== 200 || !/data-chilly-theme="chilly-vanilla"/.test(indiaBody)
       || !/data-destination-page="live"/.test(indiaBody)

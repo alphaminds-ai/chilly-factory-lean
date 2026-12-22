@@ -1624,9 +1624,11 @@ function chilly_structured_data(): void {
 		$ids = get_posts( array( 'post_type' => 'product', 'post_status' => 'publish',
 			'posts_per_page' => -1,
 			'no_found_rows'  => true, 'fields' => 'ids', 'meta_key' => '_price',
+			'meta_query' => array( array( 'key' => '_price', 'value' => '', 'compare' => '!=' ) ),
 			'orderby' => 'meta_value_num', 'order' => 'ASC',
 			'tax_query' => array( array( 'taxonomy' => 'product_cat', 'field' => 'term_id',
-				'terms' => chilly_vanilla_destination_term_ids( $term ) ) ) ) );
+				'terms' => chilly_vanilla_destination_term_ids( $term ),
+				'include_children' => false ) ) ) );
 		$items = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
@@ -2881,13 +2883,15 @@ function chilly_vanilla_destination(): string {
 			'posts_per_page' => -1,
 			'no_found_rows'  => true,
 			'meta_key'       => '_price',
+			'meta_query'     => array( array( 'key' => '_price', 'value' => '', 'compare' => '!=' ) ),
 			'orderby'        => 'meta_value_num',
 			'order'          => 'ASC',
 			'tax_query'      => array(
 				array(
-					'taxonomy' => 'product_cat',
-					'field'    => 'term_id',
-					'terms'    => chilly_vanilla_destination_term_ids( $term ),
+					'taxonomy'         => 'product_cat',
+					'field'            => 'term_id',
+					'terms'            => chilly_vanilla_destination_term_ids( $term ),
+					'include_children' => false,
 				),
 			),
 		)

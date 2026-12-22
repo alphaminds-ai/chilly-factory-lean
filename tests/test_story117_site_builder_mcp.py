@@ -236,6 +236,18 @@ class Story117(unittest.TestCase):
              " * Slug: chilly-vanilla/hero-search\n */\n?>\n"
              "<!-- wp:paragraph --><p>" + ev_call + "</p>"
              "<!-- /wp:paragraph -->"),
+            # Comment-close/reopen: the backtracking header regex
+            # captures the call as "header"; WordPress would run it.
+            ("patterns_update", "hero-search",
+             "<?php\n/**\n * Title: Hero Search\n"
+             " * Slug: chilly-vanilla/hero-search\n */ "
+             + sys_call + "; /*\n */\n?>\n"
+             "<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"),
+            ("patterns_update", "hero-search",
+             "<?php\n/**\n * Title: Hero Search\n"
+             " * Slug: chilly-vanilla/hero-search\n"
+             " * Description: " + sys_call + "\n */\n?>\n"
+             "<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"),
             ("parts_update", "header",
              '<!-- wp:unknown-block --><p>x</p>'
              '<!-- /wp:unknown-block -->'),
