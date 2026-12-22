@@ -82,7 +82,7 @@ class Story74(unittest.TestCase):
         for banned in ("$ip", "REMOTE_ADDR", "get_current_user_id",
                        "HTTP_REFERER", "HTTP_USER_AGENT", "order"):
             self.assertNotIn(banned, body, banned)
-        self.assertIn("in_array( $source, array( 'support', 'chatbot' ), true )", HANDLER)
+        self.assertIn("in_array( $source, array( 'support', 'chatbot', 'refund' ), true )", HANDLER)
         # Chatbot markup carries no account/order data hooks.
         for banned in ("get_current_user", "wc_get_orders", "user_email"):
             self.assertNotIn(banned, CHAT, banned)
