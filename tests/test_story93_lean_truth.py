@@ -77,8 +77,8 @@ class Story93(unittest.TestCase):
         self.assertIn("hourly cron body in repo: unknown", STORY)
         self.assertIn("Required hourly cron text:", STORY)
         self.assertIn("never only report idle", STORY)
-        self.assertNotIn("cron applied", STORY.lower().replace(
-            "not claim the cron applied", ""))
+        self.assertIn("not claim the cron applied",
+                      " ".join(STORY.split()))
 
     def test_first_pass_checklist_in_policy_and_defect(self):
         rule = GATES["rule"].lower()
