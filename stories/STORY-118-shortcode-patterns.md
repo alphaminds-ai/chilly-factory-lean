@@ -27,10 +27,14 @@ plans render on test2 instead of raw shortcode text?
 | requires-2 | test:tests/test_story118_shortcode_patterns.py::test_mcp_validator_exact_echo_only |
 | ensures-1 | qa:home-hero-search home-destinations-plans home-priced-fineprint |
 ## Ask Check Decide Save Pick
-Story ask: render pattern shortcodes on test2 at exact head?
-- ASK: exact head and story named, policy/gates.json.
-- CHECK: CI, smoke, QA screenshots and clicks, reviewer and
-  security verdicts on the exact head; unknown never PASS.
-- DECIDE: PASS merge, FAIL repair, PARK decision, DISCARD rewrite.
-- SAVE: DEF-077, this contract, regression test, QA evidence.
-- PICK: next ready story only after Save; no idle line.
+Gates: policy/gates.json, all 12 gates apply to Story 118.
+Story ask: does Story 118 render pattern shortcodes on test2
+instead of raw text, at exact head?
+- ASK: each gate names its question, who is asked, Story 118, head.
+- CHECK: CI, reviewer, security, screenshot QA, deploy and smoke evidence exact head; unknown stays unknown, stale head does not count.
+- DECIDE: PASS, FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json decide rules, green auto-approve unchanged.
+- SAVE: DEF-077 record, pull request verdicts, run ids and screenshots with ids or links, no secret values.
+- PICK: merge and deploy, repair lane, next story, park or discard, named owner or lane, no idle blocked work.
+Rollback: revert this pull request or redeploy tag
+theme-backup-2026-12-22-pre-rebuild to test2 only, then smoke
+must pass again.
