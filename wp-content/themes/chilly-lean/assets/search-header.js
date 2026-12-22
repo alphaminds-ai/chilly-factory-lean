@@ -29,7 +29,13 @@
     var dict = I18N[language] || {};
     document.documentElement.lang = language;
     document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.querySelectorAll(".chilly-header a:not(.chilly-cart-link), .chilly-hero h1, .chilly-eyebrow, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
+    /* Story 96 (DEF-057): exclude the logo anchor and skip any
+       element with child markup. A textContent rewrite of
+       a.chilly-logo destroyed the header logo-mark and dot spans
+       on load, leaving only the footer mark in the DOM
+       (QA 51016674186 logoMarkCount 1 in all 4 views). */
+    document.querySelectorAll(".chilly-header a:not(.chilly-cart-link):not(.chilly-logo), .chilly-hero h1, .chilly-eyebrow, .chilly-hero-card > p, .chilly-chip, .chilly-cta h2").forEach(function (el) {
+      if (el.children.length) return;
       if (!el.dataset.chillySource) el.dataset.chillySource = el.textContent.trim();
       var src = el.dataset.chillySource;
       el.textContent = dict[src] || src;
