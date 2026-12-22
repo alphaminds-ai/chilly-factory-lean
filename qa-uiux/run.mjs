@@ -658,6 +658,66 @@ for (const view of views) {
     await page.waitForTimeout(200);
     const chatClosed = await page.evaluate(() => document.querySelector(".chilly-chat-panel")?.hidden === true);
     rec("chatbot-close", view.name, chatClosed, `closed=${chatClosed}`);
+    // Story 92 (DEF-053): separate chatbot plugin dry-run preview.
+    // Widget opens, consent required, cited guided fallback without
+    // a key, honest unknown, ticket confirmation then dry-run with
+    // no external send, Escape closes, overflow and theme checked.
+    await page.click(".chilly-ai-btn");
+    await page.waitForTimeout(200);
+    const aiOpen = await page.evaluate(() => ({
+      open: !document.querySelector(".chilly-ai-panel")?.hidden,
+      consent: !!document.querySelector(".chilly-ai-consent-box")?.required,
+      consentChecked: !!document.querySelector(".chilly-ai-consent-box")?.checked,
+      dryRun: document.querySelector("[data-chilly-chatbot-plugin]")?.dataset.dryRun || "",
+      labelled: /Answers only from this website/.test(
+        document.querySelector(".chilly-ai-panel")?.innerText || ""),
+    }));
+    await page.check(".chilly-ai-consent-box");
+    await page.fill(".chilly-ai-input", "refund policy");
+    await page.click(".chilly-ai-send");
+    await page.waitForFunction(() =>
+      /Guided fallback|not an AI answer/.test(
+        document.querySelector(".chilly-ai-log")?.innerText || ""),
+      null, { timeout: 15000 });
+    await page.fill(".chilly-ai-input", "zxqwkj blorp nonexistent");
+    await page.click(".chilly-ai-send");
+    await page.waitForFunction(() =>
+      /I do not know/.test(document.querySelector(".chilly-ai-log")?.innerText || ""),
+      null, { timeout: 15000 });
+    await page.fill(".chilly-ai-input", "I need a human agent");
+    await page.click(".chilly-ai-send");
+    await page.waitForFunction(() =>
+      !document.querySelector(".chilly-ai-confirm")?.hidden,
+      null, { timeout: 15000 });
+    const aiConfirm = await page.evaluate(() => ({
+      prompt: /create a support ticket/.test(
+        document.querySelector(".chilly-ai-log")?.innerText || ""),
+      citations: document.querySelectorAll(".chilly-ai-log a").length,
+    }));
+    await page.click(".chilly-ai-confirm");
+    await page.waitForFunction(() =>
+      /Dry-run: no ticket was created and nothing was sent/.test(
+        document.querySelector(".chilly-ai-log")?.innerText || ""),
+      null, { timeout: 15000 });
+    const aiDone = await page.evaluate(() => ({
+      externalSend: document.querySelector("[data-chilly-chatbot-plugin]")
+        ?.dataset.externalSend || "",
+      overflow: document.documentElement.scrollWidth
+        - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") || "",
+    }));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    const aiClosed = await page.evaluate(() =>
+      document.querySelector(".chilly-ai-panel")?.hidden === true
+      && document.activeElement?.classList.contains("chilly-ai-btn"));
+    rec("chatbot-plugin-92", view.name,
+      aiOpen.open && aiOpen.consent && !aiOpen.consentChecked
+      && aiOpen.dryRun === "1" && aiOpen.labelled
+      && aiConfirm.prompt && aiConfirm.citations >= 1
+      && aiDone.externalSend === "0" && aiDone.overflow <= 1
+      && aiDone.theme === view.scheme && aiClosed,
+      JSON.stringify({ aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1000));
     for (const [label,path,re] of [["support-page","/support/",/support/i],["privacy-page","/privacy-policy/",/privacy/i],["terms-page","/terms/",/terms/i],["refund-page","/refund-policy/",/refund/i]]) {
       r = await go(path);
       const d = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, form: !!document.querySelector("form") }));
