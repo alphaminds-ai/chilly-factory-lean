@@ -110,7 +110,7 @@ try {
     if (!checkout || checkout.orders !== "1" || checkout.replayOrders !== "1" || checkout.balance !== "7500" || checkout.ledger !== "7500" || checkout.state !== "dry_run_complete" || checkout.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: checkoutDryRun ${JSON.stringify(checkout)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
-    if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
+    if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     let text = await page.evaluate(() => document.body?.innerText || "");
@@ -283,6 +283,42 @@ try {
       || destNames.length < 50 || destUnique !== destNames.length)
     throw new Error(`Smoke destinations list status=${destStatus} count=${destNames.length} unique=${destUnique}`);
   console.log(`Destinations smoke: status=${destStatus} count=${destNames.length} unique=${destUnique}`);
+  // Story 116: India plans page must render published plan cards
+  // with a truthful toggle under the vanilla theme.
+  const india = await fetch(new URL("/product-category/india/", target),
+    { signal: AbortSignal.timeout(15000) });
+  const indiaBody = await india.text();
+  const indiaCards = (indiaBody.match(/class="[^"]*\bchilly-plan-card\b[^"]*"/g) || []).length;
+  const indiaAll = indiaBody.match(/All plans \((\d+)\)/);
+  if (india.status !== 200 || !/data-chilly-theme="chilly-vanilla"/.test(indiaBody)
+      || !/data-destination-page="live"/.test(indiaBody)
+      || indiaCards < 1 || !indiaAll || Number(indiaAll[1]) !== indiaCards)
+    throw new Error(`Smoke India plans status=${india.status} cards=${indiaCards} all=${indiaAll?.[1]}`);
+  console.log(`India smoke: status=${india.status} planCards=${indiaCards}`);
+  // Story 116 repair: purchase flow restored in vanilla (days,
+  // travellers, selected price, add to cart, dry-run checkout),
+  // destination card count matches the linked India page, and a
+  // single product page carries the same purchase bar.
+  const indiaDest = destBody.match(/data-dest-name="India" data-dest-plans="(\d+)"/i);
+  const purchaseHooks = ["chilly-plan-form", "chilly-days-input",
+    "chilly-travellers-input", "chilly-selected-price",
+    "chilly-add-to-cart", "chilly-view-cart", "chilly-checkout-btn",
+    'data-dry-run="1"'];
+  const missingHooks = purchaseHooks.filter((h) => !indiaBody.includes(h));
+  if (!indiaDest || Number(indiaDest[1]) !== indiaCards || missingHooks.length)
+    throw new Error(`Smoke India purchase/count card=${indiaDest?.[1]} cards=${indiaCards} missing=${missingHooks.join(",")}`);
+  console.log(`India purchase smoke: cardCount=${indiaDest[1]} cards=${indiaCards} hooks=ok`);
+  const productHref = indiaBody.match(/class="chilly-plan-view" href="([^"]+)"/)?.[1] || "";
+  const productUrl = new URL(productHref, target);
+  if (productUrl.hostname !== "test2.blackbyte.net")
+    throw new Error(`Smoke product link host ${productUrl.hostname}`);
+  const product = await fetch(productUrl, { signal: AbortSignal.timeout(15000) });
+  const productBody = await product.text();
+  const missingSingle = purchaseHooks.filter((h) => !productBody.includes(h));
+  if (product.status !== 200 || !productBody.includes("chilly-single-purchase")
+      || missingSingle.length)
+    throw new Error(`Smoke single purchase status=${product.status} missing=${missingSingle.join(",")}`);
+  console.log(`Single purchase smoke: status=${product.status} hooks=ok`);
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",

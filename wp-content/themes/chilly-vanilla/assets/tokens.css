@@ -1,0 +1,31 @@
+/* Semantic tokens. Raw colour values live only in this file and
+   theme.json. Components use token names only, so the dark skin is a
+   token change, never a component edit. */
+:root,
+html[data-theme="light"] {
+  --chilly-canvas: #F1F5F9;
+  --chilly-surface: #FFFFFF;
+  --chilly-surface-soft: #E8EEF5;
+  --chilly-surface-hover: #F7FAFC;
+  --chilly-ink: #101418;
+  --chilly-muted: #52606D;
+  --chilly-line: #D7E0EA;
+  --chilly-accent: #FFD02E;
+  --chilly-accent-ink: #101418;
+  --chilly-radius-card: 24px;
+  --chilly-radius-control: 999px;
+  --chilly-shadow-card: 0 12px 32px rgba(16, 20, 24, 0.10);
+  --chilly-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+html[data-theme="dark"] {
+  --chilly-canvas: #0B0F14;
+  --chilly-surface: #1C2531;
+  --chilly-surface-soft: #243041;
+  --chilly-surface-hover: #27364A;
+  --chilly-ink: #F4F7FA;
+  --chilly-muted: #A9B7C6;
+  --chilly-line: #33465E;
+  --chilly-accent: #FFD02E;
+  --chilly-accent-ink: #101418;
+  --chilly-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.45);
+}

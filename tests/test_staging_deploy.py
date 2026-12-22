@@ -23,7 +23,8 @@ class TestStagingDeploy(unittest.TestCase):
         self.assertIn("FTP_TLS", WF)
         self.assertIn("prot_p()", WF)
         self.assertIn("example-", WF)
-        self.assertIn("chilly-lean", WF)
+        self.assertIn("chilly-vanilla", WF)
+        self.assertNotIn('"chilly-lean"', WF)  # Story 116: old theme parked
         self.assertIn("https://test2.blackbyte.net", WF)
         for banned in ("chilly.red", "test.blackbyte.net", "tandav"):
             self.assertNotIn(banned, WF.replace("test2.blackbyte.net", ""))

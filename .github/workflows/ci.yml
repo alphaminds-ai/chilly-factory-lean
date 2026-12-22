@@ -1,6 +1,9 @@
 name: CI
 "on":
-  pull_request: {branches: [main]}
+  # labeled included so the coordinator applying policy-approved
+  # after green CI plus reviewer and security PASS on the exact
+  # head honestly retriggers CI at that head; unlabeled does not.
+  pull_request: {branches: [main], types: [opened, synchronize, reopened, labeled]}
   push: {branches: [main]}
 concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
 permissions: {contents: read, pull-requests: read}
@@ -70,3 +73,23 @@ jobs:
         run: python3 tests/run.py
       - name: PHPStan
         run: composer install --no-interaction --prefer-dist && composer run phpstan
+
+  preview-screenshots:
+    name: preview-screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.49.0-noble
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - name: Playwright preview screenshots and purchase clicks (sample data)
+        run: |
+          npm install --no-save playwright@1.49.0
+          node scripts/preview_screenshots.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: preview-screenshots-${{ github.sha }}
+          path: test-results/preview-screenshots/
+          if-no-files-found: error
