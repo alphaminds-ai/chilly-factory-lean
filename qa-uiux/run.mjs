@@ -764,16 +764,40 @@ for (const view of views) {
     await page.waitForFunction(() =>
       !document.querySelector(".chilly-ai-confirm")?.hidden,
       null, { timeout: 15000 });
-    const aiConfirm = await page.evaluate(() => ({
-      prompt: /create a support ticket/.test(
-        document.querySelector(".chilly-ai-log")?.innerText || ""),
-      citations: document.querySelectorAll(".chilly-ai-log a").length,
-    }));
-    await page.click(".chilly-ai-confirm");
-    await page.waitForFunction(() =>
-      /Dry-run: no ticket was created and nothing was sent/.test(
-        document.querySelector(".chilly-ai-log")?.innerText || ""),
-      null, { timeout: 15000 });
+    // Story 100 (DEF-061): Confirm must be visibly rendered in
+    // the viewport when it appears, with no QA scrolling to
+    // reveal it; the app itself keeps it in view. Rect, panel
+    // rect and a centre hit test are recorded either way.
+    await page.waitForTimeout(200);
+    const aiConfirm = await page.evaluate(() => {
+      const c = document.querySelector(".chilly-ai-confirm");
+      const p = document.querySelector(".chilly-ai-panel");
+      const r = c?.getBoundingClientRect();
+      const pr = p?.getBoundingClientRect();
+      const hit = r ? document.elementFromPoint(
+        r.left + r.width / 2, r.top + r.height / 2) : null;
+      return {
+        prompt: /create a support ticket/.test(
+          document.querySelector(".chilly-ai-log")?.innerText || ""),
+        citations: document.querySelectorAll(".chilly-ai-log a").length,
+        confirmVisible: !!r && r.height >= 44 && r.top >= 0
+          && r.bottom <= window.innerHeight && r.left >= 0
+          && r.right <= window.innerWidth
+          && (hit === c || c.contains(hit)),
+        confirmRect: r ? [Math.round(r.left), Math.round(r.top),
+          Math.round(r.right), Math.round(r.bottom)] : null,
+        panelRect: pr ? [Math.round(pr.left), Math.round(pr.top),
+          Math.round(pr.right), Math.round(pr.bottom)] : null,
+        viewport: [window.innerWidth, window.innerHeight],
+      };
+    });
+    if (aiConfirm.confirmVisible) {
+      await page.click(".chilly-ai-confirm");
+      await page.waitForFunction(() =>
+        /Dry-run: no ticket was created and nothing was sent/.test(
+          document.querySelector(".chilly-ai-log")?.innerText || ""),
+        null, { timeout: 15000 });
+    }
     const aiDone = await page.evaluate(() => ({
       externalSend: document.querySelector("[data-chilly-chatbot-plugin]")
         ?.dataset.externalSend || "",
@@ -790,6 +814,7 @@ for (const view of views) {
       aiClosedDefault && aiOpen.open && aiOpen.consent && !aiOpen.consentChecked
       && aiOpen.dryRun === "1" && aiOpen.labelled
       && aiConfirm.prompt && aiConfirm.citations >= 1
+      && aiConfirm.confirmVisible === true
       && aiDone.externalSend === "0" && aiDone.overflow <= 1
       && aiDone.theme === view.scheme && aiClosed,
       JSON.stringify({ aiClosedDefault, aiOpen, aiConfirm, aiDone, aiClosed }).slice(0, 1000));
