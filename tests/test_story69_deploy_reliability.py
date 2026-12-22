@@ -15,8 +15,10 @@ DEFECTS = json.loads((ROOT / "policy/defects.json").read_text())
 class TestStory69(unittest.TestCase):
     def test_concurrency_serializes_never_cancels_in_progress(self):
         # Newer deploy/QA queues; never cancels previous smoke into unknown.
+        # Story 79 DEF-040: QA shares the deploy lane, so QA and
+        # deploy/smoke never overlap on test2 at all.
         for wf, group in ((DEPLOY, "staging-deploy-test2"),
-                          (QA_WF, "qa-uiux-test2")):
+                          (QA_WF, "staging-deploy-test2")):
             self.assertIn(f"group: {group}", wf)
             self.assertIn("cancel-in-progress: false", wf)
             self.assertNotIn("cancel-in-progress: true", wf)
