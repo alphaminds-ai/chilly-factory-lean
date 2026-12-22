@@ -1490,7 +1490,7 @@ for (const view of views) {
             return p && row.contains(p) && p.getBoundingClientRect().top >= row.getBoundingClientRect().top - 1
               && p.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1; }),
           detailsInside: vis.every(row => { const d = row.querySelector(".chilly-plan-details");
-            return !d || row.contains(d); }) };
+            return !!d && row.contains(d); }) };
       }, f);
       plan110.counts[f] = got.count; plan110.visible[f] = got.visible;
       plan110[f] = got;
@@ -1499,13 +1499,21 @@ for (const view of views) {
       debugVisible: [...document.querySelectorAll(".v2-hello")].some(e => e.getBoundingClientRect().height > 0),
       cartLinks: [...document.querySelectorAll("header a, .chilly-header a")]
         .filter(a => /^Cart\b/.test(a.innerText.trim())).length,
+      footerEven: (() => { const navs = [...document.querySelectorAll(".chilly-footer-grid nav")];
+        return navs.length >= 3 && navs.every(n => n.getBoundingClientRect().width > 40); })(),
+      askHelpClear: (() => { const btns = [...document.querySelectorAll(".chilly-ai-btn,.chilly-chat-btn")]
+        .filter(b => b.getBoundingClientRect().height > 0);
+        const prices = [...document.querySelectorAll(".chilly-plan-price-wrap")]
+          .filter(p => p.getBoundingClientRect().height > 0);
+        return btns.every(b => prices.every(p => { const br = b.getBoundingClientRect(), pr = p.getBoundingClientRect();
+          return br.bottom < pr.top || br.top > pr.bottom || br.right < pr.left || br.left > pr.right; })); })(),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       theme: document.documentElement.getAttribute("data-theme") }));
     rec("plan-cards-110", view.name,
       plan110.status === 200
       && ["all","unlimited","fixed"].every(f => plan110.visible[f] === plan110.counts[f]
         && plan110[f].priceInside && plan110[f].detailsInside)
-      && !misc110.debugVisible && misc110.cartLinks <= 1
+      && !misc110.debugVisible && misc110.cartLinks === 1 && misc110.footerEven && misc110.askHelpClear
       && misc110.overflow <= 1 && misc110.theme === view.scheme,
       JSON.stringify({ counts: plan110.counts, visible: plan110.visible,
         debug: misc110.debugVisible, carts: misc110.cartLinks }).slice(0, 380));
