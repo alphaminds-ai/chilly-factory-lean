@@ -439,14 +439,14 @@ for (const view of views) {
           await page.waitForTimeout(300);
         }
       }
-      return { ...before, menuOpened, navVisible: after.navVisible,
+      return { ...before, text: after.text, menuOpened, navVisible: after.navVisible,
         menuOpen: after.menuOpen, textAfter: after.text };
     };
     const lang1 = await langSnapshot();
     await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await langSnapshot();
     const langOk = l => l.value === "es" && l.lang === "es" && l.saved === "es"
-      && (/Obtener/.test(l.text) || /Obtener/.test(l.textAfter)) && /Destinos/.test(l.textAfter)
+      && /Obtener/.test(l.text) && /Destinos/.test(l.textAfter)
       && l.navVisible === true
       && (view.width > 640 || (l.menuOpened === true && l.menuOpen === true));
     rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
