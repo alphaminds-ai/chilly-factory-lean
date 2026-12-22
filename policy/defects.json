@@ -279,6 +279,13 @@
    "clause": "service banner off by default with truthful off marker and no invented incident; only manage_options admin on test2 host views/saves via nonce admin_post re-checking capability and host, fail closed 403, sanitised plain text capped 280 chars, empty text forces off, malformed state normalises off; when on, escaped admin text role=status, 44px dismiss, session-only dismissal keyed by text hash, no cookie/tracking/money path; QA admin locked fetch redirect to same-origin wp-login only plus home banner state off or on-with-working-dismiss all 4 views",
    "test": "tests/test_story80_service_banner.py",
    "marker": "qa service-banner-locked and service-banner-state off-or-dismissible all 4 views; data-service-banner off by default"
+  },
+  {
+   "id": "DEF-042",
+   "name": "Saily coverage item 113: test2 terms, privacy, refund and cookies pages showed no visible version or last-updated date when checked 2026-12-22 (issue 126)",
+   "clause": "legal pages show Version staging-1 with the page record own last-modified date YYYY-MM-DD; cookies page date unknown stated plainly as it has no page record; malformed or missing date normalises to unknown, line added once only, escaped, named legal slugs on test2 host main loop only, no legal wording changed and no writes; QA legal-version on terms and cookies all 4 views no overflow",
+   "test": "tests/test_story81_legal_version.py",
+   "marker": "qa legal-version staging-1 terms date and cookies unknown all 4 views; data-legal-version once per legal page"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
