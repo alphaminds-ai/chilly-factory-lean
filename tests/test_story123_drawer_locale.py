@@ -7,7 +7,7 @@ class Story123(unittest.TestCase):
             self.assertIn(n, php)
     def test_drawer_css(self):
         css = (R/"wp-content/themes/chilly-vanilla/assets/components.css").read_text()
-        self.assertIn(".chilly-header-controls, .chilly-header > .wp-block-buttons { display: none; }", css)
+        self.assertIn(".chilly-header > .wp-block-buttons, .chilly-drawer-controls { display: none; }", css)
         self.assertIn("chilly-drawer-controls", css)
         js = (R/"wp-content/themes/chilly-vanilla/assets/locale.js").read_text()
         self.assertIn('"rtl"', js); self.assertIn("Obtener eSIM", js)

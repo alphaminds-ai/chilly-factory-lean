@@ -369,7 +369,7 @@ for (const view of views) {
       && /USD/.test(cur1.price) && !/AED/.test(cur1.price),
       JSON.stringify({ cur1 }));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
-    await page.selectOption(".chilly-language-select", "es");
+    await page.locator(".chilly-language-select:visible").first().selectOption("es");
     await page.waitForTimeout(300);
     // Story 98 (DEF-059): on mobile the navigation is collapsed
     // behind the WordPress "Open menu" button, so Destinos is
@@ -442,10 +442,18 @@ for (const view of views) {
       drawerOk = await page.evaluate(() => {
         const d = document.querySelector(".chilly-drawer-controls.is-in-drawer");
         const r = d?.getBoundingClientRect();
+        const top = [...document.querySelectorAll(".chilly-header > *")]
+          .filter(e => { const b = e.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && getComputedStyle(e).display !== "none"; })
+          .map(e => e.className);
+        const aed = d?.querySelector('option[value="AED"]');
         return !!d && !!r && r.width > 0
           && !!d.querySelector(".chilly-language-select")
+          && !!d.querySelector(".chilly-currency-select")
+          && !!aed?.disabled && /not available/.test(aed.title)
           && !!d.querySelector(".chilly-theme-toggle")
-          && !!d.querySelector(".chilly-drawer-get");
+          && !!d.querySelector(".chilly-drawer-get")
+          && top.length <= 4;
       });
       await page.screenshot({ path: `${OUT}screenshots/${view.name}-drawer-open.png` });
       const closeBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
@@ -456,7 +464,7 @@ for (const view of views) {
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
-    await page.click(".chilly-theme-toggle");
+    await page.locator(".chilly-theme-toggle:visible").first().click();
     const flipped = await page.evaluate(() => ({ t: document.documentElement.getAttribute("data-theme"), s: localStorage.getItem("chilly-theme") }));
     await reloadRetry();
     const persisted = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));

@@ -227,12 +227,12 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
 
 .chilly-locale-controls { display: inline-flex; gap: 8px; align-items: center; }
 .chilly-language-select, .chilly-currency-select { min-height: 44px; border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); background: var(--chilly-surface-soft); color: var(--chilly-ink); font: inherit; padding: 6px 8px; }
-.chilly-drawer-controls { display: none; }
+.chilly-drawer-controls { display: flex; align-items: center; gap: 10px; } .chilly-drawer-get { display: none; }
 @media (max-width: 782px) {
   .chilly-header { flex-wrap: nowrap; }
-  .chilly-header-controls, .chilly-header > .wp-block-buttons { display: none; }
+  .chilly-header > .wp-block-buttons, .chilly-drawer-controls { display: none; }
   .chilly-header .wp-block-navigation { margin-left: auto; }
   .chilly-cart-link { order: 2; }
-  .chilly-drawer-controls.is-in-drawer { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; padding: 16px; }
+  .chilly-drawer-controls.is-in-drawer { display: flex; } .chilly-drawer-controls.is-in-drawer .chilly-drawer-get { display: inline-block; } .chilly-drawer-controls.is-in-drawer { flex-direction: column; gap: 14px; align-items: flex-start; padding: 16px; }
 }
 [dir="rtl"] .chilly-header .wp-block-navigation { margin-left: 0; margin-right: auto; }

@@ -20,7 +20,7 @@
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     document.querySelectorAll(".chilly-header a").forEach(function (a) {
-      if (!a.dataset.chillyEn) { a.dataset.chillyEn = a.textContent.trim(); }
+      if (!a.dataset.chillyEn) { a.dataset.chillyEn = a.textContent.trim().replace(/\s*\d+$/, ""); }
       var en = a.dataset.chillyEn;
       var node = [...a.childNodes].find(function (n) { return n.nodeType === 3 && n.textContent.trim(); });
       if (!node) { return; }
