@@ -1375,7 +1375,7 @@ function chilly_support_ticket(): void {
 	$source = isset( $_POST['support_source'] ) ? sanitize_text_field( wp_unslash( $_POST['support_source'] ) ) : 'support';
 	if ( ! in_array( $source, array( 'support', 'chatbot', 'refund' ), true ) ) { $source = 'support'; }
 	$topics = array( 'Plan help', 'Order help', 'Refund', 'Partner' );
-	// Story 86 (DEF-047, Saily 80): structured refund request.
+	// Story 86 (DEF-047): structured refund request.
 	// Request only: no order lookup, no refund is approved or paid
 	// here, and this dry-run site takes no payment to refund.
 	$order_ref = isset( $_POST['refund_order_ref'] ) ? sanitize_text_field( wp_unslash( $_POST['refund_order_ref'] ) ) : '';
@@ -1412,7 +1412,7 @@ add_action( 'admin_post_nopriv_chilly_support_ticket', 'chilly_support_ticket' )
 add_action( 'admin_post_chilly_support_ticket', 'chilly_support_ticket' );
 
 /**
- * Story 86 (DEF-047, Saily 80): refund request form on the refund
+ * Story 86 (DEF-047): refund request form on the refund
  * policy page. Reuses the support handler, nonce, honeypot, private
  * ticket store and shared rate counter. A request is assessed by
  * support; nothing here approves or pays a refund.

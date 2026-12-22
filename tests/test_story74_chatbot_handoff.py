@@ -22,7 +22,7 @@ class Story74(unittest.TestCase):
         # One handler, one action name, both forms post to it.
         self.assertEqual(P.count("function chilly_support_ticket"), 1)
         self.assertEqual(P.count("add_action( 'admin_post_nopriv_chilly_support_ticket'"), 1)
-        self.assertEqual(P.count('value="chilly_support_ticket"'), 2)  # support page + chatbot
+        self.assertEqual(P.count('value="chilly_support_ticket"'), 3)  # support + chatbot + refund (Story 86)
         self.assertIn("check_admin_referer( 'chilly_support' )", HANDLER)
         self.assertEqual(CHAT.count("wp_nonce_field( 'chilly_support'"), 1)
         self.assertIn("'post_status' => 'private'", HANDLER)

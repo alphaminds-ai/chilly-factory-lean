@@ -508,7 +508,7 @@ function chilly_lean_cart_checkout_panel( string $content ): string {
 			. '<a class="chilly-go-checkout" href="' . esc_url( home_url( '/checkout/?chilly-dry-run=1' ) ) . '">'
 			. esc_html__( 'Go to checkout', 'chilly-lean' ) . '</a></p>';
 	} else {
-		// Story 86 (DEF-047, Saily 61): terms tick-box before pay,
+		// Story 86 (DEF-047): terms tick-box before pay,
 		// unchecked by default. Ticking never enables payment on
 		// this dry-run staging site; the pay button stays disabled.
 		$panel .= '<label class="chilly-terms-consent" data-terms-consent="1">'
