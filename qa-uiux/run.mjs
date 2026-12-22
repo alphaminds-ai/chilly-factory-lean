@@ -1032,6 +1032,80 @@ for (const view of views) {
       JSON.stringify({ a: about88.about.headings, e: about88.esim.headings,
         links: about88.esim.links }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-about-esim-88.png` });
+    // STORY 89: accessibility — skip link, main, focus, labels.
+    r = await go("/");
+    await page.keyboard.press("Tab");
+    const a11y89 = await page.evaluate(async () => {
+      const skip = document.querySelector(".chilly-skip-link");
+      const main = document.querySelector("main#chilly-main");
+      const out = { status: 0, skipFirst: document.activeElement === skip,
+        skipVisible: !!skip && skip.getBoundingClientRect().top >= 0
+          && skip.getBoundingClientRect().height >= 44,
+        skipOutline: skip ? getComputedStyle(skip).outlineStyle : "",
+        mainCount: document.querySelectorAll("main").length };
+      if (skip) skip.click();
+      await new Promise(res => setTimeout(res, 200));
+      out.mainFocused = document.activeElement === main;
+      out.hash = location.hash;
+      const lang = document.querySelector("#chilly-language");
+      if (lang) lang.focus();
+      out.selectOutline = lang ? getComputedStyle(lang).outlineStyle
+        + "/" + getComputedStyle(lang).outlineWidth : "";
+      const labelled = id => !!document.querySelector(`label[for="${id}"]`);
+      const search = document.querySelector(".chilly-search-input");
+      const chatBtn = document.querySelector(".chilly-chat-btn");
+      const chatPanel = document.querySelector(".chilly-chat-panel");
+      const themeBtn = document.querySelector(".chilly-theme-toggle");
+      out.labels = labelled("chilly-language") && labelled("chilly-currency")
+        && !!search && labelled(search.id) && labelled("chilly-chat-input");
+      out.aria = !!themeBtn && themeBtn.hasAttribute("aria-pressed")
+        && !!themeBtn.getAttribute("aria-label") && !!chatBtn
+        && chatBtn.getAttribute("aria-controls") === "chilly-chat-panel"
+        && !!chatPanel && !!chatPanel.getAttribute("aria-label");
+      out.imgsAlt = [...document.images].every(i => i.hasAttribute("alt"));
+      const levels = [...document.querySelectorAll("h1,h2,h3")]
+        .map(h => Number(h.tagName[1]));
+      out.headings = levels[0] === 1 && levels.filter(l => l === 1).length === 1
+        && levels.every((l, i) => i === 0 || l - levels[i - 1] <= 1);
+      out.levels = levels.join(",");
+      const targets = [...document.querySelectorAll(
+        ".chilly-header .wp-block-navigation a,.chilly-theme-toggle,"
+        + "#chilly-language,#chilly-currency,.chilly-cart-link")]
+        .map(e => e.getBoundingClientRect().height).filter(h => h > 0);
+      out.tapMin = targets.length ? Math.min(...targets) : 0;
+      if (chatBtn && chatPanel) {
+        chatBtn.click();
+        document.dispatchEvent(new KeyboardEvent("keydown",
+          { key: "Escape", bubbles: true }));
+        out.chatEscape = chatPanel.hidden && document.activeElement === chatBtn;
+      }
+      const marks = [...document.querySelectorAll(".chilly-logo-mark")];
+      out.logoMarks = marks.map(m => { const s = getComputedStyle(m);
+        return s.color + "/" + s.backgroundColor; });
+      out.logoMarkVisible = marks.length >= 2 && marks.every(m => {
+        const s = getComputedStyle(m);
+        return s.color !== s.backgroundColor
+          && s.backgroundColor !== "rgba(0, 0, 0, 0)"; });
+      const footers = [...document.querySelectorAll("footer")];
+      out.footerOutsideMain = footers.length >= 1 && !!main
+        && footers.every(f => !main.contains(f));
+      out.overflow = document.documentElement.scrollWidth
+        - document.documentElement.clientWidth;
+      out.theme = document.documentElement.getAttribute("data-theme");
+      return out;
+    });
+    a11y89.status = r.status();
+    rec("accessibility-89", view.name,
+      a11y89.status === 200 && a11y89.skipFirst && a11y89.skipVisible
+      && a11y89.skipOutline === "solid" && a11y89.mainCount === 1
+      && a11y89.mainFocused && a11y89.hash === "#chilly-main"
+      && a11y89.selectOutline === "solid/3px" && a11y89.labels
+      && a11y89.aria && a11y89.imgsAlt && a11y89.headings
+      && a11y89.tapMin >= 44 && a11y89.chatEscape === true
+      && a11y89.logoMarkVisible === true
+      && a11y89.footerOutsideMain === true
+      && a11y89.overflow <= 1 && a11y89.theme === view.scheme,
+      JSON.stringify(a11y89).slice(0, 380));
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.

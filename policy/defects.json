@@ -335,6 +335,13 @@
    "clause": "public /about/ and /what-is-esim/ via chilly_parity_pages (test2 host gated, idempotent, never overwrite edited); plain English, staging dry-run honesty, no invented company/customer/rating/coverage facts, no personal email, no hardcoded counts or prices; embedded SIM no physical card, general QR/install, compatibility link, fine print decides data/validity/hotspot/fair-use, unknown never promised, links destinations/help/install; QA about-esim-88 all 4 views",
    "test": "tests/test_story88_about_esim.py",
    "marker": "qa about-esim-88 headings honesty links all 4 views"
+  },
+  {
+   "id": "DEF-050",
+   "name": "Saily coverage item 24 accessibility audit: no skip link or main landmark in any template, yellow-only focus about 1.5:1 on white with select/textarea missing and search outline removed, chatbot Escape dropped focus, header links under 44px, logo dot low contrast, footer h3 skipped heading level (issue 142)",
+   "clause": "skip link first in header to one main#chilly-main tabindex -1 per template; focus token ink on light and yellow on dark for links/buttons/inputs/selects/textareas/summaries plus search pill focus-within ring; chatbot Escape returns focus to Help button; header nav and FAQ summary at least 44px; logo dot contrast colour both themes; footer headings h2; cart count aria-live polite; QA accessibility-89 skip/focus/aria/labels/overflow/theme all 4 views",
+   "test": "tests/test_story89_accessibility.py",
+   "marker": "qa accessibility-89 skip-link main focus aria labels heading-order tap-targets all 4 views"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

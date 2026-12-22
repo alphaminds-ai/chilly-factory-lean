@@ -51,7 +51,7 @@ a{color:inherit}
 .chilly-logo-mark{display:inline-flex;align-items:center;justify-content:center;
   width:38px;height:38px;border-radius:11px;background:var(--chilly-yellow);
   color:#101418;font-size:1.25rem;line-height:1}
-.chilly-logo span{color:#B8860B}
+.chilly-logo span:not(.chilly-logo-mark){color:#B8860B}
 .chilly-theme-toggle{display:inline-flex;align-items:center;justify-content:center;
   width:44px;height:44px;border-radius:999px;border:1px solid var(--chilly-line);
   background:var(--chilly-mist);color:var(--chilly-text);cursor:pointer;font-size:1.1rem}
@@ -389,3 +389,26 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{
 .chilly-support .chilly-consent{display:flex;gap:10px;align-items:flex-start;font-weight:600}
 .chilly-chat-handoff-form button[type="submit"]{min-height:48px;border:0;border-radius:999px;padding:0 28px;background:var(--chilly-yellow);color:#101418;font-weight:800;cursor:pointer;font:inherit}
 @media (max-width:640px){.chilly-chat-panel{width:min(360px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 96px))}.chilly-chat-handoff-form{max-height:42vh}}
+
+/* Story 89 accessibility (DEF-050): skip link, visible focus in
+   both themes, 44px header targets, logo-dot contrast. */
+:root{--chilly-focus:#101418}
+:root[data-theme="dark"]{--chilly-focus:#FFD02E}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chilly-focus:#FFD02E}}
+.chilly-skip-link{position:absolute;left:16px;top:-96px;z-index:300;
+  min-height:48px;display:inline-flex;align-items:center;padding:0 20px;
+  border-radius:999px;background:#101418;color:#FFD02E;font-weight:800}
+.chilly-skip-link:focus{top:12px}
+#chilly-main:focus{outline:none}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible,
+select:focus,textarea:focus,[tabindex]:focus-visible{
+  outline:3px solid var(--chilly-focus);outline-offset:2px}
+.chilly-search-pill:focus-within,.wp-block-search__inside-wrapper:focus-within{
+  outline:3px solid var(--chilly-focus);outline-offset:2px}
+.chilly-header .wp-block-navigation a{min-height:44px;display:inline-flex;
+  align-items:center;padding:8px 10px;box-sizing:border-box}
+.wp-block-details summary{min-height:44px;display:flex;align-items:center}
+.chilly-logo span:not(.chilly-logo-mark){color:#7A4D00}
+:root[data-theme="dark"] .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chilly-logo span:not(.chilly-logo-mark){color:#FFD02E}}
+.chilly-footer-grid h2{margin:0;font-size:1rem}

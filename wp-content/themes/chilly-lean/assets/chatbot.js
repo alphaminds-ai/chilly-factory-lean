@@ -39,7 +39,7 @@
   }
   btn.addEventListener("click", function () { toggle(panel.hidden); });
   root.querySelector(".chilly-chat-close").addEventListener("click", function () { toggle(false); btn.focus(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !panel.hidden) toggle(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !panel.hidden) { toggle(false); btn.focus(); } });
   function say(html) { var p = document.createElement("p"); p.innerHTML = html; log.appendChild(p); log.scrollTop = log.scrollHeight; }
   form.addEventListener("submit", function (e) {
     e.preventDefault();
