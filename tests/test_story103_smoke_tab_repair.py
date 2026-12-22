@@ -43,7 +43,7 @@ class Story103(unittest.TestCase):
                 "search button bg ${cs.searchBtnBg}"):
             self.assertIn(needle, SMOKE)
     def test_visual_baseline_v2_search_btn(self):
-        self.assertEqual(BASE["version"], 3  # Story 108 DEF-069)
+        self.assertEqual(BASE["version"], 3)  # Story 108 DEF-069
         self.assertEqual(BASE["common"]["searchBtnBg"],
                          "rgb(16, 20, 24)")
         self.assertNotIn("tabBg", BASE["common"])
