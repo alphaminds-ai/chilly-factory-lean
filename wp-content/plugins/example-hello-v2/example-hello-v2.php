@@ -318,6 +318,21 @@ function chilly_catalogue_host_ok(): bool {
 	return 'test2.blackbyte.net' === $host;
 }
 
+/** Story 92: activate the separate chatbot plugin on test2 only, so
+ * its dry-run preview renders after deploy. Other hosts untouched;
+ * the chatbot itself stays disabled and dry-run by default. */
+function chilly_ensure_chatbot_plugin(): void {
+	if ( ! chilly_catalogue_host_ok()
+		|| ! file_exists( WP_PLUGIN_DIR . '/chilly-chatbot/chilly-chatbot.php' ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	if ( ! is_plugin_active( 'chilly-chatbot/chilly-chatbot.php' ) ) {
+		activate_plugin( 'chilly-chatbot/chilly-chatbot.php' );
+	}
+}
+add_action( 'init', 'chilly_ensure_chatbot_plugin', 6 );
+
 /** Install + activate WooCommerce on test2 only, once, native upgrader. */
 function chilly_ensure_woocommerce(): void {
 	if ( class_exists( 'WooCommerce' ) || ! chilly_catalogue_host_ok() ) {
