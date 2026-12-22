@@ -208,6 +208,14 @@
       if (totalEl) totalEl.textContent = fmt(grand);
       updateBadge(items);
     }
+    var termsBox = panel.querySelector('input[name="chilly_terms_accept"]');
+    var termsNote = panel.querySelector(".chilly-terms-note");
+    if (termsBox && termsNote) termsBox.addEventListener("change", function () {
+      termsNote.setAttribute("data-terms-state", termsBox.checked ? "ticked" : "unticked");
+      termsNote.textContent = termsBox.checked ?
+        "Terms accepted. Payment stays disabled on this dry-run staging site." :
+        "Tick the box to confirm you accept the terms. Payment stays disabled on this dry-run staging site either way.";
+    });
     var clear = panel.querySelector(".chilly-clear-cart");
     if (clear) clear.addEventListener("click", function () {
       saveCart([]); renderCart();

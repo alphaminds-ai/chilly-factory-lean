@@ -1373,30 +1373,82 @@ function chilly_support_ticket(): void {
 	// shared rate limit below or attach anything the user did not type.
 	$consent = isset( $_POST['support_consent'] ) ? sanitize_text_field( wp_unslash( $_POST['support_consent'] ) ) : '';
 	$source = isset( $_POST['support_source'] ) ? sanitize_text_field( wp_unslash( $_POST['support_source'] ) ) : 'support';
-	if ( ! in_array( $source, array( 'support', 'chatbot' ), true ) ) { $source = 'support'; }
+	if ( ! in_array( $source, array( 'support', 'chatbot', 'refund' ), true ) ) { $source = 'support'; }
 	$topics = array( 'Plan help', 'Order help', 'Refund', 'Partner' );
+	// Story 86 (DEF-047, Saily 80): structured refund request.
+	// Request only: no order lookup, no refund is approved or paid
+	// here, and this dry-run site takes no payment to refund.
+	$order_ref = isset( $_POST['refund_order_ref'] ) ? sanitize_text_field( wp_unslash( $_POST['refund_order_ref'] ) ) : '';
+	$reason = isset( $_POST['refund_reason'] ) ? sanitize_text_field( wp_unslash( $_POST['refund_reason'] ) ) : '';
+	$reasons = array( 'Plan could not be provisioned', 'Plan did not work', 'Bought by mistake', 'Other' );
+	$refund_valid = 'refund' !== $source || ( 'Refund' === $topic
+		&& in_array( $reason, $reasons, true )
+		&& 1 === preg_match( '/^[A-Za-z0-9-]{0,40}$/', $order_ref ) );
 	$valid = '' === $honeypot && '1' === $consent && is_email( $email ) && strlen( $email ) <= 120
-		&& in_array( $topic, $topics, true ) && '' !== $message && strlen( $message ) <= 2000;
+		&& in_array( $topic, $topics, true ) && '' !== $message && strlen( $message ) <= 2000
+		&& $refund_valid;
 	// Atomic IP-only rate limit: rotating email cannot bypass.
 	$count = chilly_support_rate_count( $ip );
 	$ticket_id = 0;
 	if ( $valid && $count <= 5 ) {
-		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . "\n\nContact: " . $email . "\nConsent: yes\nSource: " . $source ) );
+		$extra = 'refund' === $source ? "\nRefund reason: " . $reason . "\nOrder reference: " . ( '' !== $order_ref ? $order_ref : 'not provided' ) : '';
+		$ticket_id = wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'private', 'post_title' => 'Support ticket: ' . $topic, 'post_content' => $message . $extra . "\n\nContact: " . $email . "\nConsent: yes\nSource: " . $source ) );
 	}
 	if ( $ticket_id > 0 ) {
 		// Story 75 (DEF-036): explicit status/category so the admin
 		// inbox filter is exact; legacy tickets derive pending.
 		add_post_meta( $ticket_id, '_chilly_ticket_status', 'pending', true );
-		add_post_meta( $ticket_id, '_chilly_ticket_category', 'general', true );
+		add_post_meta( $ticket_id, '_chilly_ticket_category', 'refund' === $source ? 'refund' : 'general', true );
 		$sig = hash_hmac( 'sha256', (string) $ticket_id, wp_salt() );
-		wp_safe_redirect( home_url( '/support/?support=received&ticket=' . $ticket_id . '&sig=' . $sig ) );
+		$back = 'refund' === $source ? '/refund-policy/' : '/support/';
+		wp_safe_redirect( home_url( $back . '?support=received&ticket=' . $ticket_id . '&sig=' . $sig ) );
 	} else {
-		wp_safe_redirect( home_url( '/support/?support=rejected' ) );
+		$back = 'refund' === $source ? '/refund-policy/' : '/support/';
+		wp_safe_redirect( home_url( $back . '?support=rejected' ) );
 	}
 	exit;
 }
 add_action( 'admin_post_nopriv_chilly_support_ticket', 'chilly_support_ticket' );
 add_action( 'admin_post_chilly_support_ticket', 'chilly_support_ticket' );
+
+/**
+ * Story 86 (DEF-047, Saily 80): refund request form on the refund
+ * policy page. Reuses the support handler, nonce, honeypot, private
+ * ticket store and shared rate counter. A request is assessed by
+ * support; nothing here approves or pays a refund.
+ */
+function chilly_refund_request_panel( string $content ): string {
+	if ( ! chilly_catalogue_host_ok() || ! is_main_query() || ! in_the_loop() || ! is_page( 'refund-policy' ) ) {
+		return $content;
+	}
+	static $done = false;
+	if ( $done ) { return $content; }
+	$done = true;
+	$state = isset( $_GET['support'] ) ? sanitize_text_field( wp_unslash( $_GET['support'] ) ) : '';
+	$ticket = isset( $_GET['ticket'] ) ? absint( wp_unslash( $_GET['ticket'] ) ) : 0;
+	$sig = isset( $_GET['sig'] ) ? sanitize_text_field( wp_unslash( $_GET['sig'] ) ) : '';
+	if ( $ticket <= 0 || ! hash_equals( hash_hmac( 'sha256', (string) $ticket, wp_salt() ), $sig ) ) { $ticket = 0; }
+	$html = '<section class="chilly-card chilly-refund-request" data-refund-request="1"><h2>Request a refund</h2>'
+		. '<p>This form sends a request to support for assessment. It does not approve or pay a refund. This staging site is dry-run and takes no payment, so there is no payment here to refund.</p>';
+	if ( 'received' === $state && $ticket > 0 ) { $html .= '<p role="status">Refund request received. Reference: ' . esc_html( (string) $ticket ) . '.</p>'; }
+	if ( 'rejected' === $state ) { $html .= '<p role="alert">Request not accepted. Check the form and try again later.</p>'; }
+	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_support', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_support_ticket" />'
+		. '<input type="hidden" name="support_source" value="refund" />'
+		. '<input type="hidden" name="support_topic" value="Refund" />'
+		. '<label>Email <input type="email" name="support_email" required maxlength="120" autocomplete="email" /></label>'
+		. '<label>Order reference (if you have one) <input type="text" name="refund_order_ref" maxlength="40" pattern="[A-Za-z0-9-]*" autocomplete="off" /></label>'
+		. '<label>Reason <select name="refund_reason" required><option value="">Choose a reason</option><option>Plan could not be provisioned</option><option>Plan did not work</option><option>Bought by mistake</option><option>Other</option></select></label>'
+		. '<label>Message <textarea name="support_message" required maxlength="2000" rows="5"></textarea></label>'
+		. '<label class="chilly-honeypot" aria-hidden="true">Leave empty <input type="text" name="honeypot" tabindex="-1" autocomplete="off" /></label>'
+		. '<p>Do not send QR codes, ICCID, passwords or payment secrets.</p>'
+		. '<label class="chilly-consent"><input type="checkbox" name="support_consent" value="1" required /> I agree to create a support ticket with the email and message above.</label>'
+		. '<button type="submit">Send refund request</button></form></section>';
+	return $content . $html;
+}
+add_filter( 'the_content', 'chilly_refund_request_panel' );
+
 
 /** Guided help chatbot widget; deterministic, not AI, no order data. */
 function chilly_chatbot(): void {
