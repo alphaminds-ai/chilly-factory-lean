@@ -5,7 +5,7 @@ P = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 QA = (R / "qa-uiux/run.mjs").read_text()
 STORY = (R / "stories/STORY-83-user-enumeration.md").read_text()
 DEFECTS = json.loads((R / "policy/defects.json").read_text())
-BLOCK = P.split("Story 83 (DEF-044): Bug Hunter")[1]
+BLOCK = P.split("Story 83 (DEF-044): Bug Hunter")[1].split("Story 84 (DEF-045)")[0]
 
 class Story83(unittest.TestCase):
     def test_anonymous_rest_users_removed(self):

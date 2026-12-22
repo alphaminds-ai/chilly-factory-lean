@@ -905,6 +905,14 @@ for (const view of views) {
       && authorProbe.status === 404 && !/v2admin|gravatar/i.test(authorProbe.body)
       && generator === "",
       `users=${usersProbe.status} me=${usersMeProbe.status} one=${usersOneProbe.status} oembed=${oembedProbe.status} sitemap=${usersSitemapProbe.status} author=${authorProbe.status} generator=${generator || "none"}`);
+    // STORY 84: default WordPress content must not be published.
+    const defaultProbes = [];
+    for (const path of ["/hello-world/", "/sample-page/", "/category/uncategorized/"])
+      defaultProbes.push(await adminLockedFetch(path));
+    rec("default-content-404", view.name,
+      defaultProbes.every(p => p.status === 404)
+      && !/Hello world!|Sample Page/.test(defaultProbes.map(p => p.body).join(" ")),
+      `statuses=${defaultProbes.map(p => p.status).join(",")}`);
     // STORY 65: delete-account request, logged out only. Never submit
     // with a real account, never create an account; logged-in form
     // markers are asserted in unit tests.
