@@ -93,14 +93,14 @@ function example_hello_v2_search(): string {
 }
 add_shortcode( 'chilly_search', 'example_hello_v2_search' );
 
-/** Activate Chilly Lean theme on test2 only when present; invalid theme never switches. */
-function chilly_lean_activate_theme(): void {
-	if ( 'chilly-lean' === get_stylesheet() ) { return; }
-	$theme = wp_get_theme( 'chilly-lean' );
+/** Activate Chilly Vanilla theme on test2 when present (Story 116: chilly-lean parked, files kept for rollback; invalid theme never switches). */
+function chilly_vanilla_activate_theme(): void {
+	if ( 'chilly-vanilla' === get_stylesheet() ) { return; }
+	$theme = wp_get_theme( 'chilly-vanilla' );
 	if ( ! $theme->exists() ) { return; }
-	switch_theme( 'chilly-lean' );
+	switch_theme( 'chilly-vanilla' );
 }
-add_action( 'init', 'chilly_lean_activate_theme' );
+add_action( 'init', 'chilly_vanilla_activate_theme' );
 
 /** Story 10: real tables. dbDelta migration, downgrade-safe (extra tables ignored by old code). */
 function chilly_db_migrate(): void {
@@ -2264,6 +2264,471 @@ function chilly_delete_request_submit(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_delete_request', 'chilly_delete_request_submit' );
+
+/**
+ * Story 116: vanilla theme data gaps, in the plugin where they belong.
+ *
+ * The parked chilly-lean theme carried destination derivation, plan
+ * cards and search in its functions file. The vanilla theme is
+ * presentation only, so those proven gaps move here, written fresh:
+ * destinations deduplicated by name with plan count and least
+ * published price, destination plans with a truthful All, Unlimited
+ * and Fixed toggle, plan fine print, destination search and the
+ * /destinations/ route. Everything derives from published
+ * WooCommerce products and categories. Nothing is hardcoded, absent
+ * supplier facts say so plainly, and dry-run is unchanged: no
+ * payment, no provisioning, no order path is added here.
+ */
+
+/**
+ * Destination index from published products, one row per category.
+ *
+ * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}>
+ */
+function chilly_vanilla_destination_index(): array {
+	if ( ! taxonomy_exists( 'product_cat' ) || ! post_type_exists( 'product' ) ) {
+		return array();
+	}
+	$cached = get_transient( 'chilly_vanilla_destination_index_v1' );
+	if ( is_array( $cached ) ) {
+		/** @var array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}> $cached */
+		return $cached;
+	}
+	global $wpdb;
+	$rows  = $wpdb->get_results(
+		"SELECT t.name, t.slug, COUNT(DISTINCT p.ID) AS plans, MIN(CAST(pm.meta_value AS DECIMAL(12,4))) AS min_price
+		 FROM {$wpdb->terms} t
+		 JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id AND tt.taxonomy = 'product_cat'
+		 JOIN {$wpdb->term_relationships} tr ON tr.term_taxonomy_id = tt.term_taxonomy_id
+		 JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'product' AND p.post_status = 'publish'
+		 JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_price' AND pm.meta_value <> ''
+		 GROUP BY t.term_id, t.name, t.slug ORDER BY t.name ASC, LENGTH(t.slug) ASC"
+	);
+	$index = array();
+	if ( is_array( $rows ) ) {
+		foreach ( $rows as $row ) {
+			$link = get_term_link( (string) $row->slug, 'product_cat' );
+			if ( is_wp_error( $link ) ) {
+				continue;
+			}
+			$index[] = array(
+				'name'      => (string) $row->name,
+				'slug'      => (string) $row->slug,
+				'url'       => $link,
+				'plans'     => (int) $row->plans,
+				'min_price' => round( (float) $row->min_price, 2 ),
+			);
+		}
+	}
+	set_transient( 'chilly_vanilla_destination_index_v1', $index, HOUR_IN_SECONDS );
+	return $index;
+}
+
+/** Flush the destination index when catalogue data changes. */
+function chilly_vanilla_destination_index_flush(): void {
+	delete_transient( 'chilly_vanilla_destination_index_v1' );
+}
+add_action( 'save_post_product', 'chilly_vanilla_destination_index_flush' );
+add_action( 'deleted_post', 'chilly_vanilla_destination_index_flush' );
+add_action( 'edited_product_cat', 'chilly_vanilla_destination_index_flush' );
+add_action( 'created_product_cat', 'chilly_vanilla_destination_index_flush' );
+add_action( 'deleted_product_cat', 'chilly_vanilla_destination_index_flush' );
+
+/**
+ * Deduplicate destinations by name: plans sum, least price wins,
+ * plain country page (shortest slug) is the link target.
+ *
+ * @return array<int,array{name:string,slug:string,url:string,plans:int,min_price:float}>
+ */
+function chilly_vanilla_destinations_deduped(): array {
+	$by_name = array();
+	foreach ( chilly_vanilla_destination_index() as $dest ) {
+		$key = strtolower( trim( $dest['name'] ) );
+		if ( ! isset( $by_name[ $key ] ) ) {
+			$by_name[ $key ] = $dest;
+			continue;
+		}
+		$by_name[ $key ]['plans']     += $dest['plans'];
+		$by_name[ $key ]['min_price']  = min( $by_name[ $key ]['min_price'], $dest['min_price'] );
+		if ( strlen( $dest['slug'] ) < strlen( $by_name[ $key ]['slug'] ) ) {
+			$by_name[ $key ]['slug'] = $dest['slug'];
+			$by_name[ $key ]['url']  = $dest['url'];
+		}
+	}
+	return array_values( $by_name );
+}
+
+/** Two-letter country code from the WooCommerce list, or empty. */
+function chilly_vanilla_country_code( string $name, string $slug ): string {
+	$countries = array();
+	if ( function_exists( 'WC' ) && WC() && isset( WC()->countries ) ) {
+		$list = WC()->countries->get_countries();
+		if ( is_array( $list ) ) {
+			$countries = $list;
+		}
+	}
+	$norm   = static function ( string $value ): string {
+		if ( function_exists( 'remove_accents' ) ) {
+			$value = remove_accents( $value );
+		}
+		$value = strtolower( $value );
+		$value = (string) preg_replace( '/[^a-z0-9]+/', ' ', $value );
+		return trim( (string) preg_replace( '/\s+/', ' ', $value ) );
+	};
+	$wanted = $norm( $name );
+	foreach ( $countries as $code => $country ) {
+		if ( is_string( $country ) && $wanted === $norm( $country ) ) {
+			return strtoupper( (string) $code );
+		}
+	}
+	$aliases = array(
+		'turkey'        => 'TR',
+		'united states' => 'US',
+		'south korea'   => 'KR',
+		'north korea'   => 'KP',
+	);
+	if ( isset( $aliases[ $wanted ] ) && isset( $countries[ $aliases[ $wanted ] ] ) ) {
+		return $aliases[ $wanted ];
+	}
+	$slug_code = strtoupper( trim( $slug ) );
+	if ( 2 === strlen( $slug_code ) && isset( $countries[ $slug_code ] ) ) {
+		return $slug_code;
+	}
+	return '';
+}
+
+/** Accessible flag, or an honest globe when the country is unknown. */
+function chilly_vanilla_flag_html( string $name, string $slug ): string {
+	$code = chilly_vanilla_country_code( $name, $slug );
+	if ( '' === $code ) {
+		return '<span class="chilly-flag chilly-flag-unknown" role="img" aria-label="'
+			. esc_attr__( 'Regional or unknown destination, no country flag', 'example-hello-v2' )
+			. '" data-country-code="">&#127760;</span>';
+	}
+	$flag = '';
+	foreach ( str_split( $code ) as $letter ) {
+		$flag .= mb_chr( 0x1F1E6 + ord( $letter ) - 65, 'UTF-8' );
+	}
+	return '<span class="chilly-flag" role="img" aria-label="'
+		. esc_attr( sprintf( __( 'Flag of %s', 'example-hello-v2' ), $name ) )
+		. '" data-country-code="' . esc_attr( $code ) . '"><span aria-hidden="true">'
+		. esc_html( $flag ) . '</span><span class="chilly-flag-code">'
+		. esc_html( $code ) . '</span></span>';
+}
+
+/** Honest empty state, never invented rows. */
+function chilly_vanilla_empty_plans(): string {
+	return '<div class="chilly-empty"><strong>'
+		. esc_html__( 'Plans updating — check back shortly.', 'example-hello-v2' )
+		. '</strong><p>'
+		. esc_html__( 'Destinations appear here automatically once plans are published. Nothing is shown until real plans exist.', 'example-hello-v2' )
+		. '</p></div>';
+}
+
+/**
+ * Destination cards. Popular shows at most eight, most plans first,
+ * then Show all. Full list carries filter and sort controls.
+ */
+function chilly_vanilla_destinations( bool $popular = false ): string {
+	$entries = chilly_vanilla_destinations_deduped();
+	if ( array() === $entries ) {
+		return chilly_vanilla_empty_plans();
+	}
+	if ( $popular ) {
+		usort(
+			$entries,
+			static fn( array $a, array $b ): int =>
+				( $b['plans'] <=> $a['plans'] ) ?: strcasecmp( $a['name'], $b['name'] )
+		);
+		$entries = array_slice( $entries, 0, 8 );
+	} else {
+		usort(
+			$entries,
+			static fn( array $a, array $b ): int => strcasecmp( $a['name'], $b['name'] )
+		);
+	}
+	$items = '';
+	foreach ( $entries as $entry ) {
+		$price = number_format( $entry['min_price'], 2 );
+		$items .= '<li data-dest-name="' . esc_attr( $entry['name'] )
+			. '" data-dest-plans="' . esc_attr( (string) $entry['plans'] )
+			. '" data-dest-min-price-usd="' . esc_attr( (string) $entry['min_price'] ) . '"><a href="'
+			. esc_url( $entry['url'] ) . '">' . chilly_vanilla_flag_html( $entry['name'], $entry['slug'] )
+			. '<span class="chilly-dest-main"><span class="chilly-dest-name">'
+			. esc_html( $entry['name'] ) . '</span><span class="chilly-dest-meta">'
+			. esc_html( $entry['plans'] . ' ' . ( 1 === $entry['plans'] ? __( 'plan', 'example-hello-v2' ) : __( 'plans', 'example-hello-v2' ) ) )
+			. ' &middot; ' . esc_html__( 'from', 'example-hello-v2' )
+			. ' <span data-chilly-price-usd="' . esc_attr( (string) $entry['min_price'] ) . '">USD '
+			. esc_html( $price ) . '</span></span></span>'
+			. '<span aria-hidden="true">&rsaquo;</span></a></li>';
+	}
+	if ( $popular ) {
+		return '<div class="chilly-dest-wrap chilly-popular" data-popular-destinations="live">'
+			. '<ul class="chilly-dest-list">' . $items . '</ul>'
+			. '<p class="chilly-show-all-wrap"><a class="chilly-show-all" href="'
+			. esc_url( home_url( '/destinations/' ) ) . '">'
+			. esc_html__( 'Show all destinations', 'example-hello-v2' ) . '</a></p></div>';
+	}
+	static $n = 0;
+	++$n;
+	$total    = count( $entries );
+	$controls = '<div class="chilly-dest-controls" data-destination-sort-filter="live">'
+		. '<label for="chilly-dest-filter-' . $n . '">' . esc_html__( 'Filter destinations', 'example-hello-v2' )
+		. '<input id="chilly-dest-filter-' . $n . '" class="chilly-dest-filter" type="search" '
+		. 'placeholder="' . esc_attr__( 'Type a destination name', 'example-hello-v2' )
+		. '" autocomplete="off" maxlength="80" /></label>'
+		. '<label for="chilly-dest-sort-' . $n . '">' . esc_html__( 'Sort destinations', 'example-hello-v2' )
+		. '<select id="chilly-dest-sort-' . $n . '" class="chilly-dest-sort">'
+		. '<option value="name">' . esc_html__( 'Name A-Z', 'example-hello-v2' ) . '</option>'
+		. '<option value="price">' . esc_html__( 'Lowest price first', 'example-hello-v2' ) . '</option>'
+		. '<option value="plans">' . esc_html__( 'Most plans first', 'example-hello-v2' ) . '</option>'
+		. '</select></label>'
+		. '<p class="chilly-dest-status" role="status" aria-live="polite" data-status-template="'
+		. esc_attr__( '%1$s of %2$s destinations', 'example-hello-v2' ) . '">'
+		. esc_html( sprintf( __( '%1$s of %2$s destinations', 'example-hello-v2' ), $total, $total ) ) . '</p></div>';
+	return '<div class="chilly-dest-wrap" data-all-destinations="live">' . $controls
+		. '<ul class="chilly-dest-list">' . $items . '</ul>'
+		. '<p class="chilly-dest-empty chilly-empty" hidden>'
+		. esc_html__( 'No destinations match your filter. Clear the filter to see every destination.', 'example-hello-v2' )
+		. '</p></div>';
+}
+
+/** Shortcode wrapper, attributes never reach the bool parameter. */
+function chilly_vanilla_destinations_shortcode(): string {
+	return chilly_vanilla_destinations();
+}
+add_shortcode( 'chilly_destinations', 'chilly_vanilla_destinations_shortcode' );
+
+/** Home popular destinations, at most eight. */
+function chilly_vanilla_popular_destinations(): string {
+	return chilly_vanilla_destinations( true );
+}
+add_shortcode( 'chilly_popular_destinations', 'chilly_vanilla_popular_destinations' );
+
+/** Full destinations list at /destinations/, no database page needed. */
+function chilly_vanilla_destinations_page(): void {
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'destinations' !== $path ) {
+		return;
+	}
+	$header = do_blocks( '<!-- wp:template-part {"slug":"header","tagName":"header"} /-->' );
+	$footer = do_blocks( '<!-- wp:template-part {"slug":"footer","tagName":"footer"} /-->' );
+	status_header( 200 );
+	echo '<!DOCTYPE html><html ' . get_language_attributes() . '><head><meta charset="'
+		. esc_attr( get_bloginfo( 'charset' ) ) . '"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
+		. esc_html__( 'All destinations', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
+	wp_head();
+	echo '</head><body>' . $header;
+	echo '<main id="chilly-main" tabindex="-1" class="chilly-section chilly-all-destinations">'
+		. '<h1>' . esc_html__( 'All destinations', 'example-hello-v2' ) . '</h1>'
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every destination with published plans, once each, with the lowest published price. Pick one to see its plans.', 'example-hello-v2' ) . '</p>'
+		. chilly_vanilla_search_form()
+		. chilly_vanilla_destinations()
+		. '</main>';
+	echo $footer;
+	wp_footer();
+	echo '</body></html>';
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_destinations_page' );
+
+/** Pill destination search form. Submit resolves server-side. */
+function chilly_vanilla_search_form(): string {
+	static $n = 0;
+	++$n;
+	return '<form class="chilly-search" method="get" role="search" action="' . esc_url( home_url( '/' ) ) . '">'
+		. '<div class="chilly-search-pill"><label class="screen-reader-text" for="chilly-search-input-' . $n . '">'
+		. esc_html__( 'Where are you travelling?', 'example-hello-v2' ) . '</label>'
+		. '<input id="chilly-search-input-' . $n . '" class="chilly-search-input" type="search" name="chilly_destination" '
+		. 'placeholder="' . esc_attr__( 'Where are you travelling?', 'example-hello-v2' ) . '" autocomplete="off" maxlength="80" />'
+		. '<button class="chilly-search-btn" type="submit">' . esc_html__( 'Search', 'example-hello-v2' ) . '</button></div></form>';
+}
+add_shortcode( 'chilly_destination_search', 'chilly_vanilla_search_form' );
+
+/** Search submit: exact or partial destination, else filtered list. */
+function chilly_vanilla_search_redirect(): void {
+	if ( ! isset( $_GET['chilly_destination'] ) || ! is_string( $_GET['chilly_destination'] ) ) {
+		return;
+	}
+	$query = sanitize_text_field( wp_unslash( $_GET['chilly_destination'] ) );
+	if ( '' === $query ) {
+		return;
+	}
+	$entries = chilly_vanilla_destinations_deduped();
+	foreach ( $entries as $dest ) {
+		if ( 0 === strcasecmp( $dest['name'], $query ) ) {
+			wp_safe_redirect( $dest['url'] );
+			exit;
+		}
+	}
+	foreach ( $entries as $dest ) {
+		if ( false !== stripos( $dest['name'], $query ) ) {
+			wp_safe_redirect( $dest['url'] );
+			exit;
+		}
+	}
+	wp_safe_redirect( add_query_arg( 'chilly_destination', $query, home_url( '/destinations/' ) ) );
+	exit;
+}
+add_action( 'template_redirect', 'chilly_vanilla_search_redirect', 5 );
+
+/**
+ * Plan type from published title and meta only. Unlimited when the
+ * title says Unlimited, or a one-day plan with fair-use meta (daily
+ * allowance, then fair-use speed). Everything else is Fixed.
+ */
+function chilly_vanilla_plan_type( string $title, string $validity, string $fup ): string {
+	if ( false !== stripos( $title, 'unlimited' ) ) {
+		return 'unlimited';
+	}
+	if ( 1 === preg_match( '/^\s*1\s*day/i', $validity ) && '' !== trim( $fup ) ) {
+		return 'unlimited';
+	}
+	return 'fixed';
+}
+
+/** Plan fine print from published meta, absent facts stated plainly. */
+function chilly_vanilla_fine_print( int $product_id ): string {
+	$fields = array(
+		'_chilly_data'       => __( 'Data', 'example-hello-v2' ),
+		'_chilly_validity'   => __( 'Validity', 'example-hello-v2' ),
+		'_chilly_speed'      => __( 'Speed', 'example-hello-v2' ),
+		'_chilly_fup'        => __( 'Fair use', 'example-hello-v2' ),
+		'_chilly_network'    => __( 'Network', 'example-hello-v2' ),
+		'_chilly_hotspot'    => __( 'Hotspot', 'example-hello-v2' ),
+		'_chilly_activation' => __( 'Activation', 'example-hello-v2' ),
+	);
+	$parts  = '';
+	foreach ( $fields as $key => $label ) {
+		$val    = get_post_meta( $product_id, $key, true );
+		$val    = is_string( $val ) && '' !== trim( $val ) ? trim( $val ) : __( 'not provided by supplier', 'example-hello-v2' );
+		$parts .= '<span class="chilly-fine-item"><strong>' . esc_html( $label ) . ':</strong> ' . esc_html( $val ) . '</span>';
+	}
+	return '<span class="chilly-plan-fine">' . $parts . '</span>';
+}
+
+/** Fine print shortcode for the single product template. */
+function chilly_vanilla_plan_fine_print_shortcode(): string {
+	$product_id = get_the_ID();
+	if ( ! $product_id ) {
+		return '';
+	}
+	return '<div class="chilly-product-fineprint"><h2>'
+		. esc_html__( 'Plan fine print', 'example-hello-v2' ) . '</h2>'
+		. chilly_vanilla_fine_print( (int) $product_id ) . '</div>';
+}
+add_shortcode( 'chilly_plan_fine_print', 'chilly_vanilla_plan_fine_print_shortcode' );
+
+/**
+ * Destination plans: one card per published plan in the queried
+ * category, price inside its own card, details inside the same
+ * card, toggle counts from the same classification as the cards.
+ */
+function chilly_vanilla_destination(): string {
+	$term = get_queried_object();
+	if ( ! $term instanceof WP_Term || 'product_cat' !== $term->taxonomy || ! post_type_exists( 'product' ) ) {
+		return chilly_vanilla_empty_plans();
+	}
+	$products = get_posts(
+		array(
+			'post_type'      => 'product',
+			'post_status'    => 'publish',
+			'posts_per_page' => 100,
+			'meta_key'       => '_price',
+			'orderby'        => 'meta_value_num',
+			'order'          => 'ASC',
+			'tax_query'      => array(
+				array(
+					'taxonomy' => 'product_cat',
+					'field'    => 'term_id',
+					'terms'    => array( $term->term_id ),
+				),
+			),
+		)
+	);
+	$crumb = '<nav class="chilly-breadcrumb" aria-label="Breadcrumb"><a href="' . esc_url( home_url( '/' ) ) . '">'
+		. esc_html__( 'Home', 'example-hello-v2' ) . '</a> &rsaquo; <a href="' . esc_url( home_url( '/destinations/' ) ) . '">'
+		. esc_html__( 'Destinations', 'example-hello-v2' ) . '</a> &rsaquo; <span aria-current="page">'
+		. esc_html( $term->name ) . '</span></nav>';
+	$head  = '<h1 class="chilly-dest-title">' . chilly_vanilla_flag_html( $term->name, $term->slug ) . ' '
+		. esc_html( $term->name ) . ' ' . esc_html__( 'eSIM plans', 'example-hello-v2' ) . '</h1>';
+	if ( array() === $products ) {
+		return '<section class="chilly-destination" data-destination-page="empty">' . $crumb . $head
+			. chilly_vanilla_empty_plans() . '</section>';
+	}
+	$counts = array(
+		'all'       => count( $products ),
+		'unlimited' => 0,
+		'fixed'     => 0,
+	);
+	$types  = array();
+	foreach ( $products as $i => $product ) {
+		$validity      = get_post_meta( $product->ID, '_chilly_validity', true );
+		$fup           = get_post_meta( $product->ID, '_chilly_fup', true );
+		$types[ $i ]   = chilly_vanilla_plan_type(
+			get_the_title( $product ),
+			is_string( $validity ) ? $validity : '',
+			is_string( $fup ) ? $fup : ''
+		);
+		$counts[ $types[ $i ] ]++;
+	}
+	$toggle = '<div class="chilly-plan-toggle" role="group" aria-label="'
+		. esc_attr__( 'Plan type', 'example-hello-v2' ) . '">';
+	foreach (
+		array(
+			'all'       => __( 'All plans', 'example-hello-v2' ),
+			'unlimited' => __( 'Unlimited', 'example-hello-v2' ),
+			'fixed'     => __( 'Fixed', 'example-hello-v2' ),
+		) as $filter => $label
+	) {
+		$toggle .= '<button type="button" data-plan-filter="' . esc_attr( $filter )
+			. '" aria-pressed="' . ( 'all' === $filter ? 'true' : 'false' ) . '">'
+			. esc_html( $label ) . ' (' . esc_html( (string) $counts[ $filter ] ) . ')</button>';
+	}
+	$toggle .= '</div><p class="chilly-unlimited-note">'
+		. esc_html__( 'Unlimited includes daily plans that continue at the fair-use speed shown on each plan after the daily allowance.', 'example-hello-v2' )
+		. '</p>';
+	$cards = '';
+	foreach ( $products as $i => $product ) {
+		$price    = get_post_meta( $product->ID, '_price', true );
+		$currency = get_post_meta( $product->ID, '_chilly_currency', true );
+		$data     = get_post_meta( $product->ID, '_chilly_data', true );
+		$validity = get_post_meta( $product->ID, '_chilly_validity', true );
+		$label    = ( is_string( $currency ) && '' !== $currency ? $currency . ' ' : 'USD ' )
+			. ( is_string( $price ) && '' !== $price ? number_format( (float) $price, 2 ) : '' );
+		$meta     = array();
+		if ( is_string( $data ) && '' !== trim( $data ) ) {
+			$meta[] = trim( $data );
+		}
+		if ( is_string( $validity ) && '' !== trim( $validity ) ) {
+			$meta[] = trim( $validity ) . ' ' . __( 'validity', 'example-hello-v2' );
+		}
+		$cards .= '<li class="chilly-plan-card" data-plan-type="' . esc_attr( $types[ $i ] ) . '">'
+			. '<div class="chilly-plan-main"><span class="chilly-plan-name">'
+			. esc_html( get_the_title( $product ) ) . '</span>'
+			. ( array() === $meta ? '' : '<span class="chilly-plan-meta">' . esc_html( implode( ' · ', $meta ) ) . '</span>' )
+			. '<details class="chilly-plan-details"><summary>'
+			. esc_html__( 'Plan details', 'example-hello-v2' ) . '</summary>'
+			. chilly_vanilla_fine_print( (int) $product->ID ) . '</details></div>'
+			. '<div class="chilly-plan-price-wrap"><span class="chilly-plan-price" data-chilly-price-usd="'
+			. esc_attr( is_string( $price ) ? (string) (float) $price : '0' ) . '">' . esc_html( $label ) . '</span>'
+			. '<a class="chilly-plan-view" href="' . esc_url( (string) get_permalink( $product ) ) . '">'
+			. esc_html__( 'View plan', 'example-hello-v2' ) . '</a></div></li>';
+	}
+	return '<section class="chilly-destination" data-destination-page="live" data-plan-count="'
+		. esc_attr( (string) count( $products ) ) . '" data-plan-picker="1">' . $crumb . $head
+		. '<p class="chilly-dest-sub">' . esc_html__( 'Every fact below comes from the published plan. Fine print is shown before checkout.', 'example-hello-v2' ) . '</p>'
+		. $toggle
+		. '<ul class="chilly-plan-grid">' . $cards . '</ul>'
+		. '<p class="chilly-plan-empty chilly-empty" hidden>'
+		. esc_html__( 'No plans of this type for this destination yet. Choose All plans to see every published plan.', 'example-hello-v2' )
+		. '</p><p class="chilly-dryrun-note">'
+		. esc_html__( 'Dry-run staging: no payment is taken and no eSIM is provisioned on this site.', 'example-hello-v2' )
+		. '</p></section>';
+}
+add_shortcode( 'chilly_destination', 'chilly_vanilla_destination' );
+add_shortcode( 'chilly_plan_picker', 'chilly_vanilla_destination' );
 
 /**
  * Story 75 (DEF-036): support operations admin view, helper-only.

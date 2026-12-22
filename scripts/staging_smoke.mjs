@@ -110,7 +110,7 @@ try {
     if (!checkout || checkout.orders !== "1" || checkout.replayOrders !== "1" || checkout.balance !== "7500" || checkout.ledger !== "7500" || checkout.state !== "dry_run_complete" || checkout.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: checkoutDryRun ${JSON.stringify(checkout)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
-    if (theme !== "chilly-lean") throw new Error(`Smoke ${view.name}: theme ${theme}`);
+    if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (overflow > 1) throw new Error(`Smoke ${view.name}: horizontal overflow ${overflow}`);
     let text = await page.evaluate(() => document.body?.innerText || "");
@@ -283,6 +283,18 @@ try {
       || destNames.length < 50 || destUnique !== destNames.length)
     throw new Error(`Smoke destinations list status=${destStatus} count=${destNames.length} unique=${destUnique}`);
   console.log(`Destinations smoke: status=${destStatus} count=${destNames.length} unique=${destUnique}`);
+  // Story 116: India plans page must render published plan cards
+  // with a truthful toggle under the vanilla theme.
+  const india = await fetch(new URL("/product-category/india/", target),
+    { signal: AbortSignal.timeout(15000) });
+  const indiaBody = await india.text();
+  const indiaCards = (indiaBody.match(/class="chilly-plan-card"/g) || []).length;
+  const indiaAll = indiaBody.match(/All plans \((\d+)\)/);
+  if (india.status !== 200 || !/data-chilly-theme="chilly-vanilla"/.test(indiaBody)
+      || !/data-destination-page="live"/.test(indiaBody)
+      || indiaCards < 1 || !indiaAll || Number(indiaAll[1]) !== indiaCards)
+    throw new Error(`Smoke India plans status=${india.status} cards=${indiaCards} all=${indiaAll?.[1]}`);
+  console.log(`India smoke: status=${india.status} planCards=${indiaCards}`);
   // Story 22: dashboard snapshot must not be web-readable; private
   // dashboard page must leak no pipeline data to anonymous visitors.
   for (const path of ["/wp-content/plugins/example-hello-v2/data/factory-status.json",
