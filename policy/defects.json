@@ -645,6 +645,16 @@
    "clause": "true guest public caches; real authorization or cookie stays no-store",
    "test": "tests/test_story144_cache_auth_empty.py",
    "marker": "qa cache-141-public-private smoke cache-141"
+  },
+  {
+   "id": "DEF-092",
+   "evidence": "US-09 gap named 2026-12-23: 44x44, truncation, Login edge, alignment unproven",
+   "fix": "Story 145 QA header-us09-145 plus explicit login/cart 44px CSS",
+   "regression": "qa header-us09-145 header-126-no-menu dest-cards-126-phone-one-column desktop-preserve-126",
+   "name": "US-09 header touch target truncation edge alignment unproven",
+   "clause": "all header controls 44x44 no truncation edge clearance row alignment no menu hamburger Get eSIM flag symbol Ask bottom no overlap all views",
+   "test": "tests/test_story145_us09_header_gate.py",
+   "marker": "qa header-us09-145"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

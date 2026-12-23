@@ -429,6 +429,55 @@ for (const view of views) {
       && dd.orderXY.every((p,i,a)=>i===0||p[1]>a[i-1][1]+10||(Math.abs(p[1]-a[i-1][1])<=10&&p[0]>a[i-1][0]))
       && Math.abs(dd.orderXY[0][1]-dd.orderXY[1][1])<=10,
       JSON.stringify(dd).slice(0,600));
+    const us09 = await page.evaluate(() => {
+      const sels = [".chilly-login-link", ".chilly-cart-link", ".chilly-theme-toggle",
+        ".chilly-language-select", ".chilly-currency-select"];
+      const els = sels.map(sel => document.querySelector(".chilly-header " + sel));
+      const rects = els.map(e => e?.getBoundingClientRect());
+      const header = document.querySelector(".chilly-header");
+      const overlap = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1
+        && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+      const bar = document.querySelector(".chilly-bottom-bar")?.getBoundingClientRect();
+      const ask = [...document.querySelectorAll(".chilly-ai-btn, .chilly-chat-btn, .chilly-ai, .chilly-chat")]
+        .map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+      return {
+        sizes: rects.map(r => r ? [Math.round(r.width), Math.round(r.height)] : null),
+        targets44: rects.every(r => r && r.width >= 44 && r.height >= 44),
+        truncation: els.every(e => {
+          if (!e || e.scrollWidth > e.clientWidth + 1) return false;
+          if (e.tagName !== "SELECT")
+            return e.scrollHeight <= e.clientHeight + 1;
+          const cs = getComputedStyle(e);
+          const canvas = document.createElement("canvas").getContext("2d");
+          canvas.font = cs.font;
+          const textW = canvas.measureText(e.selectedOptions[0]?.textContent || "").width;
+          const inner = e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 28;
+          return textW <= inner + 1;
+        }),
+        edge: rects.every(r => r && r.left >= 8 && innerWidth - r.right >= 8),
+        aligned: (() => {
+          const centers = rects.map(r => r && (r.top + r.bottom) / 2);
+          if (centers.some(c => c === null)) return false;
+          const rows = [];
+          for (const c of centers) {
+            const row = rows.find(r => Math.abs(r - c) <= 6);
+            if (row === undefined) rows.push(c);
+          }
+          const maxRows = innerWidth <= 640 ? 2 : 1;
+          return rows.length <= maxRows
+            && centers.every(c => rows.some(r => Math.abs(r - c) <= 6));
+        })(),
+        noMenu: ![...document.querySelectorAll(".chilly-header nav, .chilly-header .wp-block-navigation__responsive-container-open, .chilly-header .chilly-get-esim")]
+          .some(e => e.getBoundingClientRect().width > 0),
+        flagSymbol: /\u{1F1EC}\u{1F1E7}/u.test(els[3]?.selectedOptions[0]?.textContent || "")
+          && /\$ USD/.test(els[4]?.selectedOptions[0]?.textContent || ""),
+        askBarOverlap: !!bar && bar.height > 0 && ask.some(r => overlap(r, bar)),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    rec("header-us09-145", view.name, us09.targets44 && us09.truncation && us09.edge
+      && us09.aligned && us09.noMenu && us09.flagSymbol && !us09.askBarOverlap
+      && us09.overflow <= 1, JSON.stringify(us09));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-header-us09-145.png` });
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-autocomplete .chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
