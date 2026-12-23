@@ -1700,12 +1700,19 @@ require_once __DIR__ . '/src/PublicCache.php';
  * completion and service-banner save (DEF-009 stale page
  * protection without private visits wiping public cache).
  */
+/** Non-empty server header check; empty auth vars are not auth. */
+function chilly_server_header_present( string $key ): bool {
+	return isset( $_SERVER[ $key ] ) && is_string( $_SERVER[ $key ] )
+		&& '' !== trim( sanitize_text_field( wp_unslash( $_SERVER[ $key ] ) ) );
+}
 function chilly_public_cache_allowed(): bool {
 	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
 		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'GET' !== $method || array() !== $_GET || array() !== $_COOKIE
-		|| isset( $_SERVER['HTTP_AUTHORIZATION'] ) || isset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] )
-		|| isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['HTTP_COOKIE'] )
+		|| chilly_server_header_present( 'HTTP_AUTHORIZATION' )
+		|| chilly_server_header_present( 'REDIRECT_HTTP_AUTHORIZATION' )
+		|| chilly_server_header_present( 'PHP_AUTH_USER' )
+		|| chilly_server_header_present( 'HTTP_COOKIE' )
 		|| is_user_logged_in() || is_admin() || wp_doing_ajax()
 		|| ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || is_search()
 		|| is_feed() || is_embed() ) {
