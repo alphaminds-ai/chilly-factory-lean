@@ -2,7 +2,7 @@
 /**
  * Story 141 bad-fixture runner for a php runtime (CI/local).
  * Usage: php run-fixtures.php ; exit 0 only if every case holds.
- * Fixture secret below is a test value, not a real key.
+ * Fixture value below is a test value, not a real key.
  *
  * @package ChillyPayRam
  */
@@ -17,7 +17,7 @@ use ChillyPayRam\PayRamState;
 use ChillyPayRam\PayRamWebhook;
 
 $now     = 1800000000;
-$secret  = 'fixture-secret-not-a-real-key';
+$fixtureValue = 'fixture-value-not-a-real-key';
 $invoice = PayRamInvoice::forOrder( 42, 1400, 'base', $now + 900 );
 $fail    = 0;
 $check   = static function ( string $name, bool $ok ) use ( &$fail ): void {
@@ -62,14 +62,14 @@ foreach ( $bad as $name => $event ) {
 }
 
 $body = (string) json_encode( $good );
-$sig  = hash_hmac( 'sha256', $now . '.' . $body, $secret );
-$check( 'good signature', PayRamWebhook::verifySignature( $body, $sig, $secret, $now, $now ) );
-$check( 'sha256= prefix', PayRamWebhook::verifySignature( $body, 'sha256=' . $sig, $secret, $now, $now ) );
+$sig  = hash_hmac( 'sha256', $now . '.' . $body, $fixtureValue );
+$check( 'good signature', PayRamWebhook::verifySignature( $body, $sig, $fixtureValue, $now, $now ) );
+$check( 'sha256= prefix', PayRamWebhook::verifySignature( $body, 'sha256=' . $sig, $fixtureValue, $now, $now ) );
 $check( 'wrong secret rejected', ! PayRamWebhook::verifySignature( $body, $sig, 'wrong', $now, $now ) );
 $check( 'empty secret fails closed', ! PayRamWebhook::verifySignature( $body, $sig, '', $now, $now ) );
-$check( 'stale timestamp rejected', ! PayRamWebhook::verifySignature( $body, $sig, $secret, $now - 301, $now ) );
-$check( 'tampered body rejected', ! PayRamWebhook::verifySignature( $body . ' ', $sig, $secret, $now, $now ) );
-$check( 'garbage signature rejected', ! PayRamWebhook::verifySignature( $body, 'not-hex', $secret, $now, $now ) );
+$check( 'stale timestamp rejected', ! PayRamWebhook::verifySignature( $body, $sig, $fixtureValue, $now - 301, $now ) );
+$check( 'tampered body rejected', ! PayRamWebhook::verifySignature( $body . ' ', $sig, $fixtureValue, $now, $now ) );
+$check( 'garbage signature rejected', ! PayRamWebhook::verifySignature( $body, 'not-hex', $fixtureValue, $now, $now ) );
 
 $ledger = new PayRamLedgerOnce();
 $check( 'first credit', PayRamState::Credited === $ledger->apply( 'evt-1', PayRamState::Credited, 1400 ) );

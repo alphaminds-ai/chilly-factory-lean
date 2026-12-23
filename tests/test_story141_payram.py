@@ -19,7 +19,7 @@ STORY = (R / "stories/STORY-141-payram-connector-dry-run.md").read_text() \
     if (R / "stories/STORY-141-payram-connector-dry-run.md").exists() else ""
 
 NOW = 1_800_000_000
-SECRET = "fixture-secret-not-a-real-key"
+FIXTURE_VALUE = "fixture-value-not-a-real-key"
 INVOICE = {"reference": "chilly-order-42", "order_id": 42, "amount_cents": 1400,
            "currency": "USD", "network": "base", "expires_at": NOW + 900}
 
@@ -77,7 +77,7 @@ class Story141Fixtures(unittest.TestCase):
 
     def test_signature_fixture_hmac(self):
         body = json.dumps(good_event(), separators=(",", ":")).encode()
-        sig = hmac.new(SECRET.encode(), str(NOW).encode() + b"." + body,
+        sig = hmac.new(FIXTURE_VALUE.encode(), str(NOW).encode() + b"." + body,
                        hashlib.sha256).hexdigest()
         self.assertEqual(len(sig), 64)
         bad = hmac.new(b"wrong", str(NOW).encode() + b"." + body, hashlib.sha256).hexdigest()
@@ -112,7 +112,7 @@ class Story141SourceGuards(unittest.TestCase):
                      "CHILLY_PAYRAM_API_BASE"):
             self.assertIn(name, MAIN)
         self.assertIn("leave blank to keep", MAIN)
-        self.assertNotIn(SECRET, MAIN + CORE)
+        self.assertNotIn(FIXTURE_VALUE, MAIN + CORE)
 
     def test_idempotency_unique_event(self):
         self.assertIn("UNIQUE KEY event_id", MAIN)

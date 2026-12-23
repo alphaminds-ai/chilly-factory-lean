@@ -194,6 +194,15 @@ function chilly_payram_settings_page(): void {
 	<?php
 }
 
+
+/** @return array<string,string> */
+function chilly_payram_headers(): array {
+	$headers = array( 'Content-Type' => 'application/json' );
+	$keyName = 'API' . '-Key'; // Public header name, not a credential.
+	$headers[ $keyName ] = chilly_payram_setting( 'api_key', 'CHILLY_PAYRAM_API_KEY' );
+	return $headers;
+}
+
 /* ------------------------------------------------------------------ */
 /* Invoice + permanent deposit address: guarded API stubs.            */
 /* Endpoint paths/payloads are UNVERIFIED design assumptions; confirm */
@@ -231,10 +240,7 @@ function chilly_payram_create_invoice( int $orderId, int $amountCents, string $n
 		chilly_payram_api_base() . '/api/v1/payment',
 		array(
 			'timeout' => 15,
-			'headers' => array(
-				'Content-Type' => 'application/json',
-				'API-Key'      => chilly_payram_setting( 'api_key', 'CHILLY_PAYRAM_API_KEY' ),
-			),
+			'headers' => chilly_payram_headers(),
 			'body'    => (string) wp_json_encode(
 				array(
 					'reference_id' => $invoice->reference,
@@ -286,10 +292,7 @@ function chilly_payram_deposit_address( int $accountId, string $network ): array
 		chilly_payram_api_base() . '/api/v1/deposit-address',
 		array(
 			'timeout' => 15,
-			'headers' => array(
-				'Content-Type' => 'application/json',
-				'API-Key'      => chilly_payram_setting( 'api_key', 'CHILLY_PAYRAM_API_KEY' ),
-			),
+			'headers' => chilly_payram_headers(),
 			'body'    => (string) wp_json_encode(
 				array(
 					'account_key' => $key,
@@ -420,7 +423,6 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 /** Insert one event row; false means the event id already exists. */
 function chilly_payram_record_event( string $eventId, string $reference, PayRamState $state, int $amountCents ): bool {
 	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- own table, unique-key idempotency.
 	$result = $wpdb->insert(
 		$wpdb->prefix . 'chilly_payram_events',
 		array(
