@@ -1589,7 +1589,9 @@ for (const view of views) {
     r = await go("/");
     const preserve126 = await page.evaluate(() => {
       const cols = sel => { const e = document.querySelector(sel);
-        return e ? getComputedStyle(e).gridTemplateColumns.split(" ").filter(Boolean).length : 0; };
+        if (!e) return 0;
+        const xs = [...e.children].map(c => Math.round(c.getBoundingClientRect().x));
+        return new Set(xs).size; };
       return { dest: cols("[data-popular-destinations] .chilly-dest-list"),
         steps: cols(".chilly-steps"), footer: cols(".chilly-footer-grid"),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
