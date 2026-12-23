@@ -266,7 +266,8 @@ for (const view of views) {
     });
     // Reviewer repair: open Ask Chilly and measure the panel
     // itself; closed buttons alone cannot catch panel overflow.
-    await page.click(".chilly-ai-btn");
+    const askHidden130 = view.width <= 1024;
+    if (!askHidden130) await page.click(".chilly-ai-btn");
     await page.waitForTimeout(200);
     const askOpen = await page.evaluate(() => {
       const panel = document.querySelector(".chilly-ai-panel");
@@ -291,11 +292,11 @@ for (const view of views) {
       && mirror.planGrid === 0 && !mirror.photo && !mirror.queryBelowFooter
       && mirror.footerLast && mirror.askHelpStacked && mirror.searchClear
       && mirror.sectionOrderOk
-      && askOpen.askPanelVisible && askOpen.askPanelWithinViewport
+      && (askHidden130 ? !askOpen.askPanelVisible : askOpen.askPanelVisible && askOpen.askPanelWithinViewport)
       && askOpen.overflow <= 1 && mirror.overflow <= 1,
       JSON.stringify({ mirror, askOpen }).slice(0, 1600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-mirror-home-101.png` });
-    await page.click(".chilly-ai-btn");
+    if (!askHidden130) await page.click(".chilly-ai-btn");
     await page.waitForTimeout(100);
 
     // STORY 56 + 101: sort/filter on the full destinations page
@@ -1601,6 +1602,11 @@ for (const view of views) {
         steps: cols(".chilly-steps"), footer: cols(".chilly-footer-grid"),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
+    const phone130 = await page.evaluate(() => ({ bar: (()=>{const e=document.querySelector(".chilly-bottom-bar"); if(!e) return 0; const r=e.getBoundingClientRect(); return getComputedStyle(e).display!=="none"&&r.height>=44?1:0;})(),
+      langW: document.querySelector(".chilly-language-select")?.getBoundingClientRect().width||0,
+      curW: document.querySelector(".chilly-currency-select")?.getBoundingClientRect().width||0 }));
+    rec("phone-audit-130", view.name, phone130.langW>=110 && phone130.curW>=90
+      && (view.width>640 || phone130.bar===1), JSON.stringify(phone130));
     rec("desktop-preserve-126", view.name, preserve126.overflow <= 1
       && (view.width > 1024
         ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4

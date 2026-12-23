@@ -2556,7 +2556,7 @@ function chilly_vanilla_destinations( bool $popular = false ): string {
 		. '<p class="chilly-dest-status" role="status" aria-live="polite" data-status-template="'
 		. esc_attr__( '%1$s of %2$s destinations', 'example-hello-v2' ) . '">'
 		. esc_html( sprintf( __( '%1$s of %2$s destinations', 'example-hello-v2' ), $total, $total ) ) . '</p></div>';
-	return '<div class="chilly-dest-wrap" data-all-destinations="live">' . $controls
+	return '<div class="chilly-dest-wrap" data-all-destinations="live"><h2>All destinations</h2>' . $controls
 		. '<ul class="chilly-dest-list">' . $items . '</ul>'
 		. '<p class="chilly-dest-empty chilly-empty" hidden>'
 		. esc_html__( 'No destinations match your filter. Clear the filter to see every destination.', 'example-hello-v2' )
