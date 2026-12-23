@@ -45,8 +45,8 @@ final class DoubleEntryLedger {
 		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/', $idempotency_key ) ) {
 			return Result::err( 'invalid idempotency key' );
 		}
-		if ( count( $legs ) < 2 ) {
-			return Result::err( 'journal needs at least two legs' );
+		if ( count( $legs ) < 2 || count( $legs ) > 100 ) {
+			return Result::err( 'journal needs two to one hundred legs' );
 		}
 		$sum      = 0;
 		$positive = 0;
@@ -57,8 +57,8 @@ final class DoubleEntryLedger {
 			if ( $leg['user_id'] < 0 || $leg['org_id'] < 0 ) {
 				return Result::err( 'invalid leg owner' );
 			}
-			if ( 0 === $leg['cents'] ) {
-				return Result::err( 'leg cents must be non-zero' );
+			if ( 0 === $leg['cents'] || $leg['cents'] > 1000000000000000 || $leg['cents'] < -1000000000000000 ) {
+				return Result::err( 'leg cents out of range' );
 			}
 			$sum += $leg['cents'];
 			if ( $leg['cents'] > 0 ) {

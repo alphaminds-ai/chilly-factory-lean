@@ -135,8 +135,9 @@ add_action( 'plugins_loaded', 'chilly_db_migrate', 5 );
  * simulation are unchanged and keep reading the old table, so
  * nothing double counts. No backfill, no bridge writes yet.
  * Test2 host only, dry-run ON, no public trigger.
+ *
+ * @return array{0:string,1:string} Journals and legs table names.
  */
-/** @return array{0:string,1:string} Journals and legs table names. */
 function chilly_ledger_journal_tables(): array {
 	global $wpdb;
 	return array( $wpdb->prefix . 'chilly_ledger_journals', $wpdb->prefix . 'chilly_ledger_legs' );
@@ -192,7 +193,9 @@ function chilly_ledger_post_journal( string $kind, string $currency, array $legs
 	$hash = \ChillyLean\DoubleEntryLedger::payloadHash( $kind, $currency, $legs, $reverses_journal_id );
 	global $wpdb;
 	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
-	$wpdb->query( 'START TRANSACTION' );
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return array( 'state' => 'failed', 'journal_id' => 0 );
+	}
 	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, %s, %s, %d, %d)", $idempotency_key, $hash, $kind, $currency, (int) $valid->value(), $reverses_journal_id ) );
 	if ( 1 !== (int) $inserted ) {
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, payload_hash FROM $journals WHERE idempotency_key = %s", $idempotency_key ) );
@@ -214,7 +217,9 @@ function chilly_ledger_post_journal( string $kind, string $currency, array $legs
 			return array( 'state' => 'failed', 'journal_id' => 0 );
 		}
 	}
-	$wpdb->query( 'COMMIT' );
+	if ( false === $wpdb->query( 'COMMIT' ) ) {
+		return array( 'state' => 'failed', 'journal_id' => 0 );
+	}
 	return array( 'state' => 'posted', 'journal_id' => $journal_id );
 }
 
@@ -289,7 +294,9 @@ function chilly_ledger_journal_proof(): void {
 	$rollback_id = (int) $wpdb->insert_id;
 	if ( $rollback_id > 0 ) {
 		$wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $rollback_id, 'revenue', 0, 0, 100 ) );
+		$suppress = $wpdb->suppress_errors( true );
 		$wpdb->query( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (NULL, 'wallet:user', $user, 0, -100)" );
+		$wpdb->suppress_errors( $suppress );
 	}
 	$wpdb->query( 'ROLLBACK' );
 	$rollback_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE idempotency_key = %s", 'story155-proof-rollback' ) );
@@ -318,6 +325,9 @@ function chilly_ledger_journal_proof(): void {
 	$shadow_journals = $wpdb->prefix . 'chilly_ledger_journals_shadow155';
 	$shadow_legs     = $wpdb->prefix . 'chilly_ledger_legs_shadow155';
 	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\DoubleEntryLedger::dropSql( $shadow_journals, $shadow_legs ) as $statement ) {
+		$wpdb->query( $statement );
+	}
 	foreach ( \ChillyLean\DoubleEntryLedger::createSql( $shadow_journals, $shadow_legs, $wpdb->get_charset_collate() ) as $statement ) {
 		dbDelta( $statement );
 	}
@@ -361,6 +371,7 @@ function chilly_ledger_journal_proof(): void {
 	}
 	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_journals ) ) );
 	$downgrade_ok = $shadow_gone ? 1 : 0;
+	if ( 1 !== $balanced ) { return; }
 	update_option(
 		'chilly_ledger_journal_proof_v1',
 		array(
