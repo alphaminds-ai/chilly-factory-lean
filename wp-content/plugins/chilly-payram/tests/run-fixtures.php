@@ -64,7 +64,7 @@ foreach ( $bad as $name => $event ) {
 	$check( 'bad fixture ' . $name, PayRamState::Credited !== PayRamWebhook::classify( $invoice, $event, $now ) );
 }
 
-$check( 'wrong token review', PayRamState::ReviewWrongToken === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'token' => 'USDT' ) ), $now ) );
+$check( 'wrong token review', PayRamState::ReviewWrongAsset === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'token' => 'USDT' ) ), $now ) );
 $check( 'wrong currency review', PayRamState::ReviewWrongCurrency === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'currency' => 'EUR' ) ), $now ) );
 $check( 'missing token malformed', PayRamState::RejectedMalformed === PayRamWebhook::classify( $invoice, array_diff_key( $good, array( 'token' => 1 ) ), $now ) );
 $check( 'future paid_at review', PayRamState::ReviewFuturePaidAt === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'paid_at' => $now + 301, 'event_id' => 'evt-future' ) ), $now ) );
