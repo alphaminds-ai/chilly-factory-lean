@@ -2156,6 +2156,7 @@ function chilly_store_save(): void {
 	$slug  = isset( $_POST['store_slug'] ) ? sanitize_title( wp_unslash( $_POST['store_slug'] ) ) : '';
 	$color = isset( $_POST['store_color'] ) ? sanitize_text_field( wp_unslash( $_POST['store_color'] ) ) : '';
 	$logo  = isset( $_POST['store_logo'] ) ? esc_url_raw( wp_unslash( $_POST['store_logo'] ) ) : '';
+	if ( strlen( $logo ) > 300 ) { wp_safe_redirect( $back . '?store=logo' ); exit; }
 	if ( '' === $name || strlen( $name ) > 60 || ! \ChillyLean\ResellerStore::slugOk( $slug )
 		|| \ChillyLean\ResellerStore::slugReserved( $slug ) || ! \ChillyLean\ResellerStore::colorOk( $color ) ) {
 		wp_safe_redirect( $back . '?store=invalid' ); exit;
@@ -2164,22 +2165,54 @@ function chilly_store_save(): void {
 		wp_safe_redirect( $back . '?store=logo' ); exit;
 	}
 	global $wpdb;
-	$old = chilly_store_of( $user->ID );
-	if ( $old['slug'] !== $slug ) {
+	// Serialize saves per user so concurrent slugs cannot orphan claims.
+	$lock = 'chilly_store_lock_' . $user->ID;
+	$got  = $wpdb->query( $wpdb->prepare(
+		"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+		$lock,
+		(string) time()
+	) );
+	if ( 1 !== (int) $got ) {
+		$held_at = (int) get_option( $lock, 0 );
+		if ( $held_at > 0 && time() - $held_at < 30 ) {
+			wp_safe_redirect( $back . '?store=invalid' ); exit;
+		}
+		delete_option( $lock );
+		$got = $wpdb->query( $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+			$lock,
+			(string) time()
+		) );
+		if ( 1 !== (int) $got ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
+	}
+	try {
+		$old = chilly_store_of( $user->ID );
 		$claimed = $wpdb->query( $wpdb->prepare(
 			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
 			'chilly_store_slug_' . $slug,
 			(string) $user->ID
 		) );
-		if ( 1 !== (int) $claimed && chilly_store_owner_id( $slug ) !== $user->ID ) {
+		if ( chilly_store_owner_id( $slug ) !== $user->ID ) {
 			wp_safe_redirect( $back . '?store=slug' ); exit;
 		}
-		if ( '' !== $old['slug'] && chilly_store_owner_id( $old['slug'] ) === $user->ID ) {
-			delete_option( 'chilly_store_slug_' . $old['slug'] );
+		foreach ( array( 'name' => $name, 'slug' => $slug, 'color' => strtolower( $color ), 'logo' => $logo, 'status' => 'active' ) as $k => $v ) {
+			update_user_meta( $user->ID, 'chilly_store_' . $k, $v );
 		}
-	}
-	foreach ( array( 'name' => $name, 'slug' => $slug, 'color' => strtolower( $color ), 'logo' => $logo, 'status' => 'active' ) as $k => $v ) {
-		update_user_meta( $user->ID, 'chilly_store_' . $k, $v );
+		// Release every other slug claim this user still holds.
+		$held = $wpdb->get_col( $wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value = %s",
+			$wpdb->esc_like( 'chilly_store_slug_' ) . '%',
+			(string) $user->ID
+		) );
+		if ( is_array( $held ) ) {
+			foreach ( $held as $option_name ) {
+				if ( 'chilly_store_slug_' . $slug !== $option_name ) {
+					delete_option( (string) $option_name );
+				}
+			}
+		}
+	} finally {
+		delete_option( $lock );
 	}
 	wp_safe_redirect( $back . '?store=saved' ); exit;
 }
@@ -2300,7 +2333,10 @@ function chilly_store_simulate(): void {
 	$w   = $wpdb->prefix . 'chilly_wallets';
 	$o   = $wpdb->prefix . 'chilly_orders';
 	$l   = $wpdb->prefix . 'chilly_ledger';
-	$key = 'store-sim-' . $store['slug'] . '-' . $product_id . '-' . gmdate( 'YmdH' );
+	if ( chilly_store_owner_id( $store['slug'] ) !== $user->ID ) {
+		wp_safe_redirect( $back . '?store=slug' ); exit;
+	}
+	$key = 'store-sim-' . $user->ID . '-' . $store['slug'] . '-' . $product_id . '-' . gmdate( 'YmdH' );
 	$wpdb->query( 'START TRANSACTION' );
 	$existing = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE idempotency_key = %s", $key ) );
 	if ( $existing > 0 ) {
@@ -2317,7 +2353,11 @@ function chilly_store_simulate(): void {
 		$wpdb->query( 'ROLLBACK' );
 		wp_safe_redirect( $back . '?store=duplicate' ); exit;
 	}
-	$wpdb->insert( $l, array( 'user_id' => $user->ID, 'cents' => -$cents, 'kind' => 'store_simulation' ) );
+	$ledgered = $wpdb->insert( $l, array( 'user_id' => $user->ID, 'cents' => -$cents, 'kind' => 'store_simulation' ) );
+	if ( 1 !== (int) $ledgered ) {
+		$wpdb->query( 'ROLLBACK' );
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
 	$wpdb->query( 'COMMIT' );
 	wp_safe_redirect( $back . '?store=simulated' ); exit;
 }
