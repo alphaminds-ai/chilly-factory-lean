@@ -1921,7 +1921,13 @@ for (const scheme of ["light", "dark"]) {
       const r152 = await page152.goto(BASE + "/destinations/",
         { waitUntil: "domcontentloaded", timeout: 45000 });
       await page152.waitForTimeout(400);
-      const m152 = await page152.evaluate(() => {
+      const reject152 = page152.getByRole("button",
+        { name: /Reject optional/i });
+      if (await reject152.count()) {
+        await reject152.first().click().catch(() => {});
+        await page152.waitForTimeout(300);
+      }
+      const m152 = await page152.evaluate(async () => {
         const cards = [...document.querySelectorAll(
           "[data-all-destinations] .chilly-dest-list a")].slice(0, 12);
         const xs = [...new Set(cards.map(a =>
@@ -1931,7 +1937,7 @@ for (const scheme of ["light", "dark"]) {
           ".chilly-dest-name,.chilly-dest-meta")].some(e =>
           e.scrollWidth > e.clientWidth + 1));
         const floats = [...document.querySelectorAll(
-          ".chilly-ai-btn,.chilly-chat-btn,.chilly-bottom-bar")]
+          ".chilly-ai-btn,.chilly-chat-btn")]
           .filter(e => { const r = e.getBoundingClientRect();
             return r.width > 0 && r.height > 0
               && getComputedStyle(e).display !== "none"
@@ -1946,7 +1952,19 @@ for (const scheme of ["light", "dark"]) {
           const tr = t.getBoundingClientRect();
           return br.left < tr.right && br.right > tr.left
             && br.top < tr.bottom && br.bottom > tr.top; }));
+        scrollTo(0, document.documentElement.scrollHeight);
+        await new Promise(r => setTimeout(r, 300));
+        const bar = document.querySelector(".chilly-bottom-bar");
+        const barR = bar?.getBoundingClientRect();
+        const allCards = [...document.querySelectorAll(
+          "[data-all-destinations] .chilly-dest-list a")];
+        const lastR = allCards.at(-1)?.getBoundingClientRect();
+        const barClear = !barR || barR.height === 0
+          || getComputedStyle(bar).display === "none"
+          || (lastR && lastR.bottom <= barR.top + 1);
+        scrollTo(0, 0);
         return { cols: xs.length, cardW: first ? Math.round(first.width) : 0,
+          barClear,
           cardH: first ? Math.round(first.height) : 0, clipped, overlap,
           coarse: matchMedia("(pointer: coarse)").matches,
           overflow: document.documentElement.scrollWidth
@@ -1968,7 +1986,7 @@ for (const scheme of ["light", "dark"]) {
       const wantSteps = w <= 768 ? 1 : 3;
       rec("dest-columns-152", name,
         r152.status() === 200 && m152.cols === wantCols
-        && steps152 === wantSteps && !m152.clipped && !m152.overlap
+        && steps152 === wantSteps && !m152.clipped && !m152.overlap && m152.barClear
         && m152.overflow <= 1 && m152.theme === scheme
         && (w !== 980 || m152.coarse)
         && (w !== 390 || (m152.cardW >= 330 && m152.cardH >= 56
