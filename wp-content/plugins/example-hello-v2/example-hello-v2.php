@@ -4415,12 +4415,10 @@ function chilly_ops_render(): void {
 	global $wpdb;
 	$ledger_table = $wpdb->prefix . 'chilly_ledger';
 	$wallet_table = $wpdb->prefix . 'chilly_wallets';
-	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from prefix only.
-	$ledger = $wpdb->get_row( "SELECT COUNT(*) AS entries, COALESCE(SUM(cents),0) AS total, COALESCE(SUM(CASE WHEN cents > 0 THEN cents ELSE 0 END),0) AS credits, COALESCE(SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END),0) AS debits, COUNT(DISTINCT user_id) AS users FROM {$ledger_table}", ARRAY_A );
-	$wallet = $wpdb->get_row( "SELECT COUNT(*) AS wallets, COALESCE(SUM(balance_cents),0) AS total FROM {$wallet_table}", ARRAY_A );
-	$mismatch = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wallet_table} w LEFT JOIN (SELECT user_id, SUM(cents) AS total FROM {$ledger_table} GROUP BY user_id) l ON l.user_id = w.user_id WHERE w.balance_cents <> COALESCE(l.total, 0)" );
-	$audit = $wpdb->get_results( "SELECT id, user_id, cents, kind FROM {$ledger_table} ORDER BY id DESC LIMIT 10", ARRAY_A );
-	// phpcs:enable
+	$ledger = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS entries, COALESCE(SUM(cents),0) AS total, COALESCE(SUM(CASE WHEN cents > 0 THEN cents ELSE 0 END),0) AS credits, COALESCE(SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END),0) AS debits, COUNT(DISTINCT user_id) AS users FROM %i", $ledger_table ), ARRAY_A );
+	$wallet = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS wallets, COALESCE(SUM(balance_cents),0) AS total FROM %i", $wallet_table ), ARRAY_A );
+	$mismatch = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i w LEFT JOIN (SELECT user_id, SUM(cents) AS total FROM %i GROUP BY user_id) l ON l.user_id = w.user_id WHERE w.balance_cents <> COALESCE(l.total, 0)", $wallet_table, $ledger_table ) );
+	$audit = $wpdb->get_results( $wpdb->prepare( "SELECT id, user_id, cents, kind FROM %i ORDER BY id DESC LIMIT 10", $ledger_table ), ARRAY_A );
 	$ledger_total = (int) ( $ledger['total'] ?? 0 );
 	$wallet_total = (int) ( $wallet['total'] ?? 0 );
 	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch );
