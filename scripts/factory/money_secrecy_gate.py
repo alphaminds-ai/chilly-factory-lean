@@ -109,7 +109,7 @@ SAFE_WRAPPER = re.compile(
     r"(?:''\s*!==|!==\s*''|empty\s*\(|isset\s*\(|hash\s*\(|hash_hmac\s*\("
     r"|redact\w*\s*\(|mask\w*\s*\(|count\s*\(|strlen\s*\(|boolval\s*\()", re.I)
 
-ASSIGN = re.compile(r"(\$[A-Za-z_]\w*)\s*(?:\.=|=)\s*(.+?);?\s*$")
+ASSIGN = re.compile(r"(\$[A-Za-z_]\w*)\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+?);?\s*$")
 VAR = re.compile(r"\$[A-Za-z_]\w*")
 
 
@@ -139,13 +139,15 @@ def _sink_for(path, stmt):
 
 
 SAFE_CALL = re.compile(
-    r"(?:hash|hash_hmac|redact\w*|mask\w*|count|strlen|boolval|empty|isset)"
+    r"(?:hash|hash_hmac|redact\w*|mask\w*|count|strlen|boolval|empty|isset"
+    r"|get_the_title|get_the_id|intval|absint)"
     r"\s*\((?:[^()]|\([^()]*\))*\)", re.I)
 SAFE_CMP = re.compile(
     r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
     r"|\$\w+\s*===\s*'')")
 WHOLE_PAYLOAD = re.compile(
-    r"\$\w*(?:supplier|provider|plan|order|user|customer|product)\w*"
+    r"\$\w*(?:supplier|provider|plan|order|user|customer|product)"
+    r"(?!\w*_(?:id|name|status|title|count|slug|code|type|date)\b)\w*"
     r"(?!\s*(?:\[|->|\.))\b"
     r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
 DYNAMIC = re.compile(
@@ -264,8 +266,14 @@ def _cross_file_seed(files):
     while changed:
         changed = False
         for text in texts:
-            for line in text.splitlines():
-                flat = line.strip()
+            stmts, buf = [], []
+            for raw in text.splitlines():
+                buf.append(raw.strip())
+                if raw.rstrip().endswith((";", "{", "}")):
+                    stmts.append(" ".join(buf)); buf = []
+            if buf:
+                stmts.append(" ".join(buf))
+            for flat in stmts:
                 targets, rhs = [], ""
                 m = ASSIGN.search(flat)
                 cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*\.?=\s*(.+)", flat)
@@ -280,9 +288,10 @@ def _cross_file_seed(files):
                     targets, rhs = [cm.group(1)], cm.group(2)
                 elif m:
                     targets, rhs = [m.group(1)], m.group(2)
-                if targets and (SENSITIVE_IDENT.search(_strip_safe(rhs)) or
-                                WHOLE_PAYLOAD.search(_strip_safe(rhs)) or
-                                any(v in seed for v in VAR.findall(rhs))):
+                clean = _strip_safe(rhs)
+                if targets and (SENSITIVE_IDENT.search(clean) or
+                                WHOLE_PAYLOAD.search(clean) or
+                                any(v in seed for v in VAR.findall(clean))):
                     for t in targets:
                         if t not in seed:
                             seed[t] = (1, "tainted"); changed = True

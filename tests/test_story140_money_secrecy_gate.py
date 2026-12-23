@@ -105,6 +105,11 @@ SAFE_VAR = {
  "safe-field": ("wp-content/plugins/x/rest.php",
   "<?php wp_send_json(array('name' => $plan['name'],"
   " 'price' => $plan['retail_price'], 'id' => $user->ID));"),
+ "scalar-vars": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(array('a'=>$order_id,'b'=>$plan_id,'c'=>$user_id,"
+  "'d'=>$product_name,'e'=>$supplier_name,'f'=>$order_status));"),
+ "title-accessor": ("wp-content/plugins/x/a.php",
+  "<?php echo esc_html(get_the_title($product));"),
  "keyed-meta": ("wp-content/plugins/x/rest.php",
   "<?php wp_send_json(array('n' => get_post_meta($id, 'name', true)));"),
  "safe-method": ("wp-content/plugins/x/rest.php",
@@ -147,6 +152,28 @@ class Story140(unittest.TestCase):
                  "wp-content/plugins/x/z-source.php":
                  "<?php $v = $plan['wholesale_cost'];"}
         ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+    def test_cross_file_safe_and_multiline(self):
+        safe = {"wp-content/plugins/x/a.php":
+                "<?php $v = hash('sha256', $api_key);",
+                "wp-content/plugins/x/rest.php":
+                "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(safe), safe,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        cmpf = {"wp-content/plugins/x/a.php":
+                "<?php if ($v === $supplier_cost) { $x = 1; }",
+                "wp-content/plugins/x/rest.php":
+                "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(cmpf), cmpf,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        bad = {"wp-content/plugins/x/rest.php":
+               "<?php wp_send_json(array('p' => $v));",
+               "wp-content/plugins/x/z.php":
+               "<?php $v =\n $plan['wholesale_cost'];"}
+        ok, _, _, hits = gate.check(list(bad), bad,
                                     labels=("policy-approved",))
         self.assertFalse(ok); self.assertTrue(hits)
     def test_high_risk_content_tame_path(self):
