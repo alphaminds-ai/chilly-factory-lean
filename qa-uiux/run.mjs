@@ -346,7 +346,8 @@ for (const view of views) {
       const header = document.querySelector(".chilly-header");
       const controls = [".chilly-login-link", ".chilly-cart-link", ".chilly-theme-toggle",
         ".chilly-language-select", ".chilly-currency-select"].map(sel => vis(".chilly-header " + sel));
-      const rects = controls.flat().map(e => e.getBoundingClientRect());
+      const logo = document.querySelector(".chilly-header .chilly-logo");
+      const rects = [...controls.flat(), ...(logo ? [logo] : [])].map(e => e.getBoundingClientRect());
       const overlap = rects.some((a, i) => rects.some((b, j) => j > i
         && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1));
       return { visible: !!box && !box.hidden, text: box?.innerText || "", href: first?.getAttribute("href") || "",
@@ -357,11 +358,16 @@ for (const view of views) {
         controlCounts: controls.map(c => c.length), overlap,
         controlsIn: rects.every(r => r.left >= -1 && r.right <= innerWidth + 1 && r.height >= 44),
         headerText: header?.innerText || "",
+        bannedText: /Destinations|How it works|Help centre|Compatibility|Get eSIM/.test(header?.innerText || ""),
+        hamburgerLabel: [...document.querySelectorAll(".chilly-header button, .chilly-header a")]
+          .some(e => /open menu|close menu|menu/i.test(e.getAttribute("aria-label") || "")
+            && e.getBoundingClientRect().width > 0),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
     rec("header-126-no-menu", view.name, dd.overflow <= 1 && dd.lang && dd.cur
       && dd.navVisible === 0 && dd.hamburgerVisible === 0 && dd.getVisible === 0
+      && !dd.bannedText && !dd.hamburgerLabel
       && dd.controlCounts.every(n => n === 1) && !dd.overlap && dd.controlsIn
       && /Login/.test(dd.headerText) && /Cart/.test(dd.headerText),
       JSON.stringify(dd).slice(0,600));
@@ -400,10 +406,8 @@ for (const view of views) {
       && /Iniciar sesión/.test(l.text) && /Carrito/.test(l.text)
       && l.navVisible === false;
     rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
-      JSON.stringify({ lang1: { ...lang1, text: lang1.text.slice(0, 160),
-        textAfter: lang1.textAfter.slice(0, 160) },
-        lang2: { ...lang2, text: lang2.text.slice(0, 160),
-        textAfter: lang2.textAfter.slice(0, 160) } }).slice(0, 1000));
+      JSON.stringify({ lang1: { ...lang1, text: lang1.text.slice(0, 160) },
+        lang2: { ...lang2, text: lang2.text.slice(0, 160) } }).slice(0, 1000));
     const rtl = await page.evaluate(() => {
       const sel = document.querySelector(".chilly-language-select");
       sel.value = "ar"; sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1538,6 +1542,7 @@ for (const view of views) {
           nameH: nr ? Math.round(nr.height) : 0, metaH: mr ? Math.round(mr.height) : 0,
           cardH: Math.round(ar.height), cardW: Math.round(ar.width),
           wrap: name ? getComputedStyle(name).overflowWrap : "",
+          hyphens: name ? getComputedStyle(name).hyphens : "",
           breakMode: name ? getComputedStyle(name).wordBreak : "" };
       });
       let floatOverlap = false; const overlaps = [];
@@ -1562,7 +1567,8 @@ for (const view of views) {
     rec("dest-cards-126-phone-one-column", view.name,
       dest126.overflow <= 1 && !dest126.floatOverlap
       && dest126.rows.length >= 12
-      && dest126.rows.every(r => r.wrap !== "anywhere" && r.breakMode !== "break-all")
+      && dest126.rows.every(r => r.wrap === "normal" && r.breakMode === "normal"
+        && r.hyphens === "none" && r.nameH > 0 && r.nameH <= 56)
       && (view.width > 1024 ? dest126.cols === 3
         : view.width > 640 ? dest126.cols >= 2
         : (dest126.cols === 1

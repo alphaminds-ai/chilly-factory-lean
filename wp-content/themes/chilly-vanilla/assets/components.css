@@ -341,8 +341,8 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-language-select, .chilly-currency-select { width: 100%; max-width: none; min-height: 44px; }
   .chilly-dest-list { grid-template-columns: 1fr; gap: 12px; }
   .chilly-dest-list a { padding: 16px; gap: 12px; }
-  body:has(.chilly-dest-list) .chilly-ai-btn,
-  body:has(.chilly-dest-list) .chilly-chat-btn { display: none !important; }
+  body:has([data-all-destinations]) .chilly-ai-btn,
+  body:has([data-all-destinations]) .chilly-chat-btn { display: none !important; }
 }
 .chilly-login-wrap { order: 1; } .chilly-cart-link { order: 2; }
 .chilly-theme-toggle { order: 3; } .chilly-locale-controls { order: 4; }

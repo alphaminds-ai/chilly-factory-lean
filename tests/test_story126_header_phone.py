@@ -38,7 +38,7 @@ class Story126(unittest.TestCase):
                        "display: none !important",
                        ".chilly-dest-name { overflow-wrap: normal; word-break: normal;",
                        ".chilly-dest-list { grid-template-columns: 1fr;",
-                       "body:has(.chilly-dest-list) .chilly-ai-btn"):
+                       "body:has([data-all-destinations]) .chilly-ai-btn"):
             self.assertIn(needle, block)
         self.assertNotIn("drawer", LOCALE)
         self.assertNotIn("Destinos", LOCALE)

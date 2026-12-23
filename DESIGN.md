@@ -178,10 +178,12 @@ broken.
    no duplicate Cart, no crushed controls.
 6. Footer links appear once. Columns are even. No debug text anywhere.
 7. Ask Chilly and Help stack with a gap and never cover prices, plan names
-   or checkout actions in a way that blocks reading or tapping.
+   or checkout actions in a way that blocks reading or tapping. On the
+   phone all-destinations list they are hidden so they can never cover a
+   destination card; help stays in the footer and on other pages.
 8. Adaptive layout: mobile one plan column and one full-width destination
    column, one card after the other (Sohail, 2026-12-23); tablet two plan
-   columns, desktop two plan columns and four destination columns.
+   columns, desktop two plan columns and three destination columns (desktop approved by Sohail 2026-12-23; preserve it).
    Destination names never break inside a word. No horizontal overflow.
 9. Nothing product-related is hardcoded. Destinations, plans, prices, data,
    validity, speed, fair use, network, hotspot and activation derive from
