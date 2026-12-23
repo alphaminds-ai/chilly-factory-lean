@@ -2166,25 +2166,35 @@ function chilly_store_save(): void {
 	}
 	global $wpdb;
 	// Serialize saves per user so concurrent slugs cannot orphan claims.
-	$lock = 'chilly_store_lock_' . $user->ID;
-	$got  = $wpdb->query( $wpdb->prepare(
+	$lock       = 'chilly_store_lock_' . $user->ID;
+	$lock_value = time() . ':' . wp_generate_password( 16, false );
+	$got        = $wpdb->query( $wpdb->prepare(
 		"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
 		$lock,
-		(string) time()
+		$lock_value
 	) );
 	if ( 1 !== (int) $got ) {
-		$held_at = (int) get_option( $lock, 0 );
-		if ( $held_at > 0 && time() - $held_at < 30 ) {
+		$held    = (string) get_option( $lock, '' );
+		$held_at = (int) strtok( $held, ':' );
+		if ( '' === $held || ( $held_at > 0 && time() - $held_at < 30 ) ) {
 			wp_safe_redirect( $back . '?store=invalid' ); exit;
 		}
-		delete_option( $lock );
+		// Steal a stale lock only if it is still the exact row read.
+		$stolen = $wpdb->query( $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+			$lock,
+			$held
+		) );
+		if ( 1 !== (int) $stolen ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
+		wp_cache_delete( $lock, 'options' );
 		$got = $wpdb->query( $wpdb->prepare(
 			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
 			$lock,
-			(string) time()
+			$lock_value
 		) );
 		if ( 1 !== (int) $got ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
 	}
+	wp_cache_delete( $lock, 'options' );
 	try {
 		$old = chilly_store_of( $user->ID );
 		$claimed = $wpdb->query( $wpdb->prepare(
@@ -2192,6 +2202,8 @@ function chilly_store_save(): void {
 			'chilly_store_slug_' . $slug,
 			(string) $user->ID
 		) );
+		wp_cache_delete( 'chilly_store_slug_' . $slug, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
 		if ( chilly_store_owner_id( $slug ) !== $user->ID ) {
 			wp_safe_redirect( $back . '?store=slug' ); exit;
 		}
@@ -2207,12 +2219,23 @@ function chilly_store_save(): void {
 		if ( is_array( $held ) ) {
 			foreach ( $held as $option_name ) {
 				if ( 'chilly_store_slug_' . $slug !== $option_name ) {
-					delete_option( (string) $option_name );
+					$wpdb->query( $wpdb->prepare(
+						"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+						(string) $option_name,
+						(string) $user->ID
+					) );
+					wp_cache_delete( (string) $option_name, 'options' );
 				}
 			}
 		}
 	} finally {
-		delete_option( $lock );
+		// Release only the lock row this request created.
+		$wpdb->query( $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+			$lock,
+			$lock_value
+		) );
+		wp_cache_delete( $lock, 'options' );
 	}
 	wp_safe_redirect( $back . '?store=saved' ); exit;
 }
@@ -2297,6 +2320,7 @@ function chilly_store_shortcode(): string {
 				. wp_nonce_field( 'chilly_store_simulate', '_wpnonce', true, false )
 				. '<input type="hidden" name="action" value="chilly_store_simulate" />'
 				. '<input type="hidden" name="product_id" value="' . esc_attr( (string) $first['product_id'] ) . '" />'
+				. '<input type="hidden" name="sim_token" value="' . esc_attr( wp_generate_password( 32, false ) ) . '" />'
 				. '<button type="submit">Simulate dry-run order</button></form></div>';
 		}
 	}
@@ -2336,7 +2360,13 @@ function chilly_store_simulate(): void {
 	if ( chilly_store_owner_id( $store['slug'] ) !== $user->ID ) {
 		wp_safe_redirect( $back . '?store=slug' ); exit;
 	}
-	$key = 'store-sim-' . $user->ID . '-' . $store['slug'] . '-' . $product_id . '-' . gmdate( 'YmdH' );
+	$sim_token = isset( $_POST['sim_token'] ) ? sanitize_text_field( wp_unslash( $_POST['sim_token'] ) ) : '';
+	if ( 1 !== preg_match( '/^[A-Za-z0-9]{32}$/', $sim_token ) ) {
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
+	// Bound to this submission, never the clock: replay collides,
+	// a new intentional simulation renders a fresh token.
+	$key = 'store-sim-' . $user->ID . '-' . hash( 'sha256', $sim_token );
 	$wpdb->query( 'START TRANSACTION' );
 	$existing = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE idempotency_key = %s", $key ) );
 	if ( $existing > 0 ) {
