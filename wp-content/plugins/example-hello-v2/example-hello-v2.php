@@ -4419,10 +4419,13 @@ function chilly_ops_render(): void {
 	$ledger_table = $wpdb->prefix . 'chilly_ledger';
 	$wallet_table = $wpdb->prefix . 'chilly_wallets';
 	$ledger = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS entries, COALESCE(SUM(cents),0) AS total, COALESCE(SUM(CASE WHEN cents > 0 THEN cents ELSE 0 END),0) AS credits, COALESCE(SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END),0) AS debits, COUNT(DISTINCT user_id) AS users FROM %i", $ledger_table ), ARRAY_A );
+	$query_ok = is_array( $ledger ) && '' === (string) $wpdb->last_error;
 	$wallet = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS wallets, COALESCE(SUM(balance_cents),0) AS total FROM %i", $wallet_table ), ARRAY_A );
+	$query_ok = $query_ok && is_array( $wallet ) && '' === (string) $wpdb->last_error;
 	$mismatch = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM (SELECT user_id FROM %i UNION SELECT user_id FROM %i) u LEFT JOIN %i w ON w.user_id = u.user_id LEFT JOIN (SELECT user_id, SUM(cents) AS total FROM %i GROUP BY user_id) l ON l.user_id = u.user_id WHERE COALESCE(w.balance_cents, 0) <> COALESCE(l.total, 0)", $wallet_table, $ledger_table, $wallet_table, $ledger_table ) );
+	$query_ok = $query_ok && '' === (string) $wpdb->last_error;
 	$audit = $wpdb->get_results( $wpdb->prepare( "SELECT id, user_id, cents, kind FROM %i ORDER BY id DESC LIMIT 10", $ledger_table ), ARRAY_A );
-	$query_ok = is_array( $ledger ) && is_array( $wallet ) && is_array( $audit ) && '' === (string) $wpdb->last_error;
+	$query_ok = $query_ok && is_array( $audit ) && '' === (string) $wpdb->last_error;
 	$ledger_total = (int) ( $ledger['total'] ?? 0 );
 	$wallet_total = (int) ( $wallet['total'] ?? 0 );
 	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch, $query_ok );
