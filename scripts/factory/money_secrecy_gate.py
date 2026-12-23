@@ -164,7 +164,7 @@ def _strip_safe(stmt):
     # interpolation still exposes its variables as raw values.
     def _dq(m):
         seg = m.group(0)
-        if SENSITIVE_IDENT.search("[" + seg + "]"):
+        if "$" not in seg and SENSITIVE_IDENT.search("[" + seg + "]"):
             return seg
         exprs = re.findall(
             r"\$\{?\w+\}?(?:\[[^\]]*\]|->\w+)*", seg)
