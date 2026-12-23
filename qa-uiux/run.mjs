@@ -851,6 +851,8 @@ for (const view of views) {
     rec("coming-soon-absent", view.name, !/Great things are on the horizon|Something big is brewing/.test(parity.text) && parity.marker?.comingSoon === "off", JSON.stringify(parity.marker));
     rec("seo-meta", view.name, parity.desc.length > 20 && /noindex/.test(parity.robots), `desc=${parity.desc.slice(0,60)} robots=${parity.robots}`);
     if (view.width <= 1024) await go("/support/");
+    const chatClear134 = await page.evaluate(() => { const c=document.querySelector(".chilly-chat-btn")?.getBoundingClientRect(); const b=document.querySelector(".chilly-bottom-bar")?.getBoundingClientRect(); return !b || getComputedStyle(document.querySelector(".chilly-bottom-bar")).display==="none" || (c && c.bottom <= b.top); });
+    rec("chat-clear-134", view.name, chatClear134, `clear=${chatClear134}`);
     await page.click(".chilly-chat-btn");
     await page.fill(".chilly-chat-input", "refund please");
     await page.click(".chilly-chat-form button[type=submit]");
@@ -1715,7 +1717,7 @@ for (const view of views) {
         + "#chilly-language,#chilly-currency,.chilly-cart-link")]
         .map(e => e.getBoundingClientRect().height).filter(h => h > 0);
       out.tapMin = targets.length ? Math.min(...targets) : 0;
-      if (chatBtn && chatPanel && getComputedStyle(chatBtn).display === "none") {
+      if (chatBtn && chatPanel && getComputedStyle(chatBtn).display === "none" && window.innerWidth <= 1024 && document.body.classList.contains("home")) {
         out.chatEscape = true;
       } else if (chatBtn && chatPanel) {
         chatBtn.click();
