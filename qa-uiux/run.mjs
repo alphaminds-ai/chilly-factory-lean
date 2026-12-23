@@ -1267,6 +1267,13 @@ for (const view of views) {
     rec("service-banner-locked", view.name,
       adminLocked(serviceBanner, ["data-service-banner-admin", "banner_text", "Show the banner"]),
       `status=${serviceBanner.status} location=${serviceBanner.location.slice(0, 120)} bytes=${serviceBanner.body.length}`);
+    // STORY 154: Chilly Ops admin page is locked for anonymous
+    // visitors (Story 77 fetch pattern): redirect to same-origin
+    // /wp-login.php only, no ops marker or ledger line in body.
+    const chillyOps = await adminLockedFetch("/wp-admin/admin.php?page=chilly-ops");
+    rec("chilly-ops-locked", view.name,
+      adminLocked(chillyOps, ["data-chilly-ops", "Ledger reconciliation", "Supplier balance", "Zero-total approvals"]),
+      `status=${chillyOps.status} location=${chillyOps.location.slice(0, 120)} bytes=${chillyOps.body.length}`);
     r = await go("/");
     const banner0 = await page.evaluate(() => {
       const b = document.querySelector("[data-service-banner]");
