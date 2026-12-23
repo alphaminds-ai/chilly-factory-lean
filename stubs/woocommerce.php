@@ -28,3 +28,14 @@ function wc_get_product( int $id ): WC_Product|false { return false; }
 
 function is_cart(): bool {}
 function is_checkout(): bool {}
+
+/** Story 141: PayRam connector order API surface. */
+class WC_Order {
+	public function get_id(): int { return 0; }
+	public function get_meta( string $key ): mixed { return ''; }
+	public function update_meta_data( string $key, mixed $value ): void {}
+	public function add_order_note( string $note ): int { return 0; }
+	public function payment_complete( string $transaction_id = '' ): bool { return false; }
+	public function save(): int { return 0; }
+}
+function wc_get_order( int $id ): WC_Order|false { return false; }
