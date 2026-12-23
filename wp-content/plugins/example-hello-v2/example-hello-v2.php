@@ -1733,15 +1733,20 @@ function chilly_private_cache_headers(): void {
 function chilly_staging_cache_headers(): void {
 	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
 	// Fail closed first: every response starts explicit no-store.
-	// A guest public candidate may upgrade at shutdown only after
-	// the whole body rendered with no cookie or nocache veto.
+	// A guest public candidate may upgrade only after the whole
+	// head rendered with no cookie or nocache veto.
 	chilly_private_cache_headers();
+	// Chunk size 0 for every template response: default chunk
+	// flush would send headers before the shutdown re-assert on
+	// large pages (DEF-089, DEF-094).
+	ob_start( null, 0 );
 	if ( chilly_public_cache_allowed() ) {
 		$GLOBALS['chilly_public_cache_candidate'] = true;
 		header( 'X-Chilly-Cache: candidate' );
-		// Chunk size 0: default chunk flush would send headers
-		// before the shutdown decision on large pages (DEF-089).
-		ob_start( null, 0 );
+	} else {
+		// Story 148: tell LiteSpeed Cache plugin itself, so its
+		// late public header never stores a private page.
+		do_action( 'litespeed_control_set_nocache', 'chilly private' );
 	}
 }
 add_action( 'template_redirect', 'chilly_staging_cache_headers', 0 );
@@ -1754,10 +1759,13 @@ function chilly_public_cache_final_headers(): void {
 		headers_list(), chilly_public_cache_allowed(), http_response_code(),
 		defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE );
 	if ( $veto ) {
+		$GLOBALS['chilly_public_cache_final'] = 'private';
 		header( 'X-Chilly-Cache: veto' );
 		chilly_private_cache_headers();
+		do_action( 'litespeed_control_set_nocache', 'chilly veto' );
 		return;
 	}
+	$GLOBALS['chilly_public_cache_final'] = 'public';
 	header_remove( 'Pragma' );
 	header( 'Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600' );
 	header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
@@ -1765,6 +1773,26 @@ function chilly_public_cache_final_headers(): void {
 	header( 'X-Chilly-Cache: public' );
 }
 add_action( 'wp_head', 'chilly_public_cache_final_headers', 999 );
+/**
+ * Story 148 (DEF-094): shutdown re-assert, last word on headers.
+ * LiteSpeed Cache plugin emits its own public cache-control late;
+ * without this it can override our no-cache instruction and store
+ * guest copies of private pages. Public only when the wp_head
+ * decision already said public; everything else private.
+ */
+function chilly_cache_shutdown_headers(): void {
+	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
+	if ( 'public' === ( $GLOBALS['chilly_public_cache_final'] ?? '' ) ) {
+		header_remove( 'Pragma' );
+		header( 'Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600' );
+		header( 'X-LiteSpeed-Cache-Control: public,max-age=300' );
+		header( 'X-Chilly-Cache: public' );
+		return;
+	}
+	chilly_private_cache_headers();
+	do_action( 'litespeed_control_set_nocache', 'chilly shutdown' );
+}
+add_action( 'shutdown', 'chilly_cache_shutdown_headers', PHP_INT_MAX );
 /** Purge guest public cache after content-changing events. */
 function chilly_public_cache_purge(): void {
 	if ( chilly_catalogue_host_ok() && ! headers_sent() ) {

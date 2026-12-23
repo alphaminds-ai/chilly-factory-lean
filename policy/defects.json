@@ -665,6 +665,16 @@
    "clause": "product public hit no Set-Cookie proven, missing link fails",
    "test": "tests/test_story146_cache_probe_product.py",
    "marker": "qa cache-141-public-private"
+  },
+  {
+   "id": "DEF-094",
+   "evidence": "QA 51380201200 600/601 pass, cache-141-public-private only fail; login/wallet/wp-login private headers but LiteSpeed hit, cookie/auth/query home guest public hit; Sohail approved LiteSpeed repair test2 only 2026-12-23 20:34 Asia/Dubai",
+   "fix": "Story 148 server guard block in test2 .htaccess via token-gated deploy-ensure, shutdown header re-assert, litespeed_control_set_nocache, deploy purge clears stored private copies",
+   "regression": "qa-uiux cache-141-public-private; smoke cache-141",
+   "name": "LiteSpeed served stored guest copy to private, cookie, query and authorization requests",
+   "clause": "private paths, non-GET, query, cookie and authorization never LiteSpeed hit and no-store; guest public home destinations shop category product public hit",
+   "test": "tests/test_story148_litespeed_private_guard.py",
+   "marker": "qa cache-141-public-private smoke cache-141"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

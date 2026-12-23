@@ -502,7 +502,22 @@ function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?str
 	}
 	chilly_factory_dashboard_page( true );
 	$state = chilly_factory_dashboard_page_state()[0];
-	return array( 'status' => 'ready' === $state ? 200 : 409, 'state' => $state );
+	if ( 'ready' !== $state ) {
+		return array( 'status' => 409, 'state' => $state );
+	}
+	// Story 148 (DEF-094): install the LiteSpeed private guard
+	// into test2 .htaccess (existing rules preserved), then the
+	// hook purges every stored copy, private-named included.
+	$guard_ok = function_exists( 'chilly_cache_guard_install' )
+		&& defined( 'ABSPATH' )
+		&& chilly_cache_guard_install(
+			ABSPATH . '.htaccess',
+			dirname( __DIR__ ) . '/data/htaccess-backup.txt'
+		);
+	if ( ! $guard_ok ) {
+		return array( 'status' => 500, 'state' => 'cache-guard-failed' );
+	}
+	return array( 'status' => 200, 'state' => 'ready' );
 }
 
 /** Story 58 hook: state-only JSON, no pipeline data, never cached. */
