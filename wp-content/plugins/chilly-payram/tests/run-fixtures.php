@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/PayRamCore.php';
 
+use ChillyPayRam\PayRamHttp;
 use ChillyPayRam\PayRamInvoice;
 use ChillyPayRam\PayRamLedgerOnce;
 use ChillyPayRam\PayRamState;
@@ -41,10 +42,12 @@ $good = array(
 	'event_id'     => 'evt-1',
 	'reference'    => 'chilly-order-42',
 	'amount_cents' => 1400,
+	'currency'     => 'USD',
+	'token'        => 'USDC',
 	'network'      => 'base',
 	'paid_at'      => $now,
 );
-$check( 'exact credits', PayRamState::Credited === PayRamWebhook::classify( $invoice, $good ) );
+$check( 'exact credits', PayRamState::Credited === PayRamWebhook::classify( $invoice, $good, $now ) );
 
 $bad = array(
 	'underpaid'       => array_merge( $good, array( 'amount_cents' => 1399 ) ),
@@ -58,8 +61,23 @@ $bad = array(
 	'missing_fields'  => array( 'event_id' => 'evt-2' ),
 );
 foreach ( $bad as $name => $event ) {
-	$check( 'bad fixture ' . $name, PayRamState::Credited !== PayRamWebhook::classify( $invoice, $event ) );
+	$check( 'bad fixture ' . $name, PayRamState::Credited !== PayRamWebhook::classify( $invoice, $event, $now ) );
 }
+
+$check( 'wrong token review', PayRamState::ReviewWrongToken === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'token' => 'USDT' ) ), $now ) );
+$check( 'wrong currency review', PayRamState::ReviewWrongCurrency === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'currency' => 'EUR' ) ), $now ) );
+$check( 'missing token malformed', PayRamState::RejectedMalformed === PayRamWebhook::classify( $invoice, array_diff_key( $good, array( 'token' => 1 ) ), $now ) );
+$check( 'future paid_at review', PayRamState::ReviewFuturePaidAt === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'paid_at' => $now + 301, 'event_id' => 'evt-future' ) ), $now ) );
+$check( 'zero amount review not malformed', PayRamState::ReviewUnderpaid === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'amount_cents' => 0 ) ), $now ) );
+$check( 'negative amount review not malformed', PayRamState::ReviewUnderpaid === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'amount_cents' => -5 ) ), $now ) );
+$check( 'oversized event id malformed', PayRamState::RejectedMalformed === PayRamWebhook::classify( $invoice, array_merge( $good, array( 'event_id' => str_repeat( 'a', 129 ) ) ), $now ) );
+$check( 'https api base ok', PayRamHttp::isValidApiBase( 'https://payram.example' ) );
+$check( 'http api base refused', ! PayRamHttp::isValidApiBase( 'http://payram.example' ) );
+$check( 'http localhost testnet ok', PayRamHttp::isValidApiBase( 'http://localhost:8080' ) );
+$check( 'http lookalike localhost refused', ! PayRamHttp::isValidApiBase( 'http://localhost.example.com' ) );
+$check( 'credentialed api base refused', ! PayRamHttp::isValidApiBase( 'https://user:pass@payram.example' ) );
+$check( '2xx success', PayRamHttp::isSuccessStatus( 200 ) && PayRamHttp::isSuccessStatus( 204 ) );
+$check( 'non-2xx never success', ! PayRamHttp::isSuccessStatus( 401 ) && ! PayRamHttp::isSuccessStatus( 500 ) && ! PayRamHttp::isSuccessStatus( 302 ) );
 
 $body = (string) json_encode( $good );
 $sig  = hash_hmac( 'sha256', $now . '.' . $body, $fixtureValue );
@@ -72,13 +90,26 @@ $check( 'tampered body rejected', ! PayRamWebhook::verifySignature( $body . ' ',
 $check( 'garbage signature rejected', ! PayRamWebhook::verifySignature( $body, 'not-hex', $fixtureValue, $now, $now ) );
 
 $ledger = new PayRamLedgerOnce();
-$check( 'first credit', PayRamState::Credited === $ledger->apply( 'evt-1', PayRamState::Credited, 1400 ) );
-$check( 'replay duplicate', PayRamState::Duplicate === $ledger->apply( 'evt-1', PayRamState::Credited, 1400 ) );
+$check( 'first credit', PayRamState::Credited === $ledger->apply( 'evt-1', PayRamState::Credited, 1400, 'chilly-order-42' ) );
+$check( 'replay duplicate', PayRamState::Duplicate === $ledger->apply( 'evt-1', PayRamState::Credited, 1400, 'chilly-order-42' ) );
+$check( 'distinct event same order duplicate', PayRamState::Duplicate === $ledger->apply( 'evt-1b', PayRamState::Credited, 1400, 'chilly-order-42' ) );
 $check( 'credited once only', 1400 === $ledger->creditedCents() );
 $check(
 	'review never credits',
-	PayRamState::ReviewUnderpaid === $ledger->apply( 'evt-3', PayRamState::ReviewUnderpaid, 10 )
+	PayRamState::ReviewUnderpaid === $ledger->apply( 'evt-3', PayRamState::ReviewUnderpaid, 10, 'chilly-order-43' )
 		&& 1400 === $ledger->creditedCents()
 );
+$check( 'review then corrected exact credits', PayRamState::Credited === $ledger->apply( 'evt-3', PayRamState::Credited, 1400, 'chilly-order-43' ) );
+
+$crash = new PayRamLedgerOnce();
+$check( 'claim before crash', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
+$check( 'distinct event during claim duplicate', PayRamState::Duplicate === $crash->claim( 'evt-d', 'chilly-order-44', PayRamState::Credited ) );
+$check( 'crash-after-claim retry resumes', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
+$check( 'resume completes once', $crash->complete( 'evt-c', 'chilly-order-44', 1400 ) && 1400 === $crash->creditedCents() );
+$check( 'completed replay duplicate', PayRamState::Duplicate === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
+
+$retry = new PayRamLedgerOnce();
+$check( 'malformed not recorded', PayRamState::RejectedMalformed === $retry->claim( 'evt-m', 'chilly-order-45', PayRamState::RejectedMalformed ) );
+$check( 'malformed then corrected credits', PayRamState::Credited === $retry->apply( 'evt-m', PayRamState::Credited, 1400, 'chilly-order-45' ) );
 
 exit( 0 === $fail ? 0 : 1 );
