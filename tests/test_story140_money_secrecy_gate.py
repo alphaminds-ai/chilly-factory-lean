@@ -88,10 +88,27 @@ BYPASS = {
   "<?php wp_send_json(get_post_meta($id));"),
  "bare-return": ("wp-content/plugins/x/rest.php",
   "<?php return $supplier_response;"),
+ "whole-current-user": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json($current_user);"),
+ "whole-plan-data": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json($plan_data);"),
+ "whole-alias": ("wp-content/plugins/x/rest.php",
+  "<?php $v = $plan; wp_send_json($v);"),
+ "keyless-meta-expr": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(get_post_meta($post->ID));"),
+ "keyless-meta-assign": ("wp-content/plugins/x/rest.php",
+  "<?php $v = get_user_meta(get_current_user_id()); wp_send_json($v);"),
  "outbound-http": ("wp-content/plugins/x/a.php",
   "<?php wp_remote_post($url, array('body' => $supplier_cost));"),
 }
 SAFE_VAR = {
+ "safe-field": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(array('name' => $plan['name'],"
+  " 'price' => $plan['retail_price'], 'id' => $user->ID));"),
+ "keyed-meta": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(array('n' => get_post_meta($id, 'name', true)));"),
+ "safe-method": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(array('id' => $order->get_id()));"),
  "boolean-var": ("wp-content/plugins/x/s.php",
   "<?php $has = '' !== $api_key; echo $has ? 'set' : 'unset';"),
  "hash-var": ("wp-content/plugins/x/s.php",
@@ -120,6 +137,15 @@ class Story140(unittest.TestCase):
                  "<?php $v = $plan['wholesale_cost'];",
                  "wp-content/plugins/x/rest.php":
                  "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+    def test_cross_file_two_hop_any_order(self):
+        files = {"wp-content/plugins/x/rest.php":
+                 "<?php wp_send_json(array('p' => $w));",
+                 "wp-content/plugins/x/y-mid.php": "<?php $w = $v;",
+                 "wp-content/plugins/x/z-source.php":
+                 "<?php $v = $plan['wholesale_cost'];"}
         ok, _, _, hits = gate.check(list(files), files,
                                     labels=("policy-approved",))
         self.assertFalse(ok); self.assertTrue(hits)

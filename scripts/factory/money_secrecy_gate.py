@@ -145,8 +145,10 @@ SAFE_CMP = re.compile(
     r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
     r"|\$\w+\s*===\s*'')")
 WHOLE_PAYLOAD = re.compile(
-    r"\$(?:supplier\w*|provider\w*|plan|order|user|customer|product)s?\b"
-    r"|get_(?:post|user|order)_meta\s*\(\s*\$?\w*\s*\)", re.I)
+    r"\$\w*(?:supplier|provider|plan|order|user|customer|product)\w*"
+    r"(?!\s*(?:\[|->|\.))\b"
+    r"|get_(?:post|user|order)_meta\s*\((?:[^()]|\([^()]*\))*\)"
+    ", re.I)
 DYNAMIC = re.compile(
     r"(?:\$\w+\s*\(|call_user_func|base64_decode\s*\([^)]*['\"]"
     r"|['\"]\w+['\"]\s*\.\s*['\"]\w+['\"]\s*=>)", re.I)
@@ -224,6 +226,7 @@ def scan_text(path, text, added_lines=None, initial_taint=None):
             target, rhs = m.group(1), m.group(2)
             rhs_clean = _strip_safe(rhs)
             if SENSITIVE_IDENT.search(rhs_clean) or \
+                    WHOLE_PAYLOAD.search(rhs_clean) or \
                     any(v in tainted for v in VAR.findall(rhs_clean)):
                 tainted[target] = (start, "tainted")
             elif target in tainted:
@@ -248,6 +251,44 @@ def scan_text(path, text, added_lines=None, initial_taint=None):
     return hits
 
 
+
+def _cross_file_seed(files):
+    """Fixpoint taint seed across changed files, any file order."""
+    seed = {}
+    texts = [t for pth, t in files.items()
+             if not pth.startswith(("tests/", "stories/"))]
+    for text in texts:
+        for v in VAR.findall(text):
+            if SENSITIVE_IDENT.search(v):
+                seed[v] = (1, "tainted")
+    changed = True
+    while changed:
+        changed = False
+        for text in texts:
+            for line in text.splitlines():
+                flat = line.strip()
+                targets, rhs = [], ""
+                m = ASSIGN.search(flat)
+                cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*\.?=\s*(.+)", flat)
+                li = re.search(r"list\s*\(([^)]*)\)\s*=\s*(.+)", flat)
+                fe = re.search(r"foreach\s*\(\s*(\$\w+)[^)]*?as\s+"
+                               r"(?:\$\w+\s*=>\s*)?(\$\w+)", flat)
+                if fe:
+                    targets, rhs = [fe.group(2)], fe.group(1)
+                elif li:
+                    targets, rhs = VAR.findall(li.group(1)), li.group(2)
+                elif cm:
+                    targets, rhs = [cm.group(1)], cm.group(2)
+                elif m:
+                    targets, rhs = [m.group(1)], m.group(2)
+                if targets and (SENSITIVE_IDENT.search(_strip_safe(rhs)) or
+                                WHOLE_PAYLOAD.search(_strip_safe(rhs)) or
+                                any(v in seed for v in VAR.findall(rhs))):
+                    for t in targets:
+                        if t not in seed:
+                            seed[t] = (1, "tainted"); changed = True
+    return seed
+
 def check(paths, files, labels=(), added=None):
     """files: {path: text}. added: {path: set(line numbers)} or None.
 
@@ -258,18 +299,7 @@ def check(paths, files, labels=(), added=None):
     diff_text = "\n".join(files.values())
     tier, reasons = classify(paths, diff_text)
     hits = []
-    seed = {}
-    for path, text in files.items():
-        if path.startswith(("tests/", "stories/")):
-            continue
-        for v in VAR.findall(text):
-            if SENSITIVE_IDENT.search(v):
-                seed[v] = (1, "tainted")
-        for line in text.splitlines():
-            m = ASSIGN.search(line.replace("\n", " "))
-            if m and (SENSITIVE_IDENT.search(_strip_safe(m.group(2))) or
-                      any(v in seed for v in VAR.findall(m.group(2)))):
-                seed[m.group(1)] = (1, "tainted")
+    seed = _cross_file_seed(files)
     for path, text in files.items():
         if path.startswith(("tests/", "stories/")):
             continue  # fixtures/contracts name the fields, they do not leak
@@ -345,11 +375,13 @@ def main(argv=None):
         # Label rule does not apply after merge; leaks still fail.
         tier, reasons = classify(names, "\n".join(files.values()))
         hits = []
+        seed = _cross_file_seed(files)
         for path, text in files.items():
             if path.startswith(("tests/", "stories/")):
                 continue
             hits.extend(scan_text(path, text,
-                                  None if a.full_tree else added.get(path)))
+                                  None if a.full_tree else added.get(path),
+                                  initial_taint=seed))
         ok = not hits
     else:
         ok, tier, reasons, hits = check(names, files, labels, added)
