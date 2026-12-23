@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/PayRamCore.php';
 
+use ChillyPayRam\PayRamEventInsert;
 use ChillyPayRam\PayRamHttp;
 use ChillyPayRam\PayRamInvoice;
 use ChillyPayRam\PayRamLedgerOnce;
@@ -101,15 +102,77 @@ $check(
 );
 $check( 'review then corrected exact credits', PayRamState::Credited === $ledger->apply( 'evt-3', PayRamState::Credited, 1400, 'chilly-order-43' ) );
 
+// Concurrent same-event deliveries: only the paying winner pays.
+$race = new PayRamLedgerOnce();
+$check( 'first delivery wins paying gate', PayRamState::Credited === $race->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now ) );
+$check( 'concurrent same-event loser retries, never pays', PayRamState::ErrorRetry === $race->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now ) );
+$check( 'distinct event during paying duplicate', PayRamState::Duplicate === $race->claim( 'evt-d', 'chilly-order-44', PayRamState::Credited, $now ) );
+$check( 'paying winner completes once', $race->complete( 'evt-c', 'chilly-order-44', 1400 ) && 1400 === $race->creditedCents() );
+$check( 'completed replay duplicate', PayRamState::Duplicate === $race->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now ) );
+
+// Crash during payment: fresh paying blocks, stale paying reclaims.
 $crash = new PayRamLedgerOnce();
-$check( 'claim before crash', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
-$check( 'distinct event during claim duplicate', PayRamState::Duplicate === $crash->claim( 'evt-d', 'chilly-order-44', PayRamState::Credited ) );
-$check( 'crash-after-claim retry resumes', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
-$check( 'resume completes once', $crash->complete( 'evt-c', 'chilly-order-44', 1400 ) && 1400 === $crash->creditedCents() );
-$check( 'completed replay duplicate', PayRamState::Duplicate === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited ) );
+$check( 'claim before crash', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now ) );
+$check( 'fresh paying retry waits', PayRamState::ErrorRetry === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now + 120 ) );
+$check( 'stale paying reclaim resumes', PayRamState::Credited === $crash->claim( 'evt-c', 'chilly-order-44', PayRamState::Credited, $now + 121 ) );
+$check( 'reclaimed winner completes once', $crash->complete( 'evt-c', 'chilly-order-44', 1400 ) && 1400 === $crash->creditedCents() );
+
+// Clean failure releases paying -> claimed; complete needs paying.
+$release = new PayRamLedgerOnce();
+$check( 'release fixture claim', PayRamState::Credited === $release->claim( 'evt-r', 'chilly-order-46', PayRamState::Credited, $now ) );
+$check( 'winner releases after failure', $release->release( 'evt-r', 'chilly-order-46' ) );
+$check( 'claimed cannot complete, only paying', ! $release->complete( 'evt-r', 'chilly-order-46', 1400 ) && 0 === $release->creditedCents() );
+$check( 'released claim resumes immediately', PayRamState::Credited === $release->claim( 'evt-r', 'chilly-order-46', PayRamState::Credited, $now ) );
+$check( 'resumed winner completes', $release->complete( 'evt-r', 'chilly-order-46', 1400 ) );
 
 $retry = new PayRamLedgerOnce();
 $check( 'malformed not recorded', PayRamState::RejectedMalformed === $retry->claim( 'evt-m', 'chilly-order-45', PayRamState::RejectedMalformed ) );
 $check( 'malformed then corrected credits', PayRamState::Credited === $retry->apply( 'evt-m', PayRamState::Credited, 1400, 'chilly-order-45' ) );
+
+// Repair round 2, defect 1: null claim omitted, never ''.
+$reviewInsert = PayRamEventInsert::build( 'evt-x1', 'chilly-order-42', 'review_underpaid', 10, null, '2027-01-15 00:00:00' );
+$check( 'null claim_reference omitted from insert', ! array_key_exists( 'claim_reference', $reviewInsert['data'] ) );
+$check( 'insert formats match data count', count( $reviewInsert['data'] ) === count( $reviewInsert['formats'] ) );
+$claimInsert = PayRamEventInsert::build( 'evt-x2', 'chilly-order-42', 'claimed', 1400, 'chilly-order-42', '2027-01-15 00:00:00' );
+$check( 'exact claim sets claim_reference', 'chilly-order-42' === ( $claimInsert['data']['claim_reference'] ?? null ) );
+// WP-integration-style fixture: simulate $wpdb %s formatting (null
+// becomes '') plus the unique claim_reference key, proving two
+// review/proof rows insert with the omitted-column payload and
+// would collide with the old null-with-%s payload.
+$fakeInsert = static function ( array $rows, array $insert ): ?array {
+	$row = $insert['data'];
+	$row['claim_reference'] = $row['claim_reference'] ?? null; // DB NULL default.
+	foreach ( $rows as $existing ) {
+		if ( $existing['event_id'] === $row['event_id'] ) {
+			return null;
+		}
+		if ( null !== $row['claim_reference'] && $existing['claim_reference'] === $row['claim_reference'] ) {
+			return null; // Unique key; NULLs never collide.
+		}
+	}
+	$rows[] = $row;
+	return $rows;
+};
+$rows = $fakeInsert( array(), $reviewInsert );
+$rows = null === $rows ? null : $fakeInsert( $rows, PayRamEventInsert::build( 'evt-x3', 'chilly-order-43', 'dry_run_proof', 1400, null, '2027-01-15 00:00:00' ) );
+$check( 'two null-claim rows both insert', null !== $rows && 2 === count( $rows ) );
+$oldStyle = array(
+	'data'    => array( 'event_id' => 'evt-old', 'claim_reference' => '' ),
+	'formats' => array( '%s', '%s' ),
+);
+$poisoned = $fakeInsert( array( array( 'event_id' => 'evt-first', 'claim_reference' => '' ) ), $oldStyle );
+$check( 'empty-string claim would collide (old bug)', null === $poisoned );
+
+// Repair round 2, defect 3: invoice amount vs order total due.
+$check( 'order total exact match', $invoice->matchesOrderTotal( '14.00' ) );
+$check( 'order total integer string match', $invoice->matchesOrderTotal( '14' ) && 1400 === PayRamInvoice::centsFromDecimalString( '14' ) );
+$check( 'order total one decimal', 1450 === PayRamInvoice::centsFromDecimalString( '14.5' ) );
+$check( 'order total trailing zeros', 1450 === PayRamInvoice::centsFromDecimalString( '14.500' ) && 1400 === PayRamInvoice::centsFromDecimalString( '14.000' ) );
+$check( 'mismatched order total never matches', ! $invoice->matchesOrderTotal( '15.00' ) && ! $invoice->matchesOrderTotal( '13.99' ) );
+$check( 'sub-cent total rejected, not rounded', null === PayRamInvoice::centsFromDecimalString( '14.005' ) );
+$check( 'negative total rejected', null === PayRamInvoice::centsFromDecimalString( '-14.00' ) );
+$check( 'comma total rejected', null === PayRamInvoice::centsFromDecimalString( '1,400.00' ) );
+$check( 'empty total rejected', null === PayRamInvoice::centsFromDecimalString( '' ) );
+$check( 'amount mismatch is review state', PayRamState::ReviewAmountMismatch->isReview() );
 
 exit( 0 === $fail ? 0 : 1 );
