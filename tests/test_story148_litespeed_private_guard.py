@@ -12,7 +12,7 @@ class Story148(unittest.TestCase):
         for marker in ["# BEGIN Chilly Cache Guard", "<IfModule LiteSpeed>",
                        "login|wallet|partner|affiliate|cart|checkout|my-account",
                        "factory-dashboard|wp-admin|wp-json|wp-login",
-                       "index\\.php/", "[NC]",
+                       "index\\.php/", ",NC]",
                        "RewriteCond %{REQUEST_METHOD} !^GET$",
                        "RewriteCond %{QUERY_STRING} .",
                        "RewriteCond %{HTTP_COOKIE} .",
