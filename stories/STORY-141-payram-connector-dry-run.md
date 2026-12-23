@@ -73,6 +73,29 @@ checkout stays guarded, Pay button disabled, nothing here changes it.
   later story. Dry-run exact events SHALL record a dry-run proof
   row tied to the event, holding no claim on the reference.
 
+- Repair round 2 (re-review FAIL on e816f4c): a review or proof
+  row SHALL omit claim_reference from the insert so it stores SQL
+  NULL (never an empty string), and the column SHALL be
+  NULL DEFAULT NULL, so later review/proof rows are not rejected
+  by the unique key.
+- Concurrent deliveries of the same event SHALL pass an atomic
+  claimed-to-paying transition: only the paying winner may call
+  payment_complete, the loser SHALL get a retryable error while
+  paying is fresh, a paying row stale beyond 120 seconds SHALL
+  be reclaimable by one retry, a clean failure SHALL release
+  paying back to claimed, and credited SHALL be marked only
+  from the paying state.
+- Before any credit or dry-run proof, the invoice amount SHALL
+  equal the WooCommerce order total due in integer cents parsed
+  from the total string without float math; a mismatch or an
+  unrepresentable total SHALL enter review_amount_mismatch and
+  SHALL never pay the order.
+- A webhook arriving while the connector is disabled SHALL fail
+  closed with 503 and no database write or order note; dry-run
+  proof SHALL require enabled and dry-run on, and a
+  half-configured live mode SHALL return a retryable error and
+  write nothing.
+
 ## Forbidden
 Real payment, live PayRam calls, live deploy, supplier order,
 secret values anywhere in the repo, weakening any gate, touching
