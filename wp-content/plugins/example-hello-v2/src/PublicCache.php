@@ -60,7 +60,7 @@ function chilly_cache_guard_block(): string {
 		'# BEGIN Chilly Cache Guard',
 		'<IfModule LiteSpeed>',
 		'RewriteEngine On',
-		'RewriteRule ^(login|wallet|partner|affiliate|cart|checkout|my-account|factory-dashboard|wp-admin|wp-json|wp-login\.php)(/|$) - ' . $env,
+		'RewriteRule ^(index\.php/)?(login|wallet|partner|affiliate|cart|checkout|my-account|factory-dashboard|wp-admin|wp-json|wp-login\.php)(/|$) - ' . $env . ' [NC]',
 		'RewriteCond %{REQUEST_METHOD} !^GET$',
 		'RewriteRule .* - ' . $env,
 		'RewriteCond %{QUERY_STRING} .',
@@ -80,14 +80,21 @@ function chilly_cache_guard_block(): string {
  * Any previous guard block is removed first, so install is
  * idempotent; all other content is preserved byte for byte.
  */
-function chilly_cache_guard_merge( string $existing ): string {
+function chilly_cache_guard_merge( string $existing ): ?string {
 	$stripped = preg_replace(
-		'/\A# BEGIN Chilly Cache Guard\n.*?# END Chilly Cache Guard\n/s',
+		'/# BEGIN Chilly Cache Guard\n.*?# END Chilly Cache Guard\n/s',
 		'',
 		$existing
 	);
-	if ( ! is_string( $stripped ) ) { return $existing; }
-	return chilly_cache_guard_block() . $stripped;
+	if ( ! is_string( $stripped ) ) { return null; }
+	// Insert after the LiteSpeed block, before WordPress rules, so
+	// the guard cache-control env is set last; prepend otherwise.
+	$pos = strpos( $stripped, "# BEGIN WordPress" );
+	if ( false === $pos ) {
+		return chilly_cache_guard_block() . $stripped;
+	}
+	return substr( $stripped, 0, $pos ) . chilly_cache_guard_block()
+		. substr( $stripped, $pos );
 }
 
 /**
@@ -98,24 +105,42 @@ function chilly_cache_guard_merge( string $existing ): string {
  * (deny-all) when $backup_path is given and content changes.
  */
 function chilly_cache_guard_install( string $htaccess_path, ?string $backup_path = null ): bool {
-	if ( ! is_file( $htaccess_path ) || ! is_writable( $htaccess_path ) ) {
+	if ( is_link( $htaccess_path ) || ! is_file( $htaccess_path )
+		|| ! is_writable( $htaccess_path ) ) {
 		return false;
 	}
-	$existing = file_get_contents( $htaccess_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local server config, not a remote URL.
-	if ( ! is_string( $existing ) ) { return false; }
-	$merged = chilly_cache_guard_merge( $existing );
-	if ( $merged === $existing ) { return true; }
-	if ( null !== $backup_path
-		&& false === file_put_contents( $backup_path, $existing, LOCK_EX ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- atomic local config write.
+	$lock_path = ( null !== $backup_path ? dirname( $backup_path ) : dirname( $htaccess_path ) )
+		. '/chilly-cache-guard.lock';
+	$lock = fopen( $lock_path, 'c' );
+	if ( false === $lock || ! flock( $lock, LOCK_EX ) ) {
+		if ( false !== $lock ) { fclose( $lock ); }
 		return false;
 	}
-	$tmp = $htaccess_path . '.chilly-tmp';
-	if ( false === file_put_contents( $tmp, $merged, LOCK_EX ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- atomic local config write.
-		return false;
+	try {
+		$existing = file_get_contents( $htaccess_path );
+		if ( ! is_string( $existing ) ) { return false; }
+		$merged = chilly_cache_guard_merge( $existing );
+		if ( null === $merged ) { return false; }
+		if ( $merged === $existing ) { return true; }
+		if ( null !== $backup_path && ( is_link( $backup_path )
+			|| false === file_put_contents( $backup_path, $existing, LOCK_EX ) ) ) {
+			return false;
+		}
+		$tmp = $htaccess_path . '.chilly-tmp';
+		if ( is_link( $tmp ) || file_exists( $tmp ) ) { return false; }
+		if ( false === file_put_contents( $tmp, $merged, LOCK_EX ) ) {
+			if ( file_exists( $tmp ) && ! is_link( $tmp ) ) { unlink( $tmp ); }
+			return false;
+		}
+		$perms = fileperms( $htaccess_path );
+		if ( false !== $perms ) { chmod( $tmp, $perms & 0777 ); }
+		if ( ! rename( $tmp, $htaccess_path ) ) {
+			if ( file_exists( $tmp ) && ! is_link( $tmp ) ) { unlink( $tmp ); }
+			return false;
+		}
+		return true;
+	} finally {
+		flock( $lock, LOCK_UN );
+		fclose( $lock );
 	}
-	if ( ! rename( $tmp, $htaccess_path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- atomic local config replace.
-		unlink( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- temp cleanup.
-		return false;
-	}
-	return true;
 }

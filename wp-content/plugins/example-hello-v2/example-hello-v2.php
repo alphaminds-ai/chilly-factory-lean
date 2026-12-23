@@ -1782,7 +1782,14 @@ add_action( 'wp_head', 'chilly_public_cache_final_headers', 999 );
  */
 function chilly_cache_shutdown_headers(): void {
 	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
-	if ( 'public' === ( $GLOBALS['chilly_public_cache_final'] ?? '' ) ) {
+	// Re-run the veto: a Set-Cookie, private header, status
+	// change or DONOTCACHEPAGE after wp_head must stay private.
+	$still_public = 'public' === ( $GLOBALS['chilly_public_cache_final'] ?? '' )
+		&& ! chilly_public_cache_veto(
+			headers_list(), chilly_public_cache_allowed(),
+			http_response_code(),
+			defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE );
+	if ( $still_public ) {
 		header_remove( 'Pragma' );
 		header( 'Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600' );
 		header( 'X-LiteSpeed-Cache-Control: public,max-age=300' );
@@ -1792,7 +1799,9 @@ function chilly_cache_shutdown_headers(): void {
 	chilly_private_cache_headers();
 	do_action( 'litespeed_control_set_nocache', 'chilly shutdown' );
 }
-add_action( 'shutdown', 'chilly_cache_shutdown_headers', PHP_INT_MAX );
+// Priority 0: before wp_ob_end_flush_all (shutdown 1) flushes
+// the buffer and sends headers (DEF-094 reviewer finding).
+add_action( 'shutdown', 'chilly_cache_shutdown_headers', 0 );
 /** Purge guest public cache after content-changing events. */
 function chilly_public_cache_purge(): void {
 	if ( chilly_catalogue_host_ok() && ! headers_sent() ) {

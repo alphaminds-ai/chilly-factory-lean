@@ -500,14 +500,9 @@ function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?str
 	if ( $now - $mtime > 900 || $mtime - $now > 60 ) {
 		return array( 'status' => 410, 'state' => 'expired' );
 	}
-	chilly_factory_dashboard_page( true );
-	$state = chilly_factory_dashboard_page_state()[0];
-	if ( 'ready' !== $state ) {
-		return array( 'status' => 409, 'state' => $state );
-	}
 	// Story 148 (DEF-094): install the LiteSpeed private guard
-	// into test2 .htaccess (existing rules preserved), then the
-	// hook purges every stored copy, private-named included.
+	// into test2 .htaccess first (existing rules preserved), so
+	// a dashboard-not-ready deploy still guards and purges.
 	$guard_ok = function_exists( 'chilly_cache_guard_install' )
 		&& defined( 'ABSPATH' )
 		&& chilly_cache_guard_install(
@@ -517,7 +512,12 @@ function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?str
 	if ( ! $guard_ok ) {
 		return array( 'status' => 500, 'state' => 'cache-guard-failed' );
 	}
-	return array( 'status' => 200, 'state' => 'ready' );
+	chilly_factory_dashboard_page( true );
+	$state = chilly_factory_dashboard_page_state()[0];
+	return array(
+		'status' => 'ready' === $state ? 200 : 409,
+		'state' => $state,
+	);
 }
 
 /** Story 58 hook: state-only JSON, no pipeline data, never cached. */
@@ -529,7 +529,7 @@ function chilly_factory_dashboard_deploy_ensure_hook(): void {
 	header( 'Cache-Control: no-store' );
 	// Story 141: deploy is the one purge point for guest public
 	// page cache, so new code never serves stale public HTML.
-	if ( 200 === $result['status'] ) { header( 'X-LiteSpeed-Purge: *' ); }
+	if ( 200 === $result['status'] || 409 === $result['status'] ) { header( 'X-LiteSpeed-Purge: *' ); }
 	echo (string) json_encode( array( 'state' => $result['state'] ) );
 	exit;
 }

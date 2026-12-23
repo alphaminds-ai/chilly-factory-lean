@@ -12,6 +12,7 @@ class Story148(unittest.TestCase):
         for marker in ["# BEGIN Chilly Cache Guard", "<IfModule LiteSpeed>",
                        "login|wallet|partner|affiliate|cart|checkout|my-account",
                        "factory-dashboard|wp-admin|wp-json|wp-login",
+                       "index\\.php/", "[NC]",
                        "RewriteCond %{REQUEST_METHOD} !^GET$",
                        "RewriteCond %{QUERY_STRING} .",
                        "RewriteCond %{HTTP_COOKIE} .",
@@ -20,7 +21,9 @@ class Story148(unittest.TestCase):
             self.assertIn(marker, PUB)
     def test_shutdown_reassert_and_nocache(self):
         self.assertIn("chilly_cache_shutdown_headers", PHP)
-        self.assertIn("add_action( 'shutdown', 'chilly_cache_shutdown_headers', PHP_INT_MAX )", PHP)
+        self.assertIn("add_action( 'shutdown', 'chilly_cache_shutdown_headers', 0 )", PHP)
+        self.assertIn("still_public", PHP)
+        self.assertIn("chilly_public_cache_veto(", PHP[PHP.index("function chilly_cache_shutdown_headers"):])
         self.assertIn("litespeed_control_set_nocache", PHP)
         self.assertIn("chilly_public_cache_final", PHP)
         # Public upgrade still exists for guest allowlist only.
@@ -36,14 +39,18 @@ class Story148(unittest.TestCase):
         self.assertTrue(any(d["id"] == "DEF-094" for d in DEFECTS["defects"]))
     def test_guard_merge_executable(self):
         php = shutil.which("php")
-        if not php:
-            self.skipTest("php not local; CI runs this executable check")
+        self.assertTrue(php, "php required; CI provides it")
         code = r"""
 require $argv[1];
 $existing = "# BEGIN LiteSpeed\nCacheLookup on\n# END LiteSpeed\n# BEGIN WordPress\nRewriteRule . /index.php [L]\n# END WordPress\n";
 $merged = chilly_cache_guard_merge($existing);
-if (!str_starts_with($merged, "# BEGIN Chilly Cache Guard\n")) { fwrite(STDERR, "not prepended\n"); exit(1); }
-if (!str_ends_with($merged, $existing)) { fwrite(STDERR, "existing not preserved\n"); exit(1); }
+$guardPos = strpos($merged, "# BEGIN Chilly Cache Guard");
+$wpPos = strpos($merged, "# BEGIN WordPress");
+$lsPos = strpos($merged, "# END LiteSpeed");
+if (!($lsPos < $guardPos && $guardPos < $wpPos)) { fwrite(STDERR, "guard order wrong\n"); exit(1); }
+if (!str_contains($merged, "CacheLookup on") || !str_contains($merged, "RewriteRule . /index.php [L]")) { fwrite(STDERR, "existing not preserved\n"); exit(1); }
+$dup = "# BEGIN LiteSpeed\nCacheLookup on\n# END LiteSpeed\n" . chilly_cache_guard_block() . "# BEGIN WordPress\nRewriteRule . /index.php [L]\n# END WordPress\n";
+if (chilly_cache_guard_merge($dup) !== $merged) { fwrite(STDERR, "guard-not-at-top not normalized\n"); exit(1); }
 if (chilly_cache_guard_merge($merged) !== $merged) { fwrite(STDERR, "not idempotent\n"); exit(1); }
 $dir = sys_get_temp_dir() . '/chilly148-' . getmypid();
 mkdir($dir);
