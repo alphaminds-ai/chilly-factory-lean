@@ -172,8 +172,8 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
 /* Purchase flow (plugin gap markup, token skin only): selectable
    plan cards, days and travellers steppers, selected price,
    add to cart, view cart and checkout in dry-run (disabled). */
-.chilly-logo { margin: 0; }
-.chilly-logo a { text-decoration: none; }
+.chilly-logo { margin: 0; min-height: 44px; display: flex; align-items: center; }
+.chilly-logo a { text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
 .chilly-cart-link { display: inline-flex; align-items: center; gap: 6px; }
 .chilly-cart-count { background: var(--chilly-accent); color: var(--chilly-accent-ink); border-radius: var(--chilly-radius-control); padding: 2px 8px; font-size: 0.8125rem; font-weight: 800; }
 .chilly-cart-count[hidden] { display: none; }
@@ -352,3 +352,12 @@ select:focus, a:focus, button:focus, input:focus {
 .chilly-login-form label { display: flex; flex-direction: column; gap: 6px; font-weight: 700; }
 .chilly-login-form input { width: 100%; min-height: 48px; font: inherit; color: var(--chilly-ink); background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); padding: 12px 16px; }
 .chilly-login-form button { min-height: 48px; border: 0; border-radius: var(--chilly-radius-control); background: var(--chilly-accent); color: var(--chilly-accent-ink); font: inherit; font-weight: 800; cursor: pointer; }
+
+@media (max-width: 1024px) {
+  body:has([data-all-destinations]) .chilly-ai-btn,
+  body:has([data-all-destinations]) .chilly-chat-btn { display: none !important; }
+}
+@media (max-width: 640px) {
+  body:has(.chilly-autocomplete:not([hidden])) .chilly-ai-btn,
+  body:has(.chilly-autocomplete:not([hidden])) .chilly-chat-btn { display: none !important; }
+}
