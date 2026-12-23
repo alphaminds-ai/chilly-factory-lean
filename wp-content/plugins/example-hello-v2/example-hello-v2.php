@@ -130,6 +130,410 @@ function chilly_db_migrate(): void {
 add_action( 'plugins_loaded', 'chilly_db_migrate', 5 );
 
 /**
+ * Story 155: double-entry journals + legs beside the old
+ * single-entry chilly_ledger. Old ledger, wallet and store
+ * simulation are unchanged and keep reading the old table, so
+ * nothing double counts. No backfill, no bridge writes yet.
+ * Test2 host only, dry-run ON, no public trigger.
+ *
+ * @return array{0:string,1:string} Journals and legs table names.
+ */
+function chilly_ledger_journal_tables(): array {
+	global $wpdb;
+	return array( $wpdb->prefix . 'chilly_ledger_journals', $wpdb->prefix . 'chilly_ledger_legs' );
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_ledger_journal_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	global $wpdb;
+	list( $journals, $legs ) = chilly_ledger_journal_tables();
+	$exists      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $journals ) ) );
+	$legs_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $legs ) ) );
+	if ( $journals === $exists && $legs === $legs_exists
+		&& \ChillyLean\DoubleEntryLedger::SCHEMA_VERSION === (int) get_option( 'chilly_ledger_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\DoubleEntryLedger::createSql( $journals, $legs, $wpdb->get_charset_collate() );
+	if ( 2 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$journals_ok = $journals === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $journals ) ) );
+	$legs_ok     = $legs === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $legs ) ) );
+	if ( $journals_ok && $legs_ok ) {
+		update_option( 'chilly_ledger_schema_version', \ChillyLean\DoubleEntryLedger::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_ledger_journal_migrate', 6 );
+
+/**
+ * Post one balanced journal, internal code only.
+ *
+ * Replay with the same payload returns duplicate and the first
+ * journal id. Replay with any payload difference (amount, user,
+ * organisation, account, currency, kind) returns mismatch and
+ * writes nothing. A failed leg rolls back the whole journal.
+ * Append-only: correction is a new reversal journal, enforced
+ * inside the posting transaction with the original row locked:
+ * kind correction exactly when a journal is reversed, original
+ * must exist, legs must exactly negate it in its currency, and
+ * it must not already be reversed (an exact replay of the same
+ * correction still returns duplicate, never a second reversal).
+ *
+ * @param array<int,mixed> $legs Signed legs, shape enforced by validate.
+ * @return array{state:string,journal_id:int}
+ */
+function chilly_ledger_post_journal( string $kind, string $currency, array $legs, string $idempotency_key, int $reverses_journal_id = 0 ): array {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return array( 'state' => 'failed', 'journal_id' => 0 );
+	}
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	$valid = \ChillyLean\DoubleEntryLedger::validate( $kind, $currency, $legs, $idempotency_key );
+	if ( ! $valid->isOk() || $reverses_journal_id < 0 ) {
+		return array( 'state' => 'invalid', 'journal_id' => 0 );
+	}
+	// Validate passed, so every field is present and exactly
+	// typed; rebuild clean legs so nothing untyped reaches SQL.
+	$clean_legs = array();
+	foreach ( $legs as $leg ) {
+		if ( ! is_array( $leg ) ) { continue; }
+		$clean_legs[] = array(
+			'account' => (string) $leg['account'],
+			'user_id' => (int) $leg['user_id'],
+			'org_id'  => (int) $leg['org_id'],
+			'cents'   => (int) $leg['cents'],
+		);
+	}
+	$hash = \ChillyLean\DoubleEntryLedger::payloadHash( $kind, $currency, $clean_legs, $reverses_journal_id );
+	global $wpdb;
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return array( 'state' => 'failed', 'journal_id' => 0 );
+	}
+	if ( ( 'correction' === $kind ) !== ( $reverses_journal_id > 0 ) ) {
+		$wpdb->query( 'ROLLBACK' );
+		return array( 'state' => 'invalid', 'journal_id' => 0 );
+	}
+	if ( $reverses_journal_id > 0 ) {
+		// Lock the original row first: concurrent corrections of
+		// the same journal serialise here, and the checks below
+		// then read the latest committed state.
+		$original = $wpdb->get_row( $wpdb->prepare( "SELECT id, currency FROM $journals WHERE id = %d FOR UPDATE", $reverses_journal_id ) );
+		if ( null === $original || $currency !== (string) $original->currency ) {
+			$wpdb->query( 'ROLLBACK' );
+			return array( 'state' => 'invalid', 'journal_id' => 0 );
+		}
+		$existing = $wpdb->get_row( $wpdb->prepare( "SELECT id, idempotency_key, payload_hash FROM $journals WHERE reverses_journal_id = %d FOR UPDATE", $reverses_journal_id ) );
+		$is_replay = null !== $existing
+			&& $idempotency_key === (string) $existing->idempotency_key
+			&& hash_equals( (string) $existing->payload_hash, $hash );
+		if ( null !== $existing && ! $is_replay ) {
+			$wpdb->query( 'ROLLBACK' );
+			return array( 'state' => 'invalid', 'journal_id' => 0 );
+		}
+		$original_rows = $wpdb->get_results( $wpdb->prepare( "SELECT account, user_id, org_id, cents FROM $legs_table WHERE journal_id = %d", $reverses_journal_id ), ARRAY_A );
+		$original_legs = array();
+		if ( is_array( $original_rows ) ) {
+			foreach ( $original_rows as $row ) {
+				$original_legs[] = array(
+					'account' => (string) $row['account'],
+					'user_id' => (int) $row['user_id'],
+					'org_id'  => (int) $row['org_id'],
+					'cents'   => (int) $row['cents'],
+				);
+			}
+		}
+		if ( ! \ChillyLean\DoubleEntryLedger::negatesLegs( $clean_legs, $original_legs ) ) {
+			$wpdb->query( 'ROLLBACK' );
+			return array( 'state' => 'invalid', 'journal_id' => 0 );
+		}
+	}
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, %s, %s, %d, %d)", $idempotency_key, $hash, $kind, $currency, (int) $valid->value(), $reverses_journal_id ) );
+	if ( 1 !== (int) $inserted ) {
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, payload_hash FROM $journals WHERE idempotency_key = %s", $idempotency_key ) );
+		$wpdb->query( 'ROLLBACK' );
+		if ( null === $row ) {
+			return array( 'state' => 'failed', 'journal_id' => 0 );
+		}
+		$same = hash_equals( (string) $row->payload_hash, $hash );
+		return array(
+			'state'      => $same ? 'duplicate' : 'mismatch',
+			'journal_id' => $same ? (int) $row->id : 0,
+		);
+	}
+	$journal_id = (int) $wpdb->insert_id;
+	foreach ( $clean_legs as $leg ) {
+		$leg_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $journal_id, $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] ) );
+		if ( 1 !== (int) $leg_inserted ) {
+			$wpdb->query( 'ROLLBACK' );
+			return array( 'state' => 'failed', 'journal_id' => 0 );
+		}
+	}
+	if ( false === $wpdb->query( 'COMMIT' ) ) {
+		return array( 'state' => 'failed', 'journal_id' => 0 );
+	}
+	return array( 'state' => 'posted', 'journal_id' => $journal_id );
+}
+
+/**
+ * Story 155 proof, once, test2 only, throwaway user 999003.
+ * Balanced post, replay, mismatch replays, unbalanced reject,
+ * transaction rollback, correction reversal, migration repeat,
+ * downgrade shadow drop and parallel unique-key claim. No real
+ * money: proof journals only, old ledger and wallet untouched.
+ */
+function chilly_ledger_journal_proof(): void {
+	if ( get_option( 'chilly_ledger_journal_proof_v2' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	global $wpdb;
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	$user  = 999003;
+	$legs  = array(
+		array( 'account' => 'wallet:user', 'user_id' => $user, 'org_id' => 0, 'cents' => -2500 ),
+		array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 2500 ),
+	);
+	$first   = chilly_ledger_post_journal( 'debit', 'USD', $legs, 'story155-proof-journal' );
+	$replay  = chilly_ledger_post_journal( 'debit', 'USD', $legs, 'story155-proof-journal' );
+	$balanced = ( 'posted' === $first['state'] || 'duplicate' === $first['state'] ) && $first['journal_id'] > 0 ? 1 : 0;
+	$journal_id = $first['journal_id'];
+	$leg_count  = $journal_id > 0
+		? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $legs_table WHERE journal_id = %d", $journal_id ) )
+		: 0;
+	$replay_ok = 'duplicate' === $replay['state'] && $replay['journal_id'] === $journal_id && 2 === $leg_count ? 1 : 0;
+	$mismatch_legs = array(
+		// Amount differs.
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => $user, 'org_id' => 0, 'cents' => -2600 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 2600 ),
+		),
+		// User differs.
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => 999004, 'org_id' => 0, 'cents' => -2500 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 2500 ),
+		),
+		// Organisation differs.
+		array(
+			array( 'account' => 'wallet:org', 'user_id' => 0, 'org_id' => 77, 'cents' => -2500 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 2500 ),
+		),
+	);
+	$mismatches = 0;
+	foreach ( $mismatch_legs as $bad ) {
+		if ( 'mismatch' === chilly_ledger_post_journal( 'debit', 'USD', $bad, 'story155-proof-journal' )['state'] ) {
+			$mismatches++;
+		}
+	}
+	// Currency differs.
+	if ( 'mismatch' === chilly_ledger_post_journal( 'debit', 'EUR', $legs, 'story155-proof-journal' )['state'] ) {
+		$mismatches++;
+	}
+	$unbalanced = chilly_ledger_post_journal(
+		'debit',
+		'USD',
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => $user, 'org_id' => 0, 'cents' => -2500 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 2400 ),
+		),
+		'story155-proof-unbalanced'
+	);
+	$unbalanced_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE idempotency_key = %s", 'story155-proof-unbalanced' ) );
+	$unbalanced_ok   = 'invalid' === $unbalanced['state'] && 0 === $unbalanced_rows ? 1 : 0;
+	// Failed leg rolls back the whole journal: same transaction
+	// shape as posting, second leg violates NOT NULL on purpose.
+	$wpdb->query( 'START TRANSACTION' );
+	$rollback_inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, %s, %s, %d, %d)", 'story155-proof-rollback', str_repeat( '0', 64 ), 'debit', 'USD', 100, 0 ) );
+	$rollback_id = (int) $wpdb->insert_id;
+	if ( $rollback_id > 0 ) {
+		$wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $rollback_id, 'revenue', 0, 0, 100 ) );
+		$suppress = $wpdb->suppress_errors( true );
+		$wpdb->query( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (NULL, 'wallet:user', $user, 0, -100)" );
+		$wpdb->suppress_errors( $suppress );
+	}
+	$wpdb->query( 'ROLLBACK' );
+	$rollback_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE idempotency_key = %s", 'story155-proof-rollback' ) );
+	$rollback_ok   = 0 === $rollback_rows ? 1 : 0;
+	// Correction is a new reversal journal; original unchanged.
+	$correction = chilly_ledger_post_journal(
+		'correction',
+		'USD',
+		\ChillyLean\DoubleEntryLedger::reversalLegs( $legs ),
+		'story155-proof-correction',
+		$journal_id
+	);
+	$wallet_net = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $legs_table WHERE account = %s AND user_id = %d", 'wallet:user', $user ) );
+	$correction_ok = ( 'posted' === $correction['state'] || 'duplicate' === $correction['state'] ) && 0 === $wallet_net && 2 === $leg_count ? 1 : 0;
+	// Float or missing leg fields are invalid and write nothing:
+	// 60.5 + 40.5 - 101 balances as floats but must never store
+	// truncated to an unbalanced 60 + 40 - 101.
+	$float_post = chilly_ledger_post_journal(
+		'debit',
+		'USD',
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => $user, 'org_id' => 0, 'cents' => 60.5 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 40.5 ),
+			array( 'account' => 'payment_clearing', 'user_id' => 0, 'org_id' => 0, 'cents' => -101 ),
+		),
+		'story155-proof-float'
+	);
+	$missing_post = chilly_ledger_post_journal(
+		'debit',
+		'USD',
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => $user, 'org_id' => 0, 'cents' => -2500 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0 ),
+		),
+		'story155-proof-missing'
+	);
+	$type_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE idempotency_key IN (%s, %s)", 'story155-proof-float', 'story155-proof-missing' ) );
+	$types_ok  = 'invalid' === $float_post['state'] && 'invalid' === $missing_post['state'] && 0 === $type_rows ? 1 : 0;
+	// Correction rejections, each invalid and writing nothing:
+	// nonexistent original, double reversal, non-negating legs
+	// against a fresh unreversed journal, and kind inconsistency
+	// in both directions.
+	$second      = chilly_ledger_post_journal(
+		'debit',
+		'USD',
+		array(
+			array( 'account' => 'wallet:user', 'user_id' => 999005, 'org_id' => 0, 'cents' => -1000 ),
+			array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => 1000 ),
+		),
+		'story155-proof-second'
+	);
+	$second_id   = $second['journal_id'];
+	$missing_id  = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id),0) FROM $journals" ) + 999999;
+	$rejects     = array(
+		chilly_ledger_post_journal( 'correction', 'USD', \ChillyLean\DoubleEntryLedger::reversalLegs( $legs ), 'story155-proof-reject-nonexistent', $missing_id ),
+		chilly_ledger_post_journal( 'correction', 'USD', \ChillyLean\DoubleEntryLedger::reversalLegs( $legs ), 'story155-proof-reject-double', $journal_id ),
+		chilly_ledger_post_journal(
+			'correction',
+			'USD',
+			array(
+				array( 'account' => 'wallet:user', 'user_id' => 999005, 'org_id' => 0, 'cents' => 900 ),
+				array( 'account' => 'revenue', 'user_id' => 0, 'org_id' => 0, 'cents' => -900 ),
+			),
+			'story155-proof-reject-wrong-legs',
+			$second_id
+		),
+		chilly_ledger_post_journal( 'debit', 'USD', \ChillyLean\DoubleEntryLedger::reversalLegs( $legs ), 'story155-proof-reject-kind', $second_id ),
+		chilly_ledger_post_journal( 'correction', 'USD', \ChillyLean\DoubleEntryLedger::reversalLegs( $legs ), 'story155-proof-reject-no-original', 0 ),
+	);
+	$reject_count = 0;
+	foreach ( $rejects as $reject ) {
+		if ( 'invalid' === $reject['state'] && 0 === $reject['journal_id'] ) {
+			$reject_count++;
+		}
+	}
+	$reject_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE idempotency_key IN (%s, %s, %s, %s, %s)", 'story155-proof-reject-nonexistent', 'story155-proof-reject-double', 'story155-proof-reject-wrong-legs', 'story155-proof-reject-kind', 'story155-proof-reject-no-original' ) );
+	if ( 0 !== $reject_rows || $second_id <= 0 ) {
+		$reject_count = 0;
+	}
+	// Migration repeat changes nothing.
+	$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $journals" );
+	chilly_ledger_journal_migrate();
+	chilly_ledger_journal_migrate();
+	$after        = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $journals" );
+	$migration_ok = $before === $after
+		&& \ChillyLean\DoubleEntryLedger::SCHEMA_VERSION === (int) get_option( 'chilly_ledger_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL, plus
+	// parallel claim: one open transaction holds the unique key,
+	// a second connection claiming it must wait and time out,
+	// then see duplicate after commit. Shadow only, dropped after.
+	$shadow_journals = $wpdb->prefix . 'chilly_ledger_journals_shadow155';
+	$shadow_legs     = $wpdb->prefix . 'chilly_ledger_legs_shadow155';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\DoubleEntryLedger::dropSql( $shadow_journals, $shadow_legs ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\DoubleEntryLedger::createSql( $shadow_journals, $shadow_legs, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	$parallel_ok = 0;
+	try {
+		$conn_a = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		$conn_b = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		if ( ! $conn_a->connect_errno && ! $conn_b->connect_errno ) {
+			$claim = "INSERT IGNORE INTO $shadow_journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES ('story155-proof-parallel', '" . str_repeat( 'a', 64 ) . "', 'debit', 'USD', 100, 0)";
+			$conn_a->query( 'START TRANSACTION' );
+			$conn_a->query( $claim );
+			$conn_b->query( 'SET SESSION innodb_lock_wait_timeout = 2' );
+			// PHP 8.1+ mysqli throws on lock wait timeout by default;
+			// either signal means the parallel claim was blocked.
+			try {
+				$blocked = false === $conn_b->query( $claim );
+			} catch ( mysqli_sql_exception $blocked_error ) {
+				$blocked = true;
+			}
+			$conn_a->query( 'COMMIT' );
+			$conn_b->query( $claim );
+			$parallel_ok = $blocked && 0 === $conn_b->affected_rows ? 1 : 0;
+		}
+		$conn_a->close();
+		$conn_b->close();
+	} catch ( mysqli_sql_exception $parallel_error ) {
+		$parallel_ok = 0;
+	}
+	foreach ( \ChillyLean\DoubleEntryLedger::dropSql( $shadow_journals, $shadow_legs ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_journals ) ) );
+	$downgrade_ok = $shadow_gone ? 1 : 0;
+	if ( 1 !== $balanced ) { return; }
+	update_option(
+		'chilly_ledger_journal_proof_v2',
+		array(
+			'balanced'   => $balanced,
+			'replay'     => $replay_ok,
+			'mismatches' => $mismatches,
+			'unbalanced' => $unbalanced_ok,
+			'rollback'   => $rollback_ok,
+			'correction' => $correction_ok,
+			'types'      => $types_ok,
+			'rejects'    => $reject_count,
+			'migration'  => $migration_ok,
+			'downgrade'  => $downgrade_ok,
+			'parallel'   => $parallel_ok,
+			'schema'     => (int) get_option( 'chilly_ledger_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_ledger_journal_proof', 25 );
+
+/** Story 155 proof marker for smoke; unknown renders fail values. */
+function chilly_ledger_journal_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_ledger_journal_proof_v2', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-ledger-journal-proof="1" data-balanced="' . esc_attr( $g( 'balanced' ) )
+		. '" data-replay="' . esc_attr( $g( 'replay' ) )
+		. '" data-mismatches="' . esc_attr( $g( 'mismatches' ) )
+		. '" data-unbalanced="' . esc_attr( $g( 'unbalanced' ) )
+		. '" data-rollback="' . esc_attr( $g( 'rollback' ) )
+		. '" data-correction="' . esc_attr( $g( 'correction' ) )
+		. '" data-types="' . esc_attr( $g( 'types' ) )
+		. '" data-rejects="' . esc_attr( $g( 'rejects' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-parallel="' . esc_attr( $g( 'parallel' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>ledger journal proof</p>';
+}
+add_action( 'wp_footer', 'chilly_ledger_journal_marker', 31 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.

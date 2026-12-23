@@ -116,6 +116,9 @@ try {
     const checkout = await page.evaluate(() => document.querySelector("[data-checkout-dry-run]")?.dataset || null);
     if (!checkout || checkout.orders !== "1" || checkout.replayOrders !== "1" || checkout.balance !== "7500" || checkout.ledger !== "7500" || checkout.state !== "dry_run_complete" || checkout.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: checkoutDryRun ${JSON.stringify(checkout)}`);
+    const journal = await page.evaluate(() => document.querySelector("[data-ledger-journal-proof]")?.dataset || null);
+    if (!journal || journal.balanced !== "1" || journal.replay !== "1" || journal.mismatches !== "4" || journal.unbalanced !== "1" || journal.rollback !== "1" || journal.correction !== "1" || journal.types !== "1" || journal.rejects !== "5" || journal.migration !== "1" || journal.downgrade !== "1" || journal.parallel !== "1" || journal.schema !== "1" || journal.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: ledgerJournalProof ${JSON.stringify(journal)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
