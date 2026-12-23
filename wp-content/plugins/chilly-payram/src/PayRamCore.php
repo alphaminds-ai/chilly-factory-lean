@@ -8,6 +8,10 @@
  * instance documentation before any live call is enabled; the
  * plugin glue refuses live calls until that confirmation exists.
  *
+ * "Credited" in this skeleton means the WooCommerce order payment
+ * only (payment_complete). No ledger entry is built here; a real
+ * ledger is a later story. Dry-run records proof rows only.
+ *
  * @package ChillyPayRam
  */
 
@@ -15,17 +19,21 @@ declare(strict_types=1);
 
 namespace ChillyPayRam;
 
-/** Every webhook outcome. Only Credited may credit a ledger, once. */
+/** Every webhook outcome. Only Credited may pay an order, once. */
 enum PayRamState: string {
 	case Credited              = 'credited';
 	case Duplicate             = 'duplicate';
 	case ReviewUnderpaid       = 'review_underpaid';
 	case ReviewOverpaid        = 'review_overpaid';
 	case ReviewLate            = 'review_late';
+	case ReviewFuturePaidAt    = 'review_future_paid_at';
 	case ReviewWrongNetwork    = 'review_wrong_network';
+	case ReviewWrongCurrency   = 'review_wrong_currency';
+	case ReviewWrongToken      = 'review_wrong_token';
 	case ReviewUnknownInvoice  = 'review_unknown_invoice';
 	case RejectedSignature     = 'rejected_signature';
 	case RejectedMalformed     = 'rejected_malformed';
+	case ErrorRetry            = 'error_retry';
 
 	public function isReview(): bool {
 		return str_starts_with( $this->value, 'review_' );
@@ -41,6 +49,7 @@ final class PayRamInvoice {
 		public readonly string $currency,
 		public readonly string $network,
 		public readonly int $expiresAt,
+		public readonly string $token = 'USDC',
 	) {}
 
 	/** Deterministic reference: one order, one invoice reference. */
@@ -56,17 +65,20 @@ final class PayRamInvoice {
 		int $amountCents,
 		string $network,
 		int $expiresAt,
-		string $currency = 'USD'
+		string $currency = 'USD',
+		string $token = 'USDC'
 	): ?self {
 		$reference = self::referenceForOrder( $orderId );
 		$network   = self::normalizeNetwork( $network );
-		if ( null === $reference || null === $network || $amountCents <= 0 || $expiresAt <= 0 ) {
+		$token     = self::normalizeToken( $token );
+		if ( null === $reference || null === $network || null === $token
+			|| $amountCents <= 0 || $expiresAt <= 0 ) {
 			return null;
 		}
 		if ( 'USD' !== $currency ) {
 			return null; // USD-only billing/settlement (standing rule).
 		}
-		return new self( $reference, $orderId, $amountCents, $currency, $network, $expiresAt );
+		return new self( $reference, $orderId, $amountCents, $currency, $network, $expiresAt, $token );
 	}
 
 	/** Lowercase network slug, or null. No free-form network strings. */
@@ -76,6 +88,15 @@ final class PayRamInvoice {
 			return null;
 		}
 		return $network;
+	}
+
+	/** Uppercase token symbol (for example USDC), or null. */
+	public static function normalizeToken( string $token ): ?string {
+		$token = strtoupper( trim( $token ) );
+		if ( 1 !== preg_match( '/^[A-Z0-9]{2,16}$/', $token ) ) {
+			return null;
+		}
+		return $token;
 	}
 
 	/**
@@ -91,9 +112,53 @@ final class PayRamInvoice {
 	}
 }
 
+/** Live-call transport rules: pure, so fixtures can prove them. */
+final class PayRamHttp {
+	/**
+	 * API base must be HTTPS, wherever it came from (option or
+	 * wp-config constant). Plain HTTP is allowed only on localhost
+	 * for a local testnet. Embedded credentials are refused, so a
+	 * key can never be sent to a look-alike host over plain HTTP.
+	 */
+	public static function isValidApiBase( string $base ): bool {
+		$parts = parse_url( trim( $base ) );
+		if ( false === $parts || ! isset( $parts['scheme'], $parts['host'] ) ) {
+			return false;
+		}
+		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+			return false;
+		}
+		$host = strtolower( trim( $parts['host'], '[]' ) );
+		if ( 'https' === $parts['scheme'] ) {
+			return '' !== $host;
+		}
+		return 'http' === $parts['scheme']
+			&& in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true );
+	}
+
+	/** Only a 2xx response may be treated as success. */
+	public static function isSuccessStatus( int $status ): bool {
+		return $status >= 200 && $status < 300;
+	}
+}
+
 /** Signed-webhook verification. Fails closed on every doubt. */
 final class PayRamWebhook {
 	public const TOLERANCE_SECONDS = 300;
+	public const MAX_BODY_BYTES    = 16384;
+	public const MAX_EVENT_ID_LEN  = 128;
+	public const MAX_REFERENCE_LEN = 191;
+
+	/** Bounded event id shape, checked before any database write. */
+	public static function isValidEventId( string $eventId ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/', $eventId );
+	}
+
+	/** Bounded invoice reference shape, checked before any lookup. */
+	public static function isValidReference( string $reference ): bool {
+		return strlen( $reference ) <= self::MAX_REFERENCE_LEN
+			&& 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]*$/', $reference );
+	}
 
 	/**
 	 * Verify HMAC-SHA256 over "timestamp.raw_body".
@@ -107,6 +172,9 @@ final class PayRamWebhook {
 		int $now
 	): bool {
 		if ( '' === $secret || '' === $rawBody || $timestamp <= 0 ) {
+			return false;
+		}
+		if ( strlen( $rawBody ) > self::MAX_BODY_BYTES ) {
 			return false;
 		}
 		if ( abs( $now - $timestamp ) > self::TOLERANCE_SECONDS ) {
@@ -126,35 +194,51 @@ final class PayRamWebhook {
 	/**
 	 * Classify a decoded webhook event against its invoice.
 	 * Amounts must be integer cents: float/string/bool is malformed,
-	 * never coerced. Under/over/late/wrong-network go to review and
-	 * never auto-credit.
+	 * never coerced. Currency and token must match the invoice
+	 * exactly, so the wrong token on the right network goes to
+	 * review. Under/over/late/future/wrong-network go to review and
+	 * never auto-credit. A non-positive amount is review, not
+	 * malformed, so it is recorded for a human instead of dropped.
 	 *
 	 * @param array<string,mixed> $event Decoded webhook payload.
 	 */
-	public static function classify( PayRamInvoice $invoice, array $event ): PayRamState {
-		foreach ( array( 'event_id', 'reference', 'amount_cents', 'network', 'paid_at' ) as $key ) {
+	public static function classify( PayRamInvoice $invoice, array $event, ?int $now = null ): PayRamState {
+		$now = $now ?? time();
+		foreach ( array( 'event_id', 'reference', 'amount_cents', 'currency', 'token', 'network', 'paid_at' ) as $key ) {
 			if ( ! array_key_exists( $key, $event ) ) {
 				return PayRamState::RejectedMalformed;
 			}
 		}
-		if ( ! is_string( $event['event_id'] ) || '' === trim( $event['event_id'] )
-			|| ! is_string( $event['reference'] )
+		if ( ! is_string( $event['event_id'] ) || ! self::isValidEventId( $event['event_id'] )
+			|| ! is_string( $event['reference'] ) || ! self::isValidReference( $event['reference'] )
 			|| ! is_int( $event['amount_cents'] )
+			|| ! is_string( $event['currency'] )
+			|| ! is_string( $event['token'] )
 			|| ! is_string( $event['network'] )
-			|| ! is_int( $event['paid_at'] ) ) {
+			|| ! is_int( $event['paid_at'] ) || $event['paid_at'] <= 0 ) {
 			return PayRamState::RejectedMalformed;
 		}
 		if ( ! hash_equals( $invoice->reference, $event['reference'] ) ) {
 			return PayRamState::ReviewUnknownInvoice;
 		}
+		if ( $invoice->currency !== strtoupper( trim( $event['currency'] ) ) ) {
+			return PayRamState::ReviewWrongCurrency;
+		}
+		$token = PayRamInvoice::normalizeToken( $event['token'] );
+		if ( null === $token || $token !== $invoice->token ) {
+			return PayRamState::ReviewWrongToken;
+		}
 		$network = PayRamInvoice::normalizeNetwork( $event['network'] );
 		if ( null === $network || $network !== $invoice->network ) {
 			return PayRamState::ReviewWrongNetwork;
 		}
+		if ( $event['paid_at'] > $now + self::TOLERANCE_SECONDS ) {
+			return PayRamState::ReviewFuturePaidAt;
+		}
 		if ( $event['paid_at'] > $invoice->expiresAt ) {
 			return PayRamState::ReviewLate;
 		}
-		if ( $event['amount_cents'] < $invoice->amountCents ) {
+		if ( $event['amount_cents'] <= 0 || $event['amount_cents'] < $invoice->amountCents ) {
 			return PayRamState::ReviewUnderpaid;
 		}
 		if ( $event['amount_cents'] > $invoice->amountCents ) {
@@ -165,28 +249,115 @@ final class PayRamWebhook {
 }
 
 /**
- * Credit-once ledger guard (pure model of the DB unique-key rule):
- * an event id credits at most once; replays are Duplicate and add
- * nothing. Review/rejected states never credit.
+ * Credit-once claim guard (pure model of the DB rules):
+ *
+ * - Once per event id AND once per invoice reference: a second,
+ *   distinct exact event for an already-credited reference is
+ *   Duplicate and credits nothing.
+ * - Claim first, complete second: a crash after claim leaves the
+ *   event pending, and a retry of the same event resumes the
+ *   credit instead of being dropped as a duplicate.
+ * - Malformed/rejected events are never recorded, so a corrected
+ *   retry with the same event id can still credit. Review events
+ *   are recorded, but a later exact event with the same id may
+ *   upgrade the review row to a claim; a credited row never
+ *   downgrades.
  */
 final class PayRamLedgerOnce {
+	/** @var array<string,array{reference:string,status:string}> */
+	private array $events = array();
 	/** @var array<string,true> */
-	private array $seenEventIds = array();
-	private int $creditedCents  = 0;
+	private array $creditedReferences = array();
+	private int $creditedCents        = 0;
 
-	public function apply( string $eventId, PayRamState $state, int $amountCents ): PayRamState {
-		if ( '' === trim( $eventId ) ) {
+	/**
+	 * Claim an event for processing. Returns Credited when the
+	 * caller must pay the order (first claim or crash resume),
+	 * Duplicate when nothing more may happen, or the review /
+	 * malformed state itself.
+	 */
+	public function claim( string $eventId, string $reference, PayRamState $state ): PayRamState {
+		if ( ! PayRamWebhook::isValidEventId( $eventId )
+			|| ! PayRamWebhook::isValidReference( $reference ) ) {
 			return PayRamState::RejectedMalformed;
 		}
-		if ( isset( $this->seenEventIds[ $eventId ] ) ) {
-			return PayRamState::Duplicate;
+		if ( PayRamState::RejectedMalformed === $state
+			|| PayRamState::RejectedSignature === $state ) {
+			return $state; // Not recorded: the id is not burned.
 		}
-		$this->seenEventIds[ $eventId ] = true;
-		if ( PayRamState::Credited === $state && $amountCents > 0 ) {
-			$this->creditedCents += $amountCents;
+		$existing = $this->events[ $eventId ] ?? null;
+		if ( null !== $existing ) {
+			if ( 'credited' === $existing['status'] ) {
+				return PayRamState::Duplicate;
+			}
+			if ( 'claimed' === $existing['status'] ) {
+				// Crash-after-claim resume for the same invoice.
+				return $existing['reference'] === $reference
+					&& PayRamState::Credited === $state
+					? PayRamState::Credited
+					: PayRamState::Duplicate;
+			}
+			// Review row: only an exact corrected event upgrades it.
+			if ( PayRamState::Credited !== $state ) {
+				return PayRamState::Duplicate;
+			}
+			if ( isset( $this->creditedReferences[ $reference ] ) ) {
+				return PayRamState::Duplicate;
+			}
+			$this->events[ $eventId ] = array(
+				'reference' => $reference,
+				'status'    => 'claimed',
+			);
 			return PayRamState::Credited;
 		}
+		if ( PayRamState::Credited === $state ) {
+			if ( isset( $this->creditedReferences[ $reference ] ) ) {
+				return PayRamState::Duplicate;
+			}
+			foreach ( $this->events as $row ) {
+				if ( $row['reference'] === $reference && 'claimed' === $row['status'] ) {
+					return PayRamState::Duplicate;
+				}
+			}
+			$this->events[ $eventId ] = array(
+				'reference' => $reference,
+				'status'    => 'claimed',
+			);
+			return PayRamState::Credited;
+		}
+		$this->events[ $eventId ] = array(
+			'reference' => $reference,
+			'status'    => 'review',
+		);
 		return $state;
+	}
+
+	/** Mark a claimed event credited. False means nothing changed. */
+	public function complete( string $eventId, string $reference, int $amountCents ): bool {
+		$existing = $this->events[ $eventId ] ?? null;
+		if ( null === $existing || 'claimed' !== $existing['status']
+			|| $existing['reference'] !== $reference || $amountCents <= 0
+			|| isset( $this->creditedReferences[ $reference ] ) ) {
+			return false;
+		}
+		$this->events[ $eventId ]['status']    = 'credited';
+		$this->creditedReferences[ $reference ] = true;
+		$this->creditedCents                   += $amountCents;
+		return true;
+	}
+
+	/** Claim and complete in one step (simple callers and fixtures). */
+	public function apply( string $eventId, PayRamState $state, int $amountCents, string $reference = '' ): PayRamState {
+		if ( '' === $reference ) {
+			$reference = $eventId;
+		}
+		$claimed = $this->claim( $eventId, $reference, $state );
+		if ( PayRamState::Credited !== $claimed ) {
+			return $claimed;
+		}
+		return $this->complete( $eventId, $reference, $amountCents )
+			? PayRamState::Credited
+			: PayRamState::Duplicate;
 	}
 
 	public function creditedCents(): int {
