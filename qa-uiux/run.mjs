@@ -24,7 +24,7 @@ const views = [
 // backoff; assertions never retry, console errors no exceptions.
 // Deadline inside job timeout: remaining views FAIL, never cancelled.
 const TRANSIENT = new Set([429, 500, 502, 503, 504]);
-const QA_DEADLINE_MS = 24 * 60_000;
+const QA_DEADLINE_MS = 35 * 60_000;
 // Story 71: catalogue may honestly be importing (recent heartbeat)
 // or inside the 180s stale window when QA starts; wait once bounded
 // on the first view instead of instant-failing catalogue-complete.

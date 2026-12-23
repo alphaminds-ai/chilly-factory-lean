@@ -404,3 +404,7 @@ select:focus, a:focus, button:focus, input:focus {
 @media (max-width: 640px) {
   .chilly-cookie-settings { margin-bottom: 84px; min-height: 44px; }
 }
+
+@media (max-width: 1024px) {
+  body.home .chilly-ai, body.home .chilly-chat { display: none !important; }
+}
