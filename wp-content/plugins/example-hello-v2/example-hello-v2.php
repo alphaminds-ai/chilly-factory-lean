@@ -4384,7 +4384,10 @@ function chilly_ops_cents_label( int $cents ): string {
 }
 
 /** Pure: reconciliation verdict from wallet and ledger totals. */
-function chilly_ops_reconcile_state( int $wallet_cents, int $ledger_cents, int $mismatch_users ): string {
+function chilly_ops_reconcile_state( int $wallet_cents, int $ledger_cents, int $mismatch_users, bool $query_ok = true ): string {
+	if ( ! $query_ok ) {
+		return 'unknown';
+	}
 	if ( $mismatch_users > 0 || $wallet_cents !== $ledger_cents ) {
 		return 'mismatch';
 	}
@@ -4419,9 +4422,10 @@ function chilly_ops_render(): void {
 	$wallet = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS wallets, COALESCE(SUM(balance_cents),0) AS total FROM %i", $wallet_table ), ARRAY_A );
 	$mismatch = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM (SELECT user_id FROM %i UNION SELECT user_id FROM %i) u LEFT JOIN %i w ON w.user_id = u.user_id LEFT JOIN (SELECT user_id, SUM(cents) AS total FROM %i GROUP BY user_id) l ON l.user_id = u.user_id WHERE COALESCE(w.balance_cents, 0) <> COALESCE(l.total, 0)", $wallet_table, $ledger_table, $wallet_table, $ledger_table ) );
 	$audit = $wpdb->get_results( $wpdb->prepare( "SELECT id, user_id, cents, kind FROM %i ORDER BY id DESC LIMIT 10", $ledger_table ), ARRAY_A );
+	$query_ok = is_array( $ledger ) && is_array( $wallet ) && is_array( $audit ) && '' === (string) $wpdb->last_error;
 	$ledger_total = (int) ( $ledger['total'] ?? 0 );
 	$wallet_total = (int) ( $wallet['total'] ?? 0 );
-	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch );
+	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch, $query_ok );
 	$catalogue = chilly_catalogue_derived();
 	$cat_state = chilly_ops_catalogue_state( $catalogue['state'] );
 	echo '<div class="wrap" data-chilly-ops="1"><h1>Chilly Ops</h1>';
