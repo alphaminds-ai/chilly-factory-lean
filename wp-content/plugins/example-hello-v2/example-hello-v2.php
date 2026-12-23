@@ -2205,38 +2205,16 @@ function chilly_store_save(): void {
 		wp_safe_redirect( $back . '?store=logo' ); exit;
 	}
 	global $wpdb;
-	// Serialize saves per user so concurrent slugs cannot orphan claims.
-	$lock       = 'chilly_store_lock_' . $user->ID;
-	$lock_value = time() . ':' . wp_generate_password( 16, false );
-	$got        = $wpdb->query( $wpdb->prepare(
-		"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-		$lock,
-		$lock_value
-	) );
-	if ( 1 !== (int) $got ) {
-		wp_cache_delete( $lock, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-		$held    = (string) get_option( $lock, '' );
-		$held_at = (int) strtok( $held, ':' );
-		if ( '' === $held || ( $held_at > 0 && time() - $held_at < 30 ) ) {
-			wp_safe_redirect( $back . '?store=busy' ); exit;
-		}
-		// Steal a stale lock only if it is still the exact row read.
-		$stolen = $wpdb->query( $wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-			$lock,
-			$held
-		) );
-		if ( 1 !== (int) $stolen ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
-		wp_cache_delete( $lock, 'options' );
-		$got = $wpdb->query( $wpdb->prepare(
-			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-			$lock,
-			$lock_value
-		) );
-		if ( 1 !== (int) $got ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
+	// Serialize saves per user so concurrent slugs cannot orphan
+	// claims. MySQL advisory lock: connection-scoped, released by
+	// the server when this request ends, so a rejected save can
+	// never leave a stale lock row behind (Story 150 simulation:
+	// options lock stayed busy after a rejected slug steal).
+	$lock_name = 'chilly_store_' . $user->ID;
+	$got_lock  = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $lock_name ) );
+	if ( '1' !== (string) $got_lock ) {
+		wp_safe_redirect( $back . '?store=busy' ); exit;
 	}
-	wp_cache_delete( $lock, 'options' );
 	try {
 		$old = chilly_store_of( $user->ID );
 		$claimed = $wpdb->query( $wpdb->prepare(
@@ -2271,13 +2249,7 @@ function chilly_store_save(): void {
 			}
 		}
 	} finally {
-		// Release only the lock row this request created.
-		$wpdb->query( $wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-			$lock,
-			$lock_value
-		) );
-		wp_cache_delete( $lock, 'options' );
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
 	}
 	wp_safe_redirect( $back . '?store=saved' ); exit;
 }
