@@ -1587,8 +1587,8 @@ for (const view of views) {
       && dest126.rows.length >= 12
       && dest126.rows.every(r => r.wrap === "normal" && r.breakMode === "normal"
         && r.hyphens === "none" && r.nameH > 0 && r.nameH <= 56)
-      && (view.width > 1024 ? dest126.cols === 3
-        : view.width > 640 ? dest126.cols === 1
+      && (view.width > 1024 ? dest126.cols === 3 && dest126.rows.every(r => r.cardW < 600)
+        : view.width > 640 ? dest126.cols === 3
         : (dest126.cols === 1
           && dest126.rows.every(r => r.nameW >= 180 && r.metaH <= 48 && r.cardH <= 150 && r.cardW >= view.width - 80))),
       JSON.stringify({ cols: dest126.cols, floatOverlap: dest126.floatOverlap,
@@ -1615,7 +1615,7 @@ for (const view of views) {
     rec("desktop-preserve-126", view.name, preserve126.overflow <= 1
       && (view.width > 1024
         ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4
-        : view.width > 640 ? preserve126.dest === 1 && preserve126.steps === 1
+        : view.width > 640 ? preserve126.dest === 3 && preserve126.steps === 3
         : preserve126.dest === 1 && preserve126.steps === 1),
       JSON.stringify(preserve126));
 
