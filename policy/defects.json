@@ -595,6 +595,16 @@
    "clause": "phone destination rows one after another, height 56-72px, name font at most 17px, radius at most 18px, name width at least 180px, no mid-word break, desktop three columns card width under 600px, bottom-bar links same top within 1px",
    "test": "tests/test_story138_compact_phone_destinations.py",
    "marker": "qa dest-cards-126-phone-one-column desktop-preserve-126"
+  },
+  {
+   "id": "DEF-087",
+   "evidence": "QA run 51291584434 after Story 138 deploy: 590 pass 4 fail, mobile light/dark flags-106 and dest-cards-107; hiding flag code and removing card shadow broke saved gates",
+   "fix": "Story 139 restore visible small flag code and inherited token card shadow on phone, compact 56-72px rows unchanged",
+   "regression": "qa-uiux flags-106 dest-cards-107 dest-cards-126-phone-one-column",
+   "name": "Compact phone rows hid flag code and removed card shadow",
+   "clause": "phone destination rows keep visible two-letter flag code and non-none card shadow while height stays 56-72px",
+   "test": "tests/test_story139_flag_code_shadow.py",
+   "marker": "qa flags-106 dest-cards-107"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
