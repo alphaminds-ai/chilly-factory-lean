@@ -146,8 +146,11 @@ SAFE_CMP = re.compile(
     r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
     r"|\$\w+\s*===\s*'')")
 WHOLE_PAYLOAD = re.compile(
-    r"\$\w*(?:supplier|provider|plan|order|user|customer|product)"
-    r"(?!\w*_(?:id|name|status|title|count|slug|code|type|date)\b)\w*"
+    r"\$(?:current_user|wc_order|selected_\w+|"
+    r"(?:supplier|provider|plan|order|user|customer|product)s?"
+    r"(?:_(?:data|details|response|payload|profile|rows?|result|info))?"
+    r"|\w+_(?:supplier|provider|plan|order|user|customer|product)s?"
+    r"(?:_(?:data|details|response|payload|profile))?)"
     r"(?!\s*(?:\[|->|\.))\b"
     r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
 DYNAMIC = re.compile(
@@ -158,6 +161,8 @@ DYNAMIC = re.compile(
 def _strip_safe(stmt):
     """Remove only the safe-wrapped operands, keep the rest visible."""
     out = SAFE_CMP.sub("SAFE", stmt)
+    out = re.sub(r"\(\s*\$\w+\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
+                 r"(?:\$\w+|'[^']*'|\d+)\s*\)", "SAFE", out)
     prev = None
     while prev != out:
         prev = out
@@ -233,7 +238,7 @@ def scan_text(path, text, added_lines=None, initial_taint=None):
             elif target in tainted:
                 del tainted[target]  # reassigned clean / wholly wrapped
         # Container / property / superglobal writes taint the container.
-        cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*\.?=\s*(.+)",
+        cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+)",
                        flat)
         if cm and (SENSITIVE_IDENT.search(_strip_safe(cm.group(2))) or
                    any(v in tainted for v in VAR.findall(cm.group(2)))):
@@ -276,7 +281,7 @@ def _cross_file_seed(files):
             for flat in stmts:
                 targets, rhs = [], ""
                 m = ASSIGN.search(flat)
-                cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*\.?=\s*(.+)", flat)
+                cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+)", flat)
                 li = re.search(r"list\s*\(([^)]*)\)\s*=\s*(.+)", flat)
                 fe = re.search(r"foreach\s*\(\s*(\$\w+)[^)]*?as\s+"
                                r"(?:\$\w+\s*=>\s*)?(\$\w+)", flat)

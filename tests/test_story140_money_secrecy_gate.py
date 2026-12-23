@@ -107,7 +107,7 @@ SAFE_VAR = {
   " 'price' => $plan['retail_price'], 'id' => $user->ID));"),
  "scalar-vars": ("wp-content/plugins/x/rest.php",
   "<?php wp_send_json(array('a'=>$order_id,'b'=>$plan_id,'c'=>$user_id,"
-  "'d'=>$product_name,'e'=>$supplier_name,'f'=>$order_status));"),
+  "'d'=>$product_name,'e'=>$supplier_name,'f'=>$order_status,'g'=>$order_number,'h'=>$plan_price,'i'=>$order_total,'j'=>$order_currency,'k'=>$plan_days,'l'=>$product_sku,'m'=>$user_role,'n'=>$customer_country));"),
  "title-accessor": ("wp-content/plugins/x/a.php",
   "<?php echo esc_html(get_the_title($product));"),
  "keyed-meta": ("wp-content/plugins/x/rest.php",
@@ -176,6 +176,21 @@ class Story140(unittest.TestCase):
         ok, _, _, hits = gate.check(list(bad), bad,
                                     labels=("policy-approved",))
         self.assertFalse(ok); self.assertTrue(hits)
+    def test_container_comparison_not_taint(self):
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php if ($out['x'] === $supplier_cost) { $y = 1; }",
+                 "wp-content/plugins/x/rest.php":
+                 "<?php wp_send_json($out);"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        files2 = {"wp-content/plugins/x/a.php":
+                  "<?php $v = ($x === $supplier_cost);",
+                  "wp-content/plugins/x/rest.php":
+                  "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(files2), files2,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})
