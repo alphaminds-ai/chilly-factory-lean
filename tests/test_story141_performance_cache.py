@@ -1,5 +1,5 @@
 """Story 141 (DEF-088): guest public cache, private no-store."""
-import json, pathlib, unittest
+import json, pathlib, shutil, subprocess, unittest
 R = pathlib.Path(__file__).resolve().parents[1]
 PHP = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
 DASH = (R / "wp-content/plugins/example-hello-v2/src/FactoryDashboard.php").read_text()
@@ -23,11 +23,11 @@ class Story141(unittest.TestCase):
         self.assertIn("X-LiteSpeed-Cache-Control: public,max-age=300", block)
         self.assertIn("chilly_public_cache_final_headers", block)
         self.assertIn("headers_list()", block)
-        self.assertIn("Set-Cookie:", block)
+        self.assertIn("chilly_public_cache_veto", block)
         self.assertIn("chilly_public_cache_purge();", PHP)
         self.assertIn("chilly_private_cache_headers", block)
         self.assertIn("ob_start()", block)
-        self.assertIn("200 !== http_response_code()", block)
+        self.assertIn("http_response_code()", block)
         self.assertIn("is_feed()", block)
         self.assertIn("nocache_headers()", block)
         self.assertEqual(block.count("X-LiteSpeed-Purge"), 1)  # purge helper only
@@ -40,3 +40,28 @@ class Story141(unittest.TestCase):
         self.assertTrue(any(d["id"] == "DEF-088" for d in DEFECTS["defects"]))
 if __name__ == "__main__":
     unittest.main()
+
+class Story141VetoExecutable(unittest.TestCase):
+    def test_veto_decision(self):
+        php = shutil.which("php")
+        if not php:
+            self.skipTest("php not local; CI runs this executable check")
+        code = r"""
+require $argv[1];
+$own = chilly_public_cache_own_headers();
+$cases = [
+  [chilly_public_cache_veto($own, true, 200, false), false],
+  [chilly_public_cache_veto(array_merge($own, ['Set-Cookie: x=1']), true, 200, false), true],
+  [chilly_public_cache_veto(array_merge($own, ['Cache-Control: private']), true, 200, false), true],
+  [chilly_public_cache_veto(array_merge($own, ['X-LiteSpeed-Cache-Control: no-cache,other']), true, 200, false), true],
+  [chilly_public_cache_veto($own, true, 404, false), true],
+  [chilly_public_cache_veto($own, false, 200, false), true],
+  [chilly_public_cache_veto($own, true, 200, true), true],
+];
+foreach ($cases as $i => $c) { if ($c[0] !== $c[1]) { fwrite(STDERR, "case $i\n"); exit(1); } }
+echo "veto-ok\n";
+"""
+        out = subprocess.run([php, "-r", code, str(R / "wp-content/plugins/example-hello-v2/src/PublicCache.php")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("veto-ok", out.stdout)

@@ -1689,6 +1689,7 @@ function chilly_coming_soon_exclude_test2( bool $excluded ): bool {
 }
 add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2' );
 
+require_once __DIR__ . '/src/PublicCache.php';
 /**
  * Story 141 (DEF-088): guest public pages may page-cache; every
  * personal or stateful response stays no-store. Allowlist only:
@@ -1739,14 +1740,9 @@ function chilly_public_cache_final_headers(): void {
 	if ( empty( $GLOBALS['chilly_public_cache_candidate'] )
 		|| ! chilly_catalogue_host_ok() ) { return; }
 	if ( headers_sent() ) { if ( ob_get_level() > 0 ) { ob_end_flush(); } return; }
-	$veto = ! chilly_public_cache_allowed() || 200 !== http_response_code();
-	foreach ( headers_list() as $sent ) {
-		if ( 0 === stripos( $sent, 'Set-Cookie:' )
-			|| ( 0 === stripos( $sent, 'Cache-Control:' )
-				&& 1 === preg_match( '/no-store|no-cache|private/i', $sent ) ) ) {
-			$veto = true;
-		}
-	}
+	$veto = chilly_public_cache_veto(
+		headers_list(), chilly_public_cache_allowed(), http_response_code(),
+		defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE );
 	if ( $veto ) {
 		chilly_private_cache_headers();
 		if ( ob_get_level() > 0 ) { ob_end_flush(); }
