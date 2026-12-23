@@ -62,9 +62,10 @@ try {
   const referral = await probe("/", { cookie: "chilly_ref=probe" });
   const wooSession = await probe("/", { cookie: "wp_woocommerce_session_probe=1" });
   const catPath = (home1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product-category\/[^"]+)"/) || [])[1] || "";
-  const prodPath = (home1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product\/[^"]+)"/) || [])[1] || "";
+  let prodPath = (home1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product\/[^"]+)"/) || [])[1] || "";
   const shop1 = await probe("/shop/"), shop2 = await probe("/shop/");
   const cat1 = catPath ? await probe(catPath) : null, cat2 = catPath ? await probe(catPath) : null;
+  if (!prodPath && cat1) prodPath = (cat1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product\/[^"]+)"/) || [])[1] || "";
   const prod1 = prodPath ? await probe(prodPath) : null, prod2 = prodPath ? await probe(prodPath) : null;
   const pub = x => !!x && x.status === 200 && /public/.test(x.cc) && /max-age=60/.test(x.cc)
     && /s-maxage=300/.test(x.cc) && !/no-store/.test(x.cc) && !x.setCookie;
