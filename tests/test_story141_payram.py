@@ -21,25 +21,33 @@ STORY = (R / "stories/STORY-141-payram-connector-dry-run.md").read_text() \
 NOW = 1_800_000_000
 FIXTURE_VALUE = "fixture-value-not-a-real-key"
 INVOICE = {"reference": "chilly-order-42", "order_id": 42, "amount_cents": 1400,
-           "currency": "USD", "network": "base", "expires_at": NOW + 900}
+           "currency": "USD", "token": "USDC", "network": "base", "expires_at": NOW + 900}
 
 
 def classify(event, invoice=INVOICE, now=NOW):
     """Mirror of PayRamCore::classify contract for fixture checks."""
     if not isinstance(event, dict):
         return "rejected_malformed"
-    for key in ("event_id", "reference", "amount_cents", "network", "paid_at"):
+    for key in ("event_id", "reference", "amount_cents", "currency", "token", "network", "paid_at"):
         if key not in event:
             return "rejected_malformed"
     if not isinstance(event["amount_cents"], int) or isinstance(event["amount_cents"], bool):
         return "rejected_malformed"
+    if not isinstance(event["event_id"], str) or not (1 <= len(event["event_id"]) <= 128):
+        return "rejected_malformed"
     if event["reference"] != invoice["reference"]:
         return "review_unknown_invoice"
+    if str(event["currency"]).upper() != invoice["currency"]:
+        return "review_wrong_currency"
+    if str(event["token"]).upper() != invoice["token"]:
+        return "review_wrong_token"
     if str(event["network"]).lower() != invoice["network"]:
         return "review_wrong_network"
+    if int(event["paid_at"]) > now + 300:
+        return "review_future_paid_at"
     if int(event["paid_at"]) > invoice["expires_at"]:
         return "review_late"
-    if event["amount_cents"] < invoice["amount_cents"]:
+    if event["amount_cents"] <= 0 or event["amount_cents"] < invoice["amount_cents"]:
         return "review_underpaid"
     if event["amount_cents"] > invoice["amount_cents"]:
         return "review_overpaid"
@@ -48,7 +56,7 @@ def classify(event, invoice=INVOICE, now=NOW):
 
 def good_event(**over):
     event = {"event_id": "evt-1", "reference": "chilly-order-42", "amount_cents": 1400,
-             "network": "base", "paid_at": NOW}
+             "currency": "USD", "token": "USDC", "network": "base", "paid_at": NOW}
     event.update(over)
     return event
 
@@ -122,6 +130,50 @@ class Story141SourceGuards(unittest.TestCase):
         self.assertIn("manage_options", MAIN)
         self.assertIn("settings_fields", MAIN)
         self.assertIn("register_setting", MAIN)
+
+
+class Story141RepairFixtures(unittest.TestCase):
+    """Review-repair bad fixtures: each defect from the FAIL verdict."""
+
+    def test_wrong_token_and_currency_review(self):
+        self.assertEqual(classify(good_event(token="USDT")), "review_wrong_token")
+        self.assertEqual(classify(good_event(currency="EUR")), "review_wrong_currency")
+        missing = {k: v for k, v in good_event().items() if k != "token"}
+        self.assertEqual(classify(missing), "rejected_malformed")
+
+    def test_future_paid_at_and_non_positive_amount(self):
+        self.assertEqual(classify(good_event(paid_at=NOW + 301)), "review_future_paid_at")
+        self.assertEqual(classify(good_event(amount_cents=0)), "review_underpaid")
+        self.assertEqual(classify(good_event(amount_cents=-5)), "review_underpaid")
+
+    def test_claim_state_machine_source(self):
+        # Once per reference, claim-then-complete, malformed not burned.
+        self.assertIn("creditedReferences", CORE)
+        self.assertIn("function claim", CORE)
+        self.assertIn("function complete", CORE)
+        self.assertIn("Not recorded: the id is not burned", CORE)
+        self.assertIn("UNIQUE KEY claim_reference", MAIN)
+        self.assertIn("'claimed'", MAIN)
+        self.assertIn("error_retry", CORE + MAIN)
+
+    def test_http_base_and_status_source(self):
+        self.assertIn("isValidApiBase", CORE)
+        self.assertIn("PayRamHttp::isValidApiBase( chilly_payram_api_base() )", MAIN)
+        self.assertIn("isSuccessStatus", CORE)
+        self.assertIn("wp_remote_retrieve_response_code", MAIN)
+
+    def test_webhook_bounds_and_settings_source(self):
+        self.assertIn("MAX_BODY_BYTES", CORE + MAIN)
+        self.assertIn("isValidEventId", CORE + MAIN)
+        self.assertIn("'autoload'          => false", MAIN)
+        sanitize = MAIN[MAIN.find("function chilly_payram_sanitize"):]
+        self.assertIn("current_user_can( 'manage_options' )", sanitize[:600])
+
+    def test_deposit_race_and_ledger_scope_source(self):
+        self.assertIn("add_option( $lockKey", MAIN)
+        self.assertIn("add_user_meta( $accountId, $metaKey, $address, true )", MAIN)
+        self.assertIn("No ledger entry is built", MAIN + CORE)
+        self.assertIn("dry_run_proof", MAIN)
 
 
 if __name__ == "__main__":
