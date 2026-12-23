@@ -25,8 +25,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/src/PayRamCore.php';
 
+use ChillyPayRam\PayRamEventInsert;
 use ChillyPayRam\PayRamHttp;
 use ChillyPayRam\PayRamInvoice;
+use ChillyPayRam\PayRamLedgerOnce;
 use ChillyPayRam\PayRamState;
 use ChillyPayRam\PayRamWebhook;
 
@@ -65,6 +67,11 @@ function chilly_payram_api_base(): string {
 	return rtrim( chilly_payram_setting( 'api_base', 'CHILLY_PAYRAM_API_BASE' ), '/' );
 }
 
+function chilly_payram_is_enabled(): bool {
+	$settings = chilly_payram_settings();
+	return ! empty( $settings['enabled'] );
+}
+
 function chilly_payram_is_dry_run(): bool {
 	if ( defined( 'CHILLY_PAYRAM_DRY_RUN' ) ) {
 		return (bool) constant( 'CHILLY_PAYRAM_DRY_RUN' );
@@ -82,8 +89,7 @@ function chilly_payram_is_dry_run(): bool {
  * the key is never sent to a plain-HTTP non-localhost base.
  */
 function chilly_payram_live_calls_allowed(): bool {
-	$settings = chilly_payram_settings();
-	return ! empty( $settings['enabled'] )
+	return chilly_payram_is_enabled()
 		&& ! chilly_payram_is_dry_run()
 		&& defined( 'CHILLY_PAYRAM_ALLOW_LIVE_CALLS' )
 		&& true === constant( 'CHILLY_PAYRAM_ALLOW_LIVE_CALLS' )
@@ -429,9 +435,10 @@ register_activation_hook(
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			event_id VARCHAR(191) NOT NULL,
 			reference VARCHAR(191) NOT NULL,
-			claim_reference VARCHAR(191) NULL,
+			claim_reference VARCHAR(191) NULL DEFAULT NULL,
 			state VARCHAR(64) NOT NULL,
 			amount_cents BIGINT NOT NULL DEFAULT 0,
+			paying_at DATETIME NULL DEFAULT NULL,
 			created_at DATETIME NOT NULL,
 			PRIMARY KEY (id),
 			UNIQUE KEY event_id (event_id),
@@ -439,6 +446,10 @@ register_activation_hook(
 		) {$charset};";
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( $sql );
+		// Repair rows poisoned before the NULL fix: an empty-string
+		// claim_reference would block every later review/proof row
+		// on the unique key. Real claims are never empty.
+		$wpdb->query( "UPDATE {$table} SET claim_reference = NULL WHERE claim_reference = ''" );
 	}
 );
 
@@ -459,6 +470,15 @@ add_action(
 );
 
 function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
+	// Fail closed while the connector is disabled: no signature
+	// work, no database write, no order note, and the event id is
+	// not burned, so the sender's retry can succeed once enabled.
+	if ( ! chilly_payram_is_enabled() ) {
+		return new WP_REST_Response(
+			array( 'state' => PayRamState::ErrorRetry->value ),
+			503
+		);
+	}
 	$rawBody = (string) $request->get_body();
 	// Size cap before signature work or any database write.
 	if ( strlen( $rawBody ) > PayRamWebhook::MAX_BODY_BYTES ) {
@@ -518,6 +538,13 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 			400
 		);
 	}
+	if ( PayRamState::Credited === $state
+		&& ! $invoice->matchesOrderTotal( (string) $order->get_total() ) ) {
+		// Exact against stored meta is not enough: the invoice
+		// amount must equal the WooCommerce order total due.
+		// A mismatch goes to review and never pays the order.
+		$state = PayRamState::ReviewAmountMismatch;
+	}
 
 	if ( $state->isReview() ) {
 		$recorded = chilly_payram_record_event( $eventId, $invoice->reference, $state->value, $amount, null );
@@ -536,6 +563,14 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 	// Exact payment from here. Dry-run records proof only: no
 	// payment_complete, no fulfilment, and the proof row holds no
 	// claim_reference, so it cannot block a later live credit.
+	// Proof requires enabled (checked above) AND dry-run on. If
+	// dry-run is off but live calls are still not allowed (live
+	// switch, base, or key missing), fail closed with a retryable
+	// error and write nothing, instead of recording a proof row
+	// in a half-configured live mode.
+	if ( ! chilly_payram_live_calls_allowed() && ! chilly_payram_is_dry_run() ) {
+		return new WP_REST_Response( array( 'state' => PayRamState::ErrorRetry->value ), 503 );
+	}
 	if ( ! chilly_payram_live_calls_allowed() ) {
 		if ( chilly_payram_reference_has_proof_or_claim( $invoice->reference ) ) {
 			return new WP_REST_Response( array( 'state' => PayRamState::Duplicate->value ), 200 );
@@ -552,9 +587,13 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 	}
 
 	// Live exact payment: claim first (unique event id and unique
-	// claim_reference), then pay, then mark credited. A crash or
-	// failure after the claim leaves state 'claimed'; a retry of
-	// the same event resumes instead of losing a paid order.
+	// claim_reference), then win the atomic claimed -> paying
+	// transition, then pay, then mark credited from paying. Of
+	// two concurrent deliveries of the same event only the paying
+	// winner may call payment_complete; the loser gets a
+	// retryable error while paying is fresh, and a retry after
+	// the stale window reclaims a crashed winner, so a paid
+	// order is never lost and never paid twice.
 	$claim = chilly_payram_claim_credit( $eventId, $invoice->reference, $amount );
 	if ( 'error' === $claim ) {
 		return new WP_REST_Response( array( 'state' => PayRamState::ErrorRetry->value ), 500 );
@@ -562,14 +601,26 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 	if ( 'duplicate' === $claim ) {
 		return new WP_REST_Response( array( 'state' => PayRamState::Duplicate->value ), 200 );
 	}
+	$paying = chilly_payram_begin_paying( $eventId );
+	if ( 'duplicate' === $paying ) {
+		return new WP_REST_Response( array( 'state' => PayRamState::Duplicate->value ), 200 );
+	}
+	if ( 'paying' !== $paying ) {
+		// 'error_retry' (concurrent winner still paying) or
+		// 'error' (database failure): both safe for sender retry.
+		return new WP_REST_Response( array( 'state' => PayRamState::ErrorRetry->value ), 500 );
+	}
 	if ( ! $order->is_paid() ) {
 		$order->payment_complete( $eventId );
 	}
 	if ( ! $order->is_paid() ) {
-		// Row stays 'claimed' so the retry can finish the credit.
+		// Clean failure: release paying -> claimed so the retry
+		// can win the gate and finish the credit.
+		chilly_payram_release_paying( $eventId );
 		return new WP_REST_Response( array( 'state' => PayRamState::ErrorRetry->value ), 500 );
 	}
 	if ( ! chilly_payram_mark_credited( $eventId ) ) {
+		chilly_payram_release_paying( $eventId );
 		return new WP_REST_Response( array( 'state' => PayRamState::ErrorRetry->value ), 500 );
 	}
 	return new WP_REST_Response( array( 'state' => PayRamState::Credited->value ), 200 );
@@ -585,16 +636,19 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
  */
 function chilly_payram_record_event( string $eventId, string $reference, string $state, int $amountCents, ?string $claimReference ): string {
 	global $wpdb;
-	$data    = array(
-		'event_id'        => $eventId,
-		'reference'       => $reference,
-		'claim_reference' => $claimReference,
-		'state'           => $state,
-		'amount_cents'    => $amountCents,
-		'created_at'      => gmdate( 'Y-m-d H:i:s' ),
+	// A null claim is omitted from the insert entirely so the
+	// column stores SQL NULL. Passing null with %s would store
+	// an empty string and the unique claim_reference key would
+	// then reject every later review/proof row.
+	$insert = PayRamEventInsert::build(
+		$eventId,
+		$reference,
+		$state,
+		$amountCents,
+		$claimReference,
+		gmdate( 'Y-m-d H:i:s' )
 	);
-	$formats = array( '%s', '%s', '%s', '%s', '%d', '%s' );
-	$result = $wpdb->insert( $wpdb->prefix . 'chilly_payram_events', $data, $formats );
+	$result = $wpdb->insert( $wpdb->prefix . 'chilly_payram_events', $insert['data'], $insert['formats'] );
 	if ( false !== $result ) {
 		return 'recorded';
 	}
@@ -628,8 +682,12 @@ function chilly_payram_claim_credit( string $eventId, string $reference, int $am
 		// Another distinct event holds this reference's claim.
 		return null !== chilly_payram_claim_row( $reference ) ? 'duplicate' : 'error';
 	}
-	if ( 'claimed' === $row['state'] && $row['reference'] === $reference ) {
-		return 'claimed'; // Resume after a crash or failed payment.
+	if ( ( 'claimed' === $row['state'] || 'paying' === $row['state'] )
+		&& $row['reference'] === $reference ) {
+		// Resume candidate. chilly_payram_begin_paying() is the
+		// atomic gate that decides which delivery actually pays:
+		// a fresh paying row loses there, a stale one reclaims.
+		return 'claimed';
 	}
 	if ( 'credited' === $row['state'] ) {
 		return 'duplicate';
@@ -658,7 +716,8 @@ function chilly_payram_claim_credit( string $eventId, string $reference, int $am
 			return 'claimed';
 		}
 		$fresh = chilly_payram_event_row( $eventId );
-		if ( null !== $fresh && 'claimed' === $fresh['state'] && $fresh['reference'] === $reference ) {
+		if ( null !== $fresh && ( 'claimed' === $fresh['state'] || 'paying' === $fresh['state'] )
+			&& $fresh['reference'] === $reference ) {
 			return 'claimed';
 		}
 		if ( null !== chilly_payram_claim_row( $reference ) ) {
@@ -669,7 +728,95 @@ function chilly_payram_claim_credit( string $eventId, string $reference, int $am
 	return 'duplicate';
 }
 
-/** Mark a claimed event credited (order payment done). */
+/**
+ * Win the atomic claimed -> paying transition for one event.
+ *
+ * Only the winner may call payment_complete. A concurrent
+ * delivery of the same event loses the conditional update and
+ * gets 'error_retry' while the winner's paying row is fresh; a
+ * paying row older than the stale window (winner crashed during
+ * payment) is reclaimed by exactly one retry through a second
+ * conditional update, so the paid order is not lost.
+ *
+ * @return string 'paying' (caller must pay), 'duplicate'
+ *                (already credited), 'error_retry' (another
+ *                delivery is paying now), or 'error'.
+ */
+function chilly_payram_begin_paying( string $eventId ): string {
+	global $wpdb;
+	$table = $wpdb->prefix . 'chilly_payram_events';
+	for ( $attempt = 0; $attempt < 2; $attempt++ ) {
+		$updated = $wpdb->update(
+			$table,
+			array(
+				'state'     => 'paying',
+				'paying_at' => gmdate( 'Y-m-d H:i:s' ),
+			),
+			array(
+				'event_id' => $eventId,
+				'state'    => 'claimed',
+			),
+			array( '%s', '%s' ),
+			array( '%s', '%s' )
+		);
+		if ( 1 === $updated ) {
+			return 'paying';
+		}
+		if ( false === $updated ) {
+			return 'error';
+		}
+		$row = chilly_payram_event_row( $eventId );
+		if ( null === $row ) {
+			return 'error';
+		}
+		if ( PayRamState::Credited->value === $row['state'] ) {
+			return 'duplicate';
+		}
+		if ( 'claimed' === $row['state'] ) {
+			continue; // Released between update and read; retry gate.
+		}
+		if ( 'paying' !== $row['state'] ) {
+			return 'duplicate';
+		}
+		// Stale-paying reclaim: one conditional update, so of two
+		// reclaiming retries only the first still matches the
+		// stale timestamp and wins.
+		$cutoff    = gmdate( 'Y-m-d H:i:s', time() - PayRamLedgerOnce::PAYING_STALE_SECONDS );
+		$reclaimed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$table} SET paying_at = %s WHERE event_id = %s AND state = 'paying' AND (paying_at IS NULL OR paying_at < %s)",
+				gmdate( 'Y-m-d H:i:s' ),
+				$eventId,
+				$cutoff
+			)
+		);
+		if ( 1 === $reclaimed ) {
+			return 'paying';
+		}
+		if ( false === $reclaimed ) {
+			return 'error';
+		}
+		return 'error_retry'; // Fresh paying winner still working.
+	}
+	return 'error_retry';
+}
+
+/**
+ * Release a paying row back to claimed after a clean failure.
+ * Raw SQL so paying_at stores literal NULL, never ''.
+ */
+function chilly_payram_release_paying( string $eventId ): void {
+	global $wpdb;
+	$table = $wpdb->prefix . 'chilly_payram_events';
+	$wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$table} SET state = 'claimed', paying_at = NULL WHERE event_id = %s AND state = 'paying'",
+			$eventId
+		)
+	);
+}
+
+/** Mark the paying winner credited (order payment done). */
 function chilly_payram_mark_credited( string $eventId ): bool {
 	global $wpdb;
 	$updated = $wpdb->update(
@@ -677,7 +824,7 @@ function chilly_payram_mark_credited( string $eventId ): bool {
 		array( 'state' => PayRamState::Credited->value ),
 		array(
 			'event_id' => $eventId,
-			'state'    => 'claimed',
+			'state'    => 'paying',
 		),
 		array( '%s' ),
 		array( '%s', '%s' )
@@ -730,7 +877,7 @@ function chilly_payram_reference_has_proof_or_claim( string $reference ): bool {
 	global $wpdb;
 	$found = $wpdb->get_var(
 		$wpdb->prepare(
-			"SELECT id FROM {$wpdb->prefix}chilly_payram_events WHERE reference = %s AND state IN ('dry_run_proof', 'claimed', 'credited') LIMIT 1",
+			"SELECT id FROM {$wpdb->prefix}chilly_payram_events WHERE reference = %s AND state IN ('dry_run_proof', 'claimed', 'paying', 'credited') LIMIT 1",
 			$reference
 		)
 	);
