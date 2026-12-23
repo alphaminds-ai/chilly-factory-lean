@@ -61,6 +61,12 @@ if (file_get_contents($dir . '/backup.txt') !== $existing) { fwrite(STDERR, "bac
 if (!chilly_cache_guard_install($dir . '/.htaccess', $dir . '/backup.txt')) { fwrite(STDERR, "reinstall failed\n"); exit(1); }
 if (chilly_cache_guard_install($dir . '/missing/.htaccess')) { fwrite(STDERR, "missing must refuse\n"); exit(1); }
 unlink($dir . '/.htaccess'); unlink($dir . '/backup.txt'); rmdir($dir);
+$block = chilly_cache_guard_block();
+$exact = "RewriteRule ^(index\\.php/)?(login|wallet|partner|affiliate|cart|checkout|my-account|factory-dashboard|wp-admin|wp-json|wp-login\\.php)(/|$) - [E=cache-control:no-cache,E=no-lscache:1,NC]";
+if (!str_contains($block, $exact)) { fwrite(STDERR, "exact private line missing\n"); exit(1); }
+foreach (explode("\n", $block) as $line) {
+  if (str_starts_with($line, "RewriteRule ") && substr_count($line, "[") !== 1) { fwrite(STDERR, "rule bracket count: $line\n"); exit(1); }
+}
 echo "guard-ok\n";
 """
         out = subprocess.run([php, "-r", code, str(R / "wp-content/plugins/example-hello-v2/src/PublicCache.php")],

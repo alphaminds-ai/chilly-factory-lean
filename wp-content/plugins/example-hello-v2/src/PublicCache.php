@@ -60,7 +60,7 @@ function chilly_cache_guard_block(): string {
 		'# BEGIN Chilly Cache Guard',
 		'<IfModule LiteSpeed>',
 		'RewriteEngine On',
-		'RewriteRule ^(index\.php/)?(login|wallet|partner|affiliate|cart|checkout|my-account|factory-dashboard|wp-admin|wp-json|wp-login\.php)(/|$) - ' . $env . ' [NC]',
+		'RewriteRule ^(index\.php/)?(login|wallet|partner|affiliate|cart|checkout|my-account|factory-dashboard|wp-admin|wp-json|wp-login\.php)(/|$) - [E=cache-control:no-cache,E=no-lscache:1,NC]',
 		'RewriteCond %{REQUEST_METHOD} !^GET$',
 		'RewriteRule .* - ' . $env,
 		'RewriteCond %{QUERY_STRING} .',
@@ -123,17 +123,20 @@ function chilly_cache_guard_install( string $htaccess_path, ?string $backup_path
 		if ( null === $merged ) { return false; }
 		if ( $merged === $existing ) { return true; }
 		if ( null !== $backup_path && ( is_link( $backup_path )
-			|| false === file_put_contents( $backup_path, $existing, LOCK_EX ) ) ) {
+			|| strlen( $existing ) !== file_put_contents( $backup_path, $existing, LOCK_EX ) ) ) {
 			return false;
 		}
 		$tmp = $htaccess_path . '.chilly-tmp';
 		if ( is_link( $tmp ) || file_exists( $tmp ) ) { return false; }
-		if ( false === file_put_contents( $tmp, $merged, LOCK_EX ) ) {
+		if ( strlen( $merged ) !== file_put_contents( $tmp, $merged, LOCK_EX ) ) {
 			if ( file_exists( $tmp ) && ! is_link( $tmp ) ) { unlink( $tmp ); }
 			return false;
 		}
 		$perms = fileperms( $htaccess_path );
-		if ( false !== $perms ) { chmod( $tmp, $perms & 0777 ); }
+		if ( false === $perms || ! chmod( $tmp, $perms & 0777 ) ) {
+			unlink( $tmp );
+			return false;
+		}
 		if ( ! rename( $tmp, $htaccess_path ) ) {
 			if ( file_exists( $tmp ) && ! is_link( $tmp ) ) { unlink( $tmp ); }
 			return false;
