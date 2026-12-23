@@ -70,15 +70,16 @@ try {
     page.on("pageerror", (e) => errors.push(String(e)));
     let response = await navRetry(`${view.name} goto`, errors, () =>
       page.goto(target, { waitUntil: "domcontentloaded", timeout: 30000 }));
+    const firstResponse = response; // guest, no cookies yet
     // Hard refresh: bypass cache so a stale page cannot pass.
     response = await navRetry(`${view.name} reload`, errors, () =>
       page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }));
     if (!response || response.status() >= 400) {
       throw new Error(`Smoke ${view.name}: status ${response?.status()}`);
     }
-    // Story 141 cache-141: hard-refresh response for guest home
+    // Story 141/142 cache-141: first guest response for home
     // must carry public cache headers, never no-store.
-    const cache141 = response.headers()["cache-control"] || "";
+    const cache141 = firstResponse.headers()["cache-control"] || "";
     if (!/public/.test(cache141) || /no-store/.test(cache141)
         || !/s-maxage=300/.test(cache141))
       throw new Error(`Smoke ${view.name}: cache-141 ${cache141}`);

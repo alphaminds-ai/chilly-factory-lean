@@ -615,6 +615,16 @@
    "clause": "guest GET no query no cookie front/destinations/shop/category/product public max-age=60 s-maxage=300 stale-while-revalidate=600 with LiteSpeed hit proven; login cart checkout account dashboard admin POST logged-in cookie/query no-store",
    "test": "tests/test_story141_performance_cache.py",
    "marker": "qa cache-141-public-private smoke cache-141"
+  },
+  {
+   "id": "DEF-089",
+   "evidence": "Smoke 51369269945 cache-141 private no-store after Story141 deploy; LiteSpeed hit second request, destinations TTFB 2.44s to 0.70s, public upgrade never landed",
+   "fix": "Story 142 ob_start chunk size 0, diagnostic X-Chilly-Cache, smoke first guest response",
+   "regression": "qa cache-141-public-private smoke cache-141",
+   "name": "Output buffer chunk flush sent headers before shutdown cache decision",
+   "clause": "guest public response carries public max-age=60 s-maxage=300 and X-Chilly-Cache public with LiteSpeed hit; private no-store",
+   "test": "tests/test_story142_cache_buffer.py",
+   "marker": "qa cache-141-public-private smoke cache-141"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

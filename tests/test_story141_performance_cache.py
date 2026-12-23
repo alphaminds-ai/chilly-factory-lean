@@ -26,7 +26,7 @@ class Story141(unittest.TestCase):
         self.assertIn("chilly_public_cache_veto", block)
         self.assertIn("chilly_public_cache_purge();", PHP)
         self.assertIn("chilly_private_cache_headers", block)
-        self.assertIn("ob_start()", block)
+        self.assertIn("ob_start( null, 0 )", block)
         self.assertIn("http_response_code()", block)
         self.assertIn("is_feed()", block)
         self.assertIn("nocache_headers()", block)
