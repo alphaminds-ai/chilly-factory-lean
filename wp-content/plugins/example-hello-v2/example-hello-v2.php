@@ -2138,9 +2138,11 @@ function chilly_store_pages(): void {
 	if ( ! get_page_by_path( 'store' ) instanceof WP_Post ) {
 		wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'store', 'post_title' => 'Store', 'post_content' => '[chilly_store]' ) );
 	}
-	if ( '147' !== (string) get_option( 'chilly_store_rewrite_v', '' ) ) {
-		flush_rewrite_rules( false );
-		update_option( 'chilly_store_rewrite_v', '147', false );
+	if ( '149' !== (string) get_option( 'chilly_store_rewrite_v', '' ) ) {
+		// Hard flush: soft flush left /store/SLUG/ at 404 on test2
+		// (Story 147 simulation proof, 2026-12-23).
+		flush_rewrite_rules( true );
+		update_option( 'chilly_store_rewrite_v', '149', false );
 	}
 }
 add_action( 'init', 'chilly_store_pages', 63 );
@@ -2158,6 +2160,7 @@ function chilly_store_form_html( int $user_id ): string {
 		'simulated' => 'Dry-run order simulated. Wallet and ledger updated once. No payment or eSIM was made.',
 		'funds'    => 'Simulation stopped: prepaid wallet balance is too low. No debit was made.',
 		'duplicate' => 'That simulation was already recorded. No second debit was made.',
+		'busy'     => 'Another store save is in progress. Wait a few seconds and try again.',
 	);
 	$html = '<div class="chilly-card" data-reseller-store="1"><h2>Your store</h2>';
 	if ( isset( $notes[ $state ] ) ) {
@@ -2214,7 +2217,7 @@ function chilly_store_save(): void {
 		$held    = (string) get_option( $lock, '' );
 		$held_at = (int) strtok( $held, ':' );
 		if ( '' === $held || ( $held_at > 0 && time() - $held_at < 30 ) ) {
-			wp_safe_redirect( $back . '?store=invalid' ); exit;
+			wp_safe_redirect( $back . '?store=busy' ); exit;
 		}
 		// Steal a stale lock only if it is still the exact row read.
 		$stolen = $wpdb->query( $wpdb->prepare(
