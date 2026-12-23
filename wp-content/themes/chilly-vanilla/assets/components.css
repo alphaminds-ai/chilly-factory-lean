@@ -390,3 +390,8 @@ select:focus, a:focus, button:focus, input:focus {
 .chilly-header-controls > p:has(> .chilly-cart-link) { order: 2; margin: 0; }
 .chilly-header-controls > p:has(> .chilly-theme-toggle) { order: 3; margin: 0; }
 .chilly-header-controls > p:has(> .chilly-locale-controls) { order: 4; margin: 0; }
+
+@media (max-width: 640px) {
+  .chilly-chat-btn { bottom: calc(150px + env(safe-area-inset-bottom)) !important; }
+  .chilly-ai-btn { bottom: calc(90px + env(safe-area-inset-bottom)) !important; }
+}

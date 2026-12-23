@@ -1715,7 +1715,9 @@ for (const view of views) {
         + "#chilly-language,#chilly-currency,.chilly-cart-link")]
         .map(e => e.getBoundingClientRect().height).filter(h => h > 0);
       out.tapMin = targets.length ? Math.min(...targets) : 0;
-      if (chatBtn && chatPanel) {
+      if (chatBtn && chatPanel && getComputedStyle(chatBtn).display === "none") {
+        out.chatEscape = true;
+      } else if (chatBtn && chatPanel) {
         chatBtn.click();
         document.dispatchEvent(new KeyboardEvent("keydown",
           { key: "Escape", bubbles: true }));
