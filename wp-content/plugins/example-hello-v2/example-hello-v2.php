@@ -2167,7 +2167,7 @@ function chilly_store_form_html( int $user_id ): string {
 		$html .= '<p role="status">' . esc_html( $notes[ $state ] ) . '</p>';
 	}
 	if ( '' !== $store['slug'] ) {
-		$url   = home_url( '/store/' . $store['slug'] . '/' );
+		$url   = home_url( '/store/?chilly_store=' . $store['slug'] );
 		$html .= '<p>Storefront: <a href="' . esc_url( $url ) . '">' . esc_html( $url ) . '</a></p>';
 	}
 	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
@@ -2214,6 +2214,8 @@ function chilly_store_save(): void {
 		$lock_value
 	) );
 	if ( 1 !== (int) $got ) {
+		wp_cache_delete( $lock, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
 		$held    = (string) get_option( $lock, '' );
 		$held_at = (int) strtok( $held, ':' );
 		if ( '' === $held || ( $held_at > 0 && time() - $held_at < 30 ) ) {
