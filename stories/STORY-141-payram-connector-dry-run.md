@@ -39,6 +39,40 @@ checkout stays guarded, Pay button disabled, nothing here changes it.
 - Bad fixtures (float/string/bool amount, missing fields, wrong
   signature, replay) SHALL be covered by tests and never credit.
 
+- Repair round (review FAIL on the first head, supersedes the
+  credit-once clause above): credit SHALL be once per event id
+  AND once per invoice reference, through a claimed state first
+  and a credited state after order payment; a distinct exact
+  event for a credited reference SHALL return duplicate and
+  SHALL never fulfil twice.
+- A crash or failure after the claim SHALL leave the event
+  claimed, and a retry of the same event SHALL resume and finish
+  the credit; a database failure that is not a duplicate SHALL
+  return a retryable error and SHALL never be reported as a
+  duplicate success.
+- A malformed event SHALL not be recorded, so its event id is
+  not burned; a corrected exact retry with the same id SHALL be
+  able to credit, and a review or dry-run proof row SHALL be
+  upgradeable by a corrected exact event with the same id.
+- The invoice SHALL record expected currency (USD settlement)
+  and expected token, and an event with a wrong currency or
+  wrong token SHALL enter review and SHALL never credit; a
+  future paid_at beyond tolerance and a non-positive amount
+  SHALL enter review and SHALL never credit.
+- The live gate SHALL validate the API base as HTTPS (localhost
+  testnet excepted) wherever it came from before any key is
+  sent, and a non-2xx or unreadable live response SHALL be an
+  error, never a created invoice or address.
+- The settings option SHALL not autoload, deposit address
+  creation SHALL hold a lock and a unique stored claim so
+  concurrent creation cannot orphan funds, and the public
+  webhook SHALL cap body size and validate event id and
+  reference length before any database write.
+- Credited SHALL mean the WooCommerce order payment only; no
+  ledger entry is built in this skeleton and a real ledger is a
+  later story. Dry-run exact events SHALL record a dry-run proof
+  row tied to the event, holding no claim on the reference.
+
 ## Forbidden
 Real payment, live PayRam calls, live deploy, supplier order,
 secret values anywhere in the repo, weakening any gate, touching
