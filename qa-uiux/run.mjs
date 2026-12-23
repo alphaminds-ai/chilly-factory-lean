@@ -443,14 +443,34 @@ for (const view of views) {
       return {
         sizes: rects.map(r => r ? [Math.round(r.width), Math.round(r.height)] : null),
         targets44: rects.every(r => r && r.width >= 44 && r.height >= 44),
-        truncation: els.every(e => e && e.scrollWidth <= e.clientWidth + 1),
+        truncation: els.every(e => {
+          if (!e || e.scrollWidth > e.clientWidth + 1) return false;
+          if (e.tagName !== "SELECT")
+            return e.scrollHeight <= e.clientHeight + 1;
+          const cs = getComputedStyle(e);
+          const canvas = document.createElement("canvas").getContext("2d");
+          canvas.font = cs.font;
+          const textW = canvas.measureText(e.selectedOptions[0]?.textContent || "").width;
+          const inner = e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 28;
+          return textW <= inner + 1;
+        }),
         edge: rects.every(r => r && r.left >= 8 && innerWidth - r.right >= 8),
-        aligned: rects.every((r, i) => !r || rects.every((q, j) => j <= i || !q
-          || Math.abs((r.top + r.bottom) / 2 - (q.top + q.bottom) / 2) > 22
-          || Math.abs((r.top + r.bottom) / 2 - (q.top + q.bottom) / 2) <= 6)),
+        aligned: (() => {
+          const centers = rects.map(r => r && (r.top + r.bottom) / 2);
+          if (centers.some(c => c === null)) return false;
+          const rows = [];
+          for (const c of centers) {
+            const row = rows.find(r => Math.abs(r - c) <= 6);
+            if (row === undefined) rows.push(c);
+          }
+          const maxRows = innerWidth <= 640 ? 2 : 1;
+          return rows.length <= maxRows
+            && centers.every(c => rows.some(r => Math.abs(r - c) <= 6));
+        })(),
         noMenu: ![...document.querySelectorAll(".chilly-header nav, .chilly-header .wp-block-navigation__responsive-container-open, .chilly-header .chilly-get-esim")]
           .some(e => e.getBoundingClientRect().width > 0),
-        flagSymbol: /\u{1F1EC}\u{1F1E7}/u.test(header?.innerText || "") && /\$ USD/.test(header?.innerText || ""),
+        flagSymbol: /\u{1F1EC}\u{1F1E7}/u.test(els[3]?.selectedOptions[0]?.textContent || "")
+          && /\$ USD/.test(els[4]?.selectedOptions[0]?.textContent || ""),
         askBarOverlap: !!bar && bar.height > 0 && ask.some(r => overlap(r, bar)),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
