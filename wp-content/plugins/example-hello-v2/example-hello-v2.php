@@ -2047,7 +2047,8 @@ function chilly_dashboard_shortcode(): string {
 			. wp_nonce_field( 'chilly_markup', '_wpnonce', true, false )
 			. '<input type="hidden" name="action" value="chilly_markup" />'
 			. '<label>Markup percent <input type="number" name="markup_percent" min="0" max="200" value="' . esc_attr( (string) $markup ) . '" /></label>'
-			. '<button type="submit">Save markup</button></form></div>';
+			. '<button type="submit">Save markup</button></form></div>'
+			. chilly_store_form_html( $user->ID );
 	}
 	return $html . '</section>';
 }
@@ -2066,6 +2067,261 @@ function chilly_markup_save(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
+
+/**
+ * Story 147: smallest safe reseller store provisioning, test2 only.
+ * One store per reseller, unique slug claimed atomically in options,
+ * cosmetic colour only, PNG/WEBP logo URL only, catalogue derived
+ * live from published products, prices = published price + reseller
+ * markup in integer cents. No supplier cost, key or meta is ever
+ * rendered. Checkout stays dry-run disabled. Simulated orders debit
+ * the prepaid wallet conditionally and append one ledger row, once
+ * per idempotency key; no payment or provisioning call exists.
+ */
+function chilly_store_owner_id( string $slug ): int {
+	$owner = get_option( 'chilly_store_slug_' . $slug, 0 );
+	return is_numeric( $owner ) ? (int) $owner : 0;
+}
+
+/** @return array{name:string,slug:string,color:string,logo:string,status:string} */
+function chilly_store_of( int $user_id ): array {
+	$g = static fn( string $k ): string => (string) get_user_meta( $user_id, 'chilly_store_' . $k, true );
+	return array(
+		'name'   => $g( 'name' ),
+		'slug'   => $g( 'slug' ),
+		'color'  => $g( 'color' ),
+		'logo'   => $g( 'logo' ),
+		'status' => $g( 'status' ),
+	);
+}
+
+function chilly_store_pages(): void {
+	if ( ! chilly_catalogue_host_ok() ) { return; }
+	add_rewrite_rule( '^store/([a-z0-9-]+)/?$', 'index.php?pagename=store&chilly_store=$matches[1]', 'top' );
+	if ( ! get_page_by_path( 'store' ) instanceof WP_Post ) {
+		wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'store', 'post_title' => 'Store', 'post_content' => '[chilly_store]' ) );
+	}
+	if ( '147' !== (string) get_option( 'chilly_store_rewrite_v', '' ) ) {
+		flush_rewrite_rules( false );
+		update_option( 'chilly_store_rewrite_v', '147', false );
+	}
+}
+add_action( 'init', 'chilly_store_pages', 63 );
+add_filter( 'query_vars', static fn( array $vars ): array => array_merge( $vars, array( 'chilly_store' ) ) );
+
+/** Partner store form, appended to the reseller dashboard card. */
+function chilly_store_form_html( int $user_id ): string {
+	$store  = chilly_store_of( $user_id );
+	$state  = isset( $_GET['store'] ) ? sanitize_key( wp_unslash( $_GET['store'] ) ) : '';
+	$notes  = array(
+		'saved'    => 'Store saved. Your storefront is live on this test site in dry-run mode.',
+		'slug'     => 'That store address is taken or not allowed. Choose another.',
+		'logo'     => 'Logo must be an https PNG or WEBP image. SVG and JPG are not allowed.',
+		'invalid'  => 'Check the store name, address and colour, then try again.',
+		'simulated' => 'Dry-run order simulated. Wallet and ledger updated once. No payment or eSIM was made.',
+		'funds'    => 'Simulation stopped: prepaid wallet balance is too low. No debit was made.',
+		'duplicate' => 'That simulation was already recorded. No second debit was made.',
+	);
+	$html = '<div class="chilly-card" data-reseller-store="1"><h2>Your store</h2>';
+	if ( isset( $notes[ $state ] ) ) {
+		$html .= '<p role="status">' . esc_html( $notes[ $state ] ) . '</p>';
+	}
+	if ( '' !== $store['slug'] ) {
+		$url   = home_url( '/store/' . $store['slug'] . '/' );
+		$html .= '<p>Storefront: <a href="' . esc_url( $url ) . '">' . esc_html( $url ) . '</a></p>';
+	}
+	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_store_save', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_store_save" />'
+		. '<label>Store name <input type="text" name="store_name" required maxlength="60" value="' . esc_attr( $store['name'] ) . '" /></label>'
+		. '<label>Store address <input type="text" name="store_slug" required maxlength="40" pattern="[a-z0-9-]+" value="' . esc_attr( $store['slug'] ) . '" /></label>'
+		. '<label>Brand colour <input type="color" name="store_color" value="' . esc_attr( '' !== $store['color'] ? $store['color'] : '#0b7285' ) . '" /></label>'
+		. '<label>Logo image address (PNG or WEBP only) <input type="url" name="store_logo" maxlength="300" value="' . esc_attr( $store['logo'] ) . '" /></label>'
+		. '<button type="submit">Save store</button></form>'
+		. '<p>Cosmetic colour and logo only. Plans and prices come from the published catalogue plus your markup. Dry-run: checkout and provisioning stay disabled.</p></div>';
+	return $html;
+}
+
+/** Save own store only; slug claim is atomic and never stolen. */
+function chilly_store_save(): void {
+	check_admin_referer( 'chilly_store_save' );
+	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
+	require_once __DIR__ . '/src/ResellerStore.php';
+	$user = wp_get_current_user();
+	$back = home_url( '/partner/' );
+	if ( $user->ID <= 0 || ! in_array( 'chilly_reseller', $user->roles, true ) ) {
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
+	$name  = isset( $_POST['store_name'] ) ? sanitize_text_field( wp_unslash( $_POST['store_name'] ) ) : '';
+	$slug  = isset( $_POST['store_slug'] ) ? sanitize_title( wp_unslash( $_POST['store_slug'] ) ) : '';
+	$color = isset( $_POST['store_color'] ) ? sanitize_text_field( wp_unslash( $_POST['store_color'] ) ) : '';
+	$logo  = isset( $_POST['store_logo'] ) ? esc_url_raw( wp_unslash( $_POST['store_logo'] ) ) : '';
+	if ( '' === $name || strlen( $name ) > 60 || ! \ChillyLean\ResellerStore::slugOk( $slug )
+		|| \ChillyLean\ResellerStore::slugReserved( $slug ) || ! \ChillyLean\ResellerStore::colorOk( $color ) ) {
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
+	if ( ! \ChillyLean\ResellerStore::logoOk( $logo ) ) {
+		wp_safe_redirect( $back . '?store=logo' ); exit;
+	}
+	global $wpdb;
+	$old = chilly_store_of( $user->ID );
+	if ( $old['slug'] !== $slug ) {
+		$claimed = $wpdb->query( $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+			'chilly_store_slug_' . $slug,
+			(string) $user->ID
+		) );
+		if ( 1 !== (int) $claimed && chilly_store_owner_id( $slug ) !== $user->ID ) {
+			wp_safe_redirect( $back . '?store=slug' ); exit;
+		}
+		if ( '' !== $old['slug'] && chilly_store_owner_id( $old['slug'] ) === $user->ID ) {
+			delete_option( 'chilly_store_slug_' . $old['slug'] );
+		}
+	}
+	foreach ( array( 'name' => $name, 'slug' => $slug, 'color' => strtolower( $color ), 'logo' => $logo, 'status' => 'active' ) as $k => $v ) {
+		update_user_meta( $user->ID, 'chilly_store_' . $k, $v );
+	}
+	wp_safe_redirect( $back . '?store=saved' ); exit;
+}
+add_action( 'admin_post_chilly_store_save', 'chilly_store_save' );
+
+/**
+ * Published catalogue for one store: destination categories with a
+ * published product, cheapest published plan per destination.
+ * Supplier meta is never read for display.
+ *
+ * @return array<int,array{destination:string,plan:string,base_cents:int,product_id:int}>
+ */
+function chilly_store_catalogue( int $limit = 12 ): array {
+	global $wpdb;
+	$rows = $wpdb->get_results( $wpdb->prepare(
+		"SELECT t.name AS destination, p.ID AS product_id, p.post_title AS plan,
+			CAST(pm.meta_value AS DECIMAL(12,2)) AS price
+		 FROM {$wpdb->posts} p
+		 INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_price'
+		 INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+		 INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_cat'
+		 INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
+		 WHERE p.post_type = 'product' AND p.post_status = 'publish'
+		 AND pm.meta_value REGEXP '^[0-9]+(\\.[0-9]{1,2})?$'
+		 ORDER BY t.name ASC, price ASC LIMIT %d",
+		$limit * 40
+	), ARRAY_A );
+	$out = array();
+	if ( is_array( $rows ) ) {
+		foreach ( $rows as $row ) {
+			$dest = (string) $row['destination'];
+			if ( isset( $out[ $dest ] ) ) { continue; }
+			$out[ $dest ] = array(
+				'destination' => $dest,
+				'plan'        => (string) $row['plan'],
+				'base_cents'  => (int) round( (float) $row['price'] * 100 ),
+				'product_id'  => (int) $row['product_id'],
+			);
+			if ( count( $out ) >= $limit ) { break; }
+		}
+	}
+	return array_values( $out );
+}
+
+/** Public storefront: one store, its colour, logo, markup prices. */
+function chilly_store_shortcode(): string {
+	if ( ! chilly_catalogue_host_ok() ) { return '<p>Stores are available on the staging store.</p>'; }
+	require_once __DIR__ . '/src/ResellerStore.php';
+	$slug  = sanitize_title( (string) get_query_var( 'chilly_store' ) );
+	$owner = '' !== $slug ? chilly_store_owner_id( $slug ) : 0;
+	$store = $owner > 0 ? chilly_store_of( $owner ) : array( 'name' => '', 'slug' => '', 'color' => '', 'logo' => '', 'status' => '' );
+	if ( $owner <= 0 || $store['slug'] !== $slug || 'active' !== $store['status'] ) {
+		return '<section class="chilly-card" data-store-missing="1"><h2>Store not found</h2><p>Check the store address, or browse <a href="' . esc_url( home_url( '/destinations/' ) ) . '">all destinations</a>.</p></section>';
+	}
+	$markup = (int) get_user_meta( $owner, 'chilly_markup_percent', true );
+	$color  = \ChillyLean\ResellerStore::colorOk( $store['color'] ) ? $store['color'] : '#0b7285';
+	$html   = '<section class="chilly-store" data-store="' . esc_attr( $slug ) . '" style="--chilly-store-accent:' . esc_attr( $color ) . '">'
+		. '<div class="chilly-card" style="border-top:6px solid ' . esc_attr( $color ) . '">';
+	if ( '' !== $store['logo'] && \ChillyLean\ResellerStore::logoOk( $store['logo'] ) ) {
+		$html .= '<img src="' . esc_url( $store['logo'] ) . '" alt="' . esc_attr( $store['name'] ) . ' logo" width="160" height="64" style="max-width:160px;height:auto" />';
+	}
+	$html .= '<h2>' . esc_html( $store['name'] ) . '</h2>'
+		. '<p>Travel eSIM plans. Prices in USD. Dry-run test store: checkout and provisioning are disabled, no payment is taken.</p></div>'
+		. '<div class="chilly-store-grid" style="display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))">';
+	foreach ( chilly_store_catalogue() as $item ) {
+		$cents = \ChillyLean\ResellerStore::priceCents( $item['base_cents'], $markup );
+		$html .= '<article class="chilly-card" data-store-plan="1"><h3>' . esc_html( $item['destination'] ) . '</h3>'
+			. '<p>' . esc_html( $item['plan'] ) . '</p>'
+			. '<p><strong>USD ' . esc_html( number_format( $cents / 100, 2 ) ) . '</strong></p>'
+			. '<p><a href="' . esc_url( home_url( '/checkout/?chilly-dry-run=1&store=' . $slug ) ) . '">Checkout (dry-run disabled)</a></p></article>';
+	}
+	$html .= '</div>';
+	if ( get_current_user_id() === $owner ) {
+		$items = chilly_store_catalogue( 1 );
+		if ( array() !== $items ) {
+			$first = $items[0];
+			$cents = \ChillyLean\ResellerStore::priceCents( $first['base_cents'], $markup );
+			$html .= '<div class="chilly-card" data-store-simulate="1"><h3>Simulate one dry-run order</h3>'
+				. '<p>' . esc_html( $first['destination'] ) . ' — ' . esc_html( $first['plan'] ) . ' — USD ' . esc_html( number_format( $cents / 100, 2 ) )
+				. ' from your prepaid wallet. Simulation only: no payment, no eSIM.</p>'
+				. '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+				. wp_nonce_field( 'chilly_store_simulate', '_wpnonce', true, false )
+				. '<input type="hidden" name="action" value="chilly_store_simulate" />'
+				. '<input type="hidden" name="product_id" value="' . esc_attr( (string) $first['product_id'] ) . '" />'
+				. '<button type="submit">Simulate dry-run order</button></form></div>';
+		}
+	}
+	return $html . '</section>';
+}
+add_shortcode( 'chilly_store', 'chilly_store_shortcode' );
+
+/**
+ * Simulate one store order against the owner's prepaid wallet.
+ * Server recomputes price from the published product and own
+ * markup; the browser amount is never trusted. Conditional debit,
+ * one order row, one ledger row, idempotent per simulation key.
+ */
+function chilly_store_simulate(): void {
+	check_admin_referer( 'chilly_store_simulate' );
+	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
+	require_once __DIR__ . '/src/ResellerStore.php';
+	$user = wp_get_current_user();
+	$back = home_url( '/partner/' );
+	if ( $user->ID <= 0 || ! in_array( 'chilly_reseller', $user->roles, true ) ) {
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
+	$store      = chilly_store_of( $user->ID );
+	$product_id = isset( $_POST['product_id'] ) ? absint( wp_unslash( $_POST['product_id'] ) ) : 0;
+	$price_raw  = (string) get_post_meta( $product_id, '_price', true );
+	$published  = 'product' === get_post_type( $product_id ) && 'publish' === get_post_status( $product_id );
+	if ( '' === $store['slug'] || ! $published || 1 !== preg_match( '/^[0-9]+(\.[0-9]{1,2})?$/', $price_raw ) ) {
+		wp_safe_redirect( $back . '?store=invalid' ); exit;
+	}
+	$markup = (int) get_user_meta( $user->ID, 'chilly_markup_percent', true );
+	$cents  = \ChillyLean\ResellerStore::priceCents( (int) round( (float) $price_raw * 100 ), $markup );
+	if ( $cents <= 0 ) { wp_safe_redirect( $back . '?store=invalid' ); exit; }
+	global $wpdb;
+	$w   = $wpdb->prefix . 'chilly_wallets';
+	$o   = $wpdb->prefix . 'chilly_orders';
+	$l   = $wpdb->prefix . 'chilly_ledger';
+	$key = 'store-sim-' . $store['slug'] . '-' . $product_id . '-' . gmdate( 'YmdH' );
+	$wpdb->query( 'START TRANSACTION' ); // phpcs:ignore
+	$existing = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE idempotency_key = %s", $key ) ); // phpcs:ignore
+	if ( $existing > 0 ) {
+		$wpdb->query( 'COMMIT' ); // phpcs:ignore
+		wp_safe_redirect( $back . '?store=duplicate' ); exit;
+	}
+	$debited = $wpdb->query( $wpdb->prepare( "UPDATE $w SET balance_cents = balance_cents - %d WHERE user_id = %d AND balance_cents >= %d", $cents, $user->ID, $cents ) ); // phpcs:ignore
+	if ( 1 !== (int) $debited ) {
+		$wpdb->query( 'ROLLBACK' ); // phpcs:ignore
+		wp_safe_redirect( $back . '?store=funds' ); exit;
+	}
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $o (idempotency_key, user_id) VALUES (%s, %d)", $key, $user->ID ) ); // phpcs:ignore
+	if ( 1 !== (int) $inserted ) {
+		$wpdb->query( 'ROLLBACK' ); // phpcs:ignore
+		wp_safe_redirect( $back . '?store=duplicate' ); exit;
+	}
+	$wpdb->insert( $l, array( 'user_id' => $user->ID, 'cents' => -$cents, 'kind' => 'store_simulation' ) );
+	$wpdb->query( 'COMMIT' ); // phpcs:ignore
+	wp_safe_redirect( $back . '?store=simulated' ); exit;
+}
+add_action( 'admin_post_chilly_store_simulate', 'chilly_store_simulate' );
 
 /** Login/dashboard marker for smoke/QA. */
 function chilly_login_marker(): void {
