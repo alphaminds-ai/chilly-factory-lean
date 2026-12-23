@@ -605,6 +605,16 @@
    "clause": "phone destination rows keep visible two-letter flag code and non-none card shadow while height stays 56-72px",
    "test": "tests/test_story139_flag_code_shadow.py",
    "marker": "qa flags-106 dest-cards-107"
+  },
+  {
+   "id": "DEF-088",
+   "evidence": "Sohail 2026-12-23 18:45 Asia/Dubai test2 not loading; home TTFB 1.61s destinations 1.68s, no-store, LiteSpeed miss, Cloudflare DYNAMIC",
+   "fix": "Story 141 guest public allowlist page cache, private no-store, purge only on successful deploy-ensure",
+   "regression": "qa-uiux cache-141-public-private; smoke cache-141",
+   "name": "Guest public HTML uncached and purge-all on every page made test2 slow",
+   "clause": "guest GET no query no cookie front/destinations/shop/category/product public max-age=60 s-maxage=3600 stale-while-revalidate=86400 with LiteSpeed hit proven; login cart checkout account dashboard admin POST logged-in cookie/query no-store",
+   "test": "tests/test_story141_performance_cache.py",
+   "marker": "qa cache-141-public-private smoke cache-141"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

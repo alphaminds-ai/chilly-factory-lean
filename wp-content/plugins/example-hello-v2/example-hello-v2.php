@@ -1688,19 +1688,45 @@ function chilly_coming_soon_exclude_test2( bool $excluded ): bool {
 }
 add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2' );
 
-/** DEF-009: stale LiteSpeed cache served the old coming-soon shop page
- * after the option fix. Staging responses are never cached, and the
- * every uncached staging response purges stale entries. */
-function chilly_staging_no_cache(): void {
+/**
+ * Story 141 (DEF-088): guest public pages may page-cache; every
+ * personal or stateful response stays no-store. Allowlist only:
+ * guest GET, no query, no cookie, no authorization header, front
+ * page, /destinations/, shop archive, product category, single
+ * product. Language, currency and theme are browser-applied, so
+ * guest HTML is identical for every guest. Purge-all lives on
+ * successful deploy-ensure only (DEF-009 stale page protection
+ * without private visits wiping the public cache).
+ */
+function chilly_public_cache_allowed(): bool {
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+	if ( 'GET' !== $method || array() !== $_GET || array() !== $_COOKIE
+		|| isset( $_SERVER['HTTP_AUTHORIZATION'] ) || isset( $_SERVER['HTTP_COOKIE'] )
+		|| is_user_logged_in() || is_admin() || wp_doing_ajax()
+		|| ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || is_search() ) {
+		return false;
+	}
+	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ), '/' ) : '';
+	if ( 'destinations' === $path ) { return true; }
+	if ( is_404() ) { return false; }
+	return is_front_page() || is_post_type_archive( 'product' )
+		|| is_tax( 'product_cat' ) || is_singular( 'product' );
+}
+function chilly_staging_cache_headers(): void {
 	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
+	if ( chilly_public_cache_allowed() ) {
+		header_remove( 'Pragma' );
+		header( 'Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400' );
+		header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
+		header( 'X-LiteSpeed-Cache-Control: public,max-age=3600' );
+		return;
+	}
 	nocache_headers();
 	header( 'X-LiteSpeed-Cache-Control: no-cache' );
-	// Repeatable purge: staging only, no-cache anyway. A stale cached
-	// shop page never runs PHP, so any uncached page must purge it;
-	// DEF-009 closes only when post-deploy QA proves shop renders.
-	header( 'X-LiteSpeed-Purge: *' );
 }
-add_action( 'template_redirect', 'chilly_staging_no_cache', 0 );
+add_action( 'template_redirect', 'chilly_staging_cache_headers', 0 );
 
 /**
  * Story 20: email-code + social login, reseller/affiliate/wallet dashboard.

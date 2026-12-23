@@ -512,6 +512,9 @@ function chilly_factory_dashboard_deploy_ensure_hook(): void {
 	status_header( $result['status'] );
 	header( 'Content-Type: application/json' );
 	header( 'Cache-Control: no-store' );
+	// Story 141: deploy is the one purge point for guest public
+	// page cache, so new code never serves stale public HTML.
+	if ( 200 === $result['status'] ) { header( 'X-LiteSpeed-Purge: *' ); }
 	echo (string) json_encode( array( 'state' => $result['state'] ) );
 	exit;
 }

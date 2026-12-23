@@ -31,7 +31,35 @@ const QA_DEADLINE_MS = 35 * 60_000;
 const CATALOGUE_WAIT_MS = 240_000;
 let catalogueWaited = false;
 const qaStarted = Date.now();
+// Story 141 (DEF-088): guest public cache, private no-store.
+// Fresh request context sends no cookies, like a first guest.
 const browser = await chromium.launch();
+try {
+  const probe = async (path, headers = {}) => {
+    const t = Date.now();
+    const ctx = await browser.newContext();
+    try {
+      const res = await ctx.request.get(BASE + path, { headers, maxRedirects: 0 });
+      await res.text();
+      const h = res.headers();
+      return { status: res.status(), ms: Date.now() - t,
+        cc: h["cache-control"] || "", ls: h["x-litespeed-cache"] || "",
+        cf: h["cf-cache-status"] || "" };
+    } finally { await ctx.close(); }
+  };
+  const home1 = await probe("/"), home2 = await probe("/");
+  const dest1 = await probe("/destinations/"), dest2 = await probe("/destinations/");
+  const cart = await probe("/cart/"), account = await probe("/my-account/");
+  const cookie = await probe("/", { cookie: "chilly_probe=1" });
+  const query = await probe("/?chilly_probe=1");
+  const pub = x => x.status === 200 && /public/.test(x.cc) && /max-age=60/.test(x.cc)
+    && /s-maxage=3600/.test(x.cc) && !/no-store/.test(x.cc);
+  const priv = x => /no-store|no-cache/.test(x.cc) && !/public/.test(x.cc);
+  rec("cache-141-public-private", "all",
+    pub(home2) && pub(dest2) && home2.ls === "hit" && dest2.ls === "hit"
+      && priv(cart) && priv(account) && priv(cookie) && priv(query),
+    JSON.stringify({ home1, home2, dest1, dest2, cart, account, cookie, query }));
+} catch (e) { rec("cache-141-public-private", "all", false, e.message); }
 let firstProduct = null, firstCategory = null;
 for (const view of views) {
   const ctx = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.scheme });

@@ -76,6 +76,12 @@ try {
     if (!response || response.status() >= 400) {
       throw new Error(`Smoke ${view.name}: status ${response?.status()}`);
     }
+    // Story 141 cache-141: hard-refresh response for guest home
+    // must carry public cache headers, never no-store.
+    const cache141 = response.headers()["cache-control"] || "";
+    if (!/public/.test(cache141) || /no-store/.test(cache141)
+        || !/s-maxage=3600/.test(cache141))
+      throw new Error(`Smoke ${view.name}: cache-141 ${cache141}`);
     const header = response.headers()["x-robots-tag"] || "";
     const meta = await page.evaluate(() =>
       document.querySelector('meta[name="robots"]')?.content || "");
