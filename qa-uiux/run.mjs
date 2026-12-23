@@ -1717,7 +1717,7 @@ for (const view of views) {
         + "#chilly-language,#chilly-currency,.chilly-cart-link")]
         .map(e => e.getBoundingClientRect().height).filter(h => h > 0);
       out.tapMin = targets.length ? Math.min(...targets) : 0;
-      if (chatBtn && chatPanel && getComputedStyle(chatBtn).display === "none" && window.innerWidth <= 1024 && document.body.classList.contains("home")) {
+      if (chatBtn && chatPanel && chatBtn.getBoundingClientRect().width === 0 && window.innerWidth <= 1024 && document.body.classList.contains("home")) {
         out.chatEscape = true;
       } else if (chatBtn && chatPanel) {
         chatBtn.click();
