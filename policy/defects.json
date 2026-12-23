@@ -675,6 +675,16 @@
    "clause": "private paths, non-GET, query, cookie and authorization never LiteSpeed hit and no-store; guest public home destinations shop category product public hit",
    "test": "tests/test_story148_litespeed_private_guard.py",
    "marker": "qa cache-141-public-private smoke cache-141"
+  },
+  {
+   "id": "DEF-095",
+   "evidence": "Sohail phone screenshots 2026-12-23 22:06 Asia/Dubai desktop mode one long full-width destination row; live CSS pointer coarse max-1024 one column, max-768 one column",
+   "fix": "Story 152 remove pointer coarse rule, 768 destinations two columns, QA dest-columns-152 widths 390 768 980 1024 1440 light dark",
+   "regression": "qa dest-columns-152 dest-cards-126-phone-one-column desktop-preserve-126 header-us09-145",
+   "name": "Phone desktop mode destination rows full width",
+   "clause": "390 one compact column, 768 two columns, 980 1024 coarse three columns, 1440 three columns, no overflow truncation overlap",
+   "test": "tests/test_story152_destination_columns.py",
+   "marker": "qa dest-columns-152"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
