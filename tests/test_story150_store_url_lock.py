@@ -7,5 +7,7 @@ class Story150(unittest.TestCase):
         # Lock half superseded by Story 151 advisory lock.
         self.assertIn("/store/?chilly_store=", PHP)
         self.assertIn("GET_LOCK(%s, 0)", PHP)
+        self.assertIn("wp_cache_delete( 'notoptions', 'options' )", PHP)
+        self.assertIn("RELEASE_LOCK(%s)", PHP)
 if __name__ == "__main__":
     unittest.main()
