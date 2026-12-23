@@ -4423,7 +4423,7 @@ function chilly_ops_render(): void {
 	$wallet_total = (int) ( $wallet['total'] ?? 0 );
 	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch );
 	$catalogue = chilly_catalogue_derived();
-	$cat_state = chilly_ops_catalogue_state( (string) ( $catalogue['state'] ?? 'unknown' ) );
+	$cat_state = chilly_ops_catalogue_state( $catalogue['state'] );
 	echo '<div class="wrap" data-chilly-ops="1"><h1>Chilly Ops</h1>';
 	echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '">'
 		. '<input type="hidden" name="page" value="chilly-ops" />'
@@ -4456,9 +4456,9 @@ function chilly_ops_render(): void {
 	echo '<section data-ops-section="supplier"><h2>Supplier balance</h2>'
 		. '<p>State: unknown, not connected. No supplier key or cost is shown here.</p></section>';
 	echo '<section data-ops-section="catalogue"><h2>Catalogue sync</h2>'
-		. '<p>State: ' . esc_html( $cat_state ) . '. Published plans: ' . esc_html( (string) (int) ( $catalogue['published'] ?? 0 ) )
-		. '. Destinations: ' . esc_html( (string) (int) ( $catalogue['destinations'] ?? 0 ) )
-		. '. Total expected: ' . esc_html( (string) (int) ( $catalogue['total'] ?? 0 ) ) . '.</p></section>';
+		. '<p>State: ' . esc_html( $cat_state ) . '. Published plans: ' . esc_html( (string) $catalogue['published'] )
+		. '. Destinations: ' . esc_html( (string) $catalogue['destinations'] )
+		. '. Total expected: ' . esc_html( (string) $catalogue['total'] ) . '.</p></section>';
 	echo '<section data-ops-section="zero-total"><h2>Zero-total approvals</h2>'
 		. '<p>State: unknown. No zero-total approval queue is connected yet, so no approval action exists here.</p></section>';
 	echo '</div>';
