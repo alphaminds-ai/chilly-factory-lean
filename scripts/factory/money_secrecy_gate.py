@@ -73,7 +73,7 @@ SENSITIVE_IDENT = re.compile(
     r"|(?:->|\.)\s*" + _SENSITIVE_NAME + r"\b"
     r"|\b(?:ESIMACCESS|SUPPLIER|PROVIDER)_\w*(?:KEY|SECRET|TOKEN)\b"
     r"|(?:->|\.)\s*(?:email|phone)\b|\[\s*['\"]cost['\"]\s*\]"
-    r"|get_(?:post|user|order)_meta\s*\([^)]*['\"]_?\w*"
+    r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
     + _SENSITIVE_NAME + r"\w*['\"])", re.I)
 
 # --- Sinks -------------------------------------------------------------
