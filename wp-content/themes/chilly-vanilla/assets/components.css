@@ -409,7 +409,9 @@ select:focus, a:focus, button:focus, input:focus {
   body.home .chilly-ai, body.home .chilly-chat { display: none !important; }
 }
 
-/* Story 138 (DEF-086): Sohail 2026-12-23 12:42 still saw
+/* Story 138 (DEF-086) + Story 139 (DEF-087): flag code
+ * stays visible and card shadow stays, or flags-106 and
+ * dest-cards-107 gates fail. Story 138 (DEF-086): Sohail 2026-12-23 12:42 still saw
  * horizontal country names taking the whole phone screen.
  * Phone rows stay one after another, but compact: no giant
  * pill cards. Desktop three columns are untouched. */
@@ -417,10 +419,10 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-dest-list { grid-template-columns: 1fr; gap: 8px; margin-top: 16px; }
   .chilly-dest-list a {
     padding: 10px 12px; gap: 10px; min-height: 56px;
-    border-radius: 16px; box-shadow: none;
+    border-radius: 16px;
   }
   .chilly-dest-list .chilly-flag { font-size: 1.25rem; }
-  .chilly-dest-list .chilly-flag-code { display: none; }
+  .chilly-dest-list .chilly-flag-code { font-size: 0.5625rem; line-height: 1.1; }
   .chilly-dest-main { gap: 2px; }
   .chilly-dest-name { font-size: 1rem; line-height: 1.25; }
   .chilly-dest-meta { font-size: 0.8125rem; line-height: 1.3; }
