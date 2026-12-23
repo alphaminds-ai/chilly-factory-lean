@@ -56,4 +56,4 @@ changing old ledger, wallet or simulation behaviour?
   or unknown never PASS.
 - DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
 - SAVE: verdicts, run ids, proof marker values, no secrets.
-- PICK: merge and deploy test2, repair, next, park or discard.
+- PICK: merge and deploy test2, repair, next, park or discard, owner.
