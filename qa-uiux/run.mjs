@@ -429,6 +429,35 @@ for (const view of views) {
       && dd.orderXY.every((p,i,a)=>i===0||p[1]>a[i-1][1]+10||(Math.abs(p[1]-a[i-1][1])<=10&&p[0]>a[i-1][0]))
       && Math.abs(dd.orderXY[0][1]-dd.orderXY[1][1])<=10,
       JSON.stringify(dd).slice(0,600));
+    const us09 = await page.evaluate(() => {
+      const sels = [".chilly-login-link", ".chilly-cart-link", ".chilly-theme-toggle",
+        ".chilly-language-select", ".chilly-currency-select"];
+      const els = sels.map(sel => document.querySelector(".chilly-header " + sel));
+      const rects = els.map(e => e?.getBoundingClientRect());
+      const header = document.querySelector(".chilly-header");
+      const overlap = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1
+        && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+      const bar = document.querySelector(".chilly-bottom-bar")?.getBoundingClientRect();
+      const ask = [...document.querySelectorAll(".chilly-ai-btn, .chilly-chat-btn, .chilly-ai, .chilly-chat")]
+        .map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+      return {
+        sizes: rects.map(r => r ? [Math.round(r.width), Math.round(r.height)] : null),
+        targets44: rects.every(r => r && r.width >= 44 && r.height >= 44),
+        truncation: els.every(e => e && e.scrollWidth <= e.clientWidth + 1),
+        edge: rects.every(r => r && r.left >= 8 && innerWidth - r.right >= 8),
+        aligned: rects.every((r, i) => !r || rects.every((q, j) => j <= i || !q
+          || Math.abs((r.top + r.bottom) / 2 - (q.top + q.bottom) / 2) > 22
+          || Math.abs((r.top + r.bottom) / 2 - (q.top + q.bottom) / 2) <= 6)),
+        noMenu: ![...document.querySelectorAll(".chilly-header nav, .chilly-header .wp-block-navigation__responsive-container-open, .chilly-header .chilly-get-esim")]
+          .some(e => e.getBoundingClientRect().width > 0),
+        flagSymbol: /\u{1F1EC}\u{1F1E7}/u.test(header?.innerText || "") && /\$ USD/.test(header?.innerText || ""),
+        askBarOverlap: !!bar && bar.height > 0 && ask.some(r => overlap(r, bar)),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    rec("header-us09-145", view.name, us09.targets44 && us09.truncation && us09.edge
+      && us09.aligned && us09.noMenu && us09.flagSymbol && !us09.askBarOverlap
+      && us09.overflow <= 1, JSON.stringify(us09));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-header-us09-145.png` });
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-autocomplete .chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
