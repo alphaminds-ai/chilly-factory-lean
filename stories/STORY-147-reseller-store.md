@@ -11,7 +11,7 @@ Risk: high (auth, options, user meta, SQL, wallet debit simulation).
 - WHEN a chilly_reseller saves a store, system SHALL claim one unique
   slug atomically, store name, cosmetic hex colour and PNG/WEBP https
   logo URL only, and reject reserved, taken, SVG, JPG and bad colour.
-- WHEN anyone opens /store/<slug>/, system SHALL show that store name,
+- WHEN anyone opens /store/SLUG/, system SHALL show that store name,
   colour and logo with destinations and cheapest published plan per
   destination derived live from published products, priced at the
   published price plus the owner markup in integer cents.
