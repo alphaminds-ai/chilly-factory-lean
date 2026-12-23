@@ -358,6 +358,7 @@ for (const view of views) {
         controlCounts: controls.map(c => c.length), overlap,
         controlsIn: rects.every(r => r.left >= -1 && r.right <= innerWidth + 1 && r.height >= 44),
         headerText: header?.innerText || "",
+        orderXY: [".chilly-login-link",".chilly-cart-link",".chilly-theme-toggle",".chilly-language-select",".chilly-currency-select"].map(sel=>{const e=document.querySelector(".chilly-header "+sel);const r=e?.getBoundingClientRect();return r?[Math.round(r.x),Math.round(r.y+r.height/2)]:[-1,-1];}),
         bannedText: /Destinations|How it works|Help centre|Compatibility|Get eSIM/.test(header?.innerText || ""),
         hamburgerLabel: [...document.querySelectorAll(".chilly-header button, .chilly-header a")]
           .some(e => /open menu|close menu|menu/i.test(e.getAttribute("aria-label") || "")
@@ -369,7 +370,9 @@ for (const view of views) {
       && dd.navVisible === 0 && dd.hamburgerVisible === 0 && dd.getVisible === 0
       && !dd.bannedText && !dd.hamburgerLabel
       && dd.controlCounts.every(n => n === 1) && !dd.overlap && dd.controlsIn
-      && /Login/.test(dd.headerText) && /Cart/.test(dd.headerText),
+      && /Login/.test(dd.headerText) && /Cart/.test(dd.headerText)
+      && dd.orderXY.every((p,i,a)=>i===0||p[1]>a[i-1][1]+10||(Math.abs(p[1]-a[i-1][1])<=10&&p[0]>a[i-1][0]))
+      && Math.abs(dd.orderXY[0][1]-dd.orderXY[1][1])<=10,
       JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-autocomplete .chilly-search-link");

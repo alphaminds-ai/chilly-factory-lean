@@ -324,9 +324,9 @@ select:focus, a:focus, button:focus, input:focus {
 .chilly-header .chilly-get-esim,
 .chilly-header .wp-block-buttons { display: none !important; }
 .chilly-header { flex-wrap: nowrap; }
-.chilly-header-controls { margin-left: auto; flex-wrap: nowrap; }
+.chilly-header-controls { display: contents; } .chilly-header .chilly-login-wrap { margin-left: auto; } [dir="rtl"] .chilly-header .chilly-login-wrap { margin-left: 0; margin-right: auto; }
 [dir="rtl"] .chilly-header-controls { margin-left: 0; margin-right: auto; }
-.chilly-login-wrap { margin: 0; }
+.chilly-login-wrap { margin: 0; order: 1; } .chilly-header .chilly-cart-link { order: 2; } .chilly-header .chilly-theme-toggle { order: 3; } .chilly-header .chilly-locale-controls { order: 4; }
 .chilly-login-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .chilly-cart-link { white-space: nowrap; }
 .chilly-dest-name { overflow-wrap: normal; word-break: normal; hyphens: none; }
@@ -334,7 +334,7 @@ select:focus, a:focus, button:focus, input:focus {
 @media (max-width: 640px) {
   .chilly-header { flex-wrap: wrap; padding: 10px 14px; gap: 6px 10px; }
   .chilly-logo { font-size: 1.375rem; }
-  .chilly-header-controls { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 10px; justify-content: flex-end; }
+  .chilly-header-controls { display: contents; } .chilly-header .chilly-login-wrap { margin-left: auto; }
   .chilly-locale-controls { order: 4; flex: 1 1 100%; display: flex; gap: 8px; }
   .chilly-locale-label { flex: 1 1 auto; display: flex; }
   .chilly-locale-label:last-child { flex: 0 1 118px; }
