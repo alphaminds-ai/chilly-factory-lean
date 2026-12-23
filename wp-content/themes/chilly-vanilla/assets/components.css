@@ -434,3 +434,8 @@ select:focus, a:focus, button:focus, input:focus {
 
 /* Story 145 US-09: explicit 44px header touch targets. */
 .chilly-header .chilly-login-link, .chilly-header .chilly-cart-link { min-width: 44px; min-height: 44px; justify-content: center; }
+.chilly-marketing-email { margin: 24px 0; }
+.chilly-marketing-email-choices { border: 0; margin: 16px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.chilly-marketing-email-choices legend { font-weight: 700; margin-bottom: 8px; }
+.chilly-marketing-email-choices label { display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); cursor: pointer; }
+.chilly-marketing-email button { min-height: 44px; }

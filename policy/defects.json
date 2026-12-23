@@ -685,6 +685,16 @@
    "clause": "390 one compact column, 768 two columns, 980 1024 coarse three columns, 1440 three columns, no overflow truncation overlap",
    "test": "tests/test_story152_destination_columns.py",
    "marker": "qa dest-columns-152"
+  },
+  {
+   "id": "DEF-096",
+   "evidence": "Saily coverage recount: marketing email choice missing buildable; renumbered from DEF-084 on rebase 2026-12-24 because main reused DEF-084 for Story 126",
+   "fix": "Story 125 marketing email choice default No",
+   "regression": "qa-uiux marketing-email-125 logged-out absent plus unit contract",
+   "name": "Customer cannot choose marketing email",
+   "clause": "signed-in customer Yes/No default No, saved own account, no email sent, needed email unchanged",
+   "test": "tests/test_story125_marketing_email_choice.py",
+   "marker": "qa marketing-email-125"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
