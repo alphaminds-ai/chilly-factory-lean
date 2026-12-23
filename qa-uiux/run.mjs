@@ -340,31 +340,31 @@ for (const view of views) {
     const dd = await page.evaluate(() => {
       const box = document.querySelector(".chilly-autocomplete");
       const first = box?.querySelector(".chilly-search-link");
-      const get = [...document.querySelectorAll(".chilly-get-esim:not(.chilly-drawer-get)")].map(e => e.getBoundingClientRect()).find(r => r.width > 0 && r.height > 0);
-      const header = document.querySelector(".chilly-header")?.getBoundingClientRect();
-      const logo = document.querySelector(".chilly-header .chilly-logo")?.getBoundingClientRect();
-      const menuBtn = document.querySelector(".chilly-header .wp-block-navigation__responsive-container-open");
-      const menuRect = menuBtn?.getBoundingClientRect();
+      const vis = sel => [...document.querySelectorAll(sel)].filter(e => {
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden"; });
+      const header = document.querySelector(".chilly-header");
+      const controls = [".chilly-login-link", ".chilly-cart-link", ".chilly-theme-toggle",
+        ".chilly-language-select", ".chilly-currency-select"].map(sel => vis(".chilly-header " + sel));
+      const rects = controls.flat().map(e => e.getBoundingClientRect());
+      const overlap = rects.some((a, i) => rects.some((b, j) => j > i
+        && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1));
       return { visible: !!box && !box.hidden, text: box?.innerText || "", href: first?.getAttribute("href") || "",
         lang: !!document.querySelector(".chilly-language-select"), cur: !!document.querySelector(".chilly-currency-select"),
-        getIn: !!get && get.left >= 0 && get.right <= innerWidth && get.height >= 44,
-        getCentred: !!get && !!header && Math.abs((get.top + get.height / 2) - (header.top + 36)) < 24,
-        // Story 98 (DEF-059): Get eSIM must sit on the logo line,
-        // not merely inside the header; rects recorded so a
-        // failure names the offset instead of only false.
-        logoAligned: !!get && !!logo
-          && Math.abs((get.top + get.height / 2) - (logo.top + logo.height / 2)) <= 6,
-        getCentre: get ? Math.round(get.top + get.height / 2) : null,
-        logoCentre: logo ? Math.round(logo.top + logo.height / 2) : null,
-        headerTop: header ? Math.round(header.top) : null,
-        headerHeight: header ? Math.round(header.height) : null,
-        menuBtnVisible: !!menuRect && menuRect.width >= 44 && menuRect.height >= 44,
-        menuBtnLabel: menuBtn?.getAttribute("aria-label") || "",
+        navVisible: vis(".chilly-header .wp-block-navigation, .chilly-header nav").length,
+        hamburgerVisible: vis(".chilly-header .wp-block-navigation__responsive-container-open, .chilly-header .wp-block-navigation__responsive-container-close").length,
+        getVisible: vis(".chilly-header .chilly-get-esim").length,
+        controlCounts: controls.map(c => c.length), overlap,
+        controlsIn: rects.every(r => r.left >= -1 && r.right <= innerWidth + 1 && r.height >= 44),
+        headerText: header?.innerText || "",
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     rec("search-dropdown-least-price", view.name, dd.visible && /Japan/.test(dd.text) && /from USD \d+\.\d{2}/.test(dd.text) && /product-category/.test(dd.href), JSON.stringify(dd).slice(0,300));
-    rec("get-esim-aligned", view.name, dd.overflow <= 1 && dd.lang && dd.cur && (view.width > 782 ? (dd.getIn && dd.getCentred && dd.logoAligned) : true)
-      && (view.width > 640 || (dd.menuBtnVisible && dd.menuBtnLabel === "Open menu")), JSON.stringify(dd).slice(0,600));
+    rec("header-126-no-menu", view.name, dd.overflow <= 1 && dd.lang && dd.cur
+      && dd.navVisible === 0 && dd.hamburgerVisible === 0 && dd.getVisible === 0
+      && dd.controlCounts.every(n => n === 1) && !dd.overlap && dd.controlsIn
+      && /Login/.test(dd.headerText) && /Cart/.test(dd.headerText),
+      JSON.stringify(dd).slice(0,600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-search-dropdown.png` });
     await page.click(".chilly-autocomplete .chilly-search-link");
     await page.waitForLoadState("domcontentloaded"); await page.waitForTimeout(800);
@@ -380,75 +380,25 @@ for (const view of views) {
       && /USD/.test(cur1.price) && !/AED/.test(cur1.price),
       JSON.stringify({ cur1 }));
     await page.evaluate(() => localStorage.removeItem("chilly-currency"));
-    const openDrawerIfMobile = async () => {
-      if (view.width > 782) return false;
-      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
-      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(500); return true; }
-      return false;
-    };
-    const closeDrawerIfOpen = async () => {
-      const b = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
-      if (await b.isVisible().catch(() => false)) { await b.click(); await page.waitForTimeout(300); }
-    };
+    const openDrawerIfMobile = async () => false;
+    const closeDrawerIfOpen = async () => {};
     await openDrawerIfMobile();
     await page.locator(".chilly-language-select:visible").first().selectOption("es");
     await page.waitForTimeout(300);
-    // Story 98 (DEF-059): on mobile the navigation is collapsed
-    // behind the WordPress "Open menu" button, so Destinos is
-    // translated but not visible until a user opens the menu.
-    // QA must open it the way a user does and require the nav
-    // label visibly rendered; Obtener alone never passes, and
-    // hidden innerText never counts as seen.
-    const langSnapshot = async () => {
-      const before = await page.evaluate(() => ({
-        value: document.querySelector(".chilly-language-select")?.value || "",
-        lang: document.documentElement.lang,
-        saved: localStorage.getItem("chilly-language"),
-        text: document.querySelector(".chilly-header")?.innerText || "" }));
-      let menuOpened = false;
-      const openBtn = page.locator(
-        ".chilly-header .wp-block-navigation__responsive-container-open");
-      const alreadyOpen = await page.evaluate(() => !!document.querySelector(
-        ".chilly-header .wp-block-navigation__responsive-container.is-menu-open, "
-        + ".chilly-header .wp-block-navigation__responsive-container.has-modal-open"));
-      if (alreadyOpen) { menuOpened = true; }
-      else if (await openBtn.isVisible().catch(() => false)) {
-        await openBtn.click();
-        await page.waitForTimeout(500);
-        menuOpened = true;
-      }
-      const after = await page.evaluate(() => {
-        const label = [...document.querySelectorAll(
-          ".chilly-header .wp-block-navigation-item__label")]
-          .find(e => /Destinos/.test(e.textContent || ""));
-        const r = label?.getBoundingClientRect();
-        const cs = label ? getComputedStyle(label) : null;
-        return { text: document.querySelector(".chilly-header")?.innerText || "",
-          navVisible: !!r && r.width > 0 && r.height > 0
-            && r.bottom > 0 && r.top < innerHeight
-            && cs.display !== "none" && cs.visibility !== "hidden",
-          menuOpen: !!document.querySelector(
-            ".chilly-header .wp-block-navigation__responsive-container.is-menu-open, "
-            + ".chilly-header .wp-block-navigation__responsive-container.has-modal-open") };
-      });
-      if (menuOpened) {
-        const closeBtn = page.locator(
-          ".chilly-header .wp-block-navigation__responsive-container-close");
-        if (await closeBtn.isVisible().catch(() => false)) {
-          await closeBtn.click();
-          await page.waitForTimeout(300);
-        }
-      }
-      return { ...before, text: after.text, menuOpened, navVisible: after.navVisible,
-        menuOpen: after.menuOpen, textAfter: after.text };
-    };
+    // Story 126: no menu; Login and Cart translate in place.
+    const langSnapshot = async () => page.evaluate(() => ({
+      value: document.querySelector(".chilly-language-select")?.value || "",
+      lang: document.documentElement.lang,
+      saved: localStorage.getItem("chilly-language"),
+      text: document.querySelector(".chilly-header")?.innerText || "",
+      navVisible: [...document.querySelectorAll(".chilly-header .wp-block-navigation, .chilly-header nav")]
+        .some(e => e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== "none") }));
     const lang1 = await langSnapshot();
     await reloadRetry(); await page.waitForTimeout(800);
     const lang2 = await langSnapshot();
     const langOk = l => l.value === "es" && l.lang === "es" && l.saved === "es"
-      && /Obtener/.test(l.text) && /Destinos/.test(l.textAfter)
-      && l.navVisible === true
-      && (view.width > 640 || (l.menuOpened === true && l.menuOpen === true));
+      && /Iniciar sesión/.test(l.text) && /Carrito/.test(l.text)
+      && l.navVisible === false;
     rec("language-switch", view.name, langOk(lang1) && langOk(lang2),
       JSON.stringify({ lang1: { ...lang1, text: lang1.text.slice(0, 160),
         textAfter: lang1.textAfter.slice(0, 160) },
@@ -461,32 +411,25 @@ for (const view of views) {
       sel.value = "en"; sel.dispatchEvent(new Event("change", { bubbles: true }));
       return dir;
     });
-    let drawerOk = true;
-    if (view.width <= 782) {
-      const openBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-open");
-      await openBtn.click(); await page.waitForTimeout(500);
-      drawerOk = await page.evaluate(() => {
-        const d = document.querySelector(".chilly-drawer-controls.is-in-drawer");
-        const r = d?.getBoundingClientRect();
-        const top = [...document.querySelectorAll(".chilly-header > *")]
-          .filter(e => { const b = e.getBoundingClientRect();
-            return b.width > 0 && b.height > 0 && getComputedStyle(e).display !== "none"; })
-          .map(e => e.className);
-        const aed = d?.querySelector('option[value="AED"]');
-        return !!d && !!r && r.width > 0
-          && !!d.querySelector(".chilly-language-select")
-          && !!d.querySelector(".chilly-currency-select")
-          && !!aed?.disabled && /not available/.test(aed.title)
-          && !!d.querySelector(".chilly-theme-toggle")
-          && !!d.querySelector(".chilly-drawer-get")
-          && top.length <= 4;
-      });
-      await page.screenshot({ path: `${OUT}screenshots/${view.name}-drawer-open.png` });
-      const closeBtn = page.locator(".chilly-header .wp-block-navigation__responsive-container-close");
-      if (await closeBtn.isVisible().catch(() => false)) { await closeBtn.click(); await page.waitForTimeout(300); }
-    }
-    rec("drawer-locale-123", view.name, rtl === "rtl" && drawerOk,
-      JSON.stringify({ rtl, drawerOk }));
+    const header126 = await page.evaluate(() => {
+      const vis = sel => [...document.querySelectorAll(sel)].filter(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height >= 44 && getComputedStyle(e).display !== "none"; }).length;
+      const aed = document.querySelector('.chilly-currency-select option[value="AED"]');
+      return { login: vis(".chilly-header .chilly-login-link"), cart: vis(".chilly-header .chilly-cart-link"),
+        theme: vis(".chilly-header .chilly-theme-toggle"), lang: vis(".chilly-header .chilly-language-select"),
+        cur: vis(".chilly-header .chilly-currency-select"),
+        nav: vis(".chilly-header .wp-block-navigation, .chilly-header nav"),
+        hamburger: vis(".chilly-header .wp-block-navigation__responsive-container-open"),
+        get: vis(".chilly-header .chilly-get-esim"),
+        aedDisabled: !!aed?.disabled && /not available/.test(aed.title || "") };
+    });
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-header-126.png` });
+    rec("header-controls-126", view.name, rtl === "rtl"
+      && header126.login === 1 && header126.cart === 1 && header126.theme === 1
+      && header126.lang === 1 && header126.cur === 1 && header126.nav === 0
+      && header126.hamburger === 0 && header126.get === 0 && header126.aedDisabled,
+      JSON.stringify({ rtl, header126 }));
     await page.evaluate(() => { localStorage.removeItem("chilly-language"); localStorage.removeItem("chilly-currency"); });
     await reloadRetry(); await page.waitForTimeout(800);
     // toggle flip+persist
@@ -1073,7 +1016,7 @@ for (const view of views) {
       && /carrier-unlocked/i.test(compat.text) && compat.text.includes("*#06#")
       && /EID/.test(compat.text) && /check the manufacturer/i.test(compat.text)
       && /cannot check your exact phone/i.test(compat.text) && /unknown/i.test(compat.text)
-      && compat.headerLink && compat.footerLink && destCompatLink
+      && !compat.headerLink && compat.footerLink && destCompatLink
       && compat.inputs === 0 && compat.ctaH >= 48 && compat.overflow <= 1 && compat.theme === view.scheme,
       `status=${r.status()} header=${compat.headerLink} footer=${compat.footerLink} dest=${destCompatLink} inputs=${compat.inputs} ctaH=${compat.ctaH} overflow=${compat.overflow} theme=${compat.theme}`);
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-compatibility.png` });
@@ -1580,6 +1523,69 @@ for (const view of views) {
       JSON.stringify({ bodyBg: cards107.bodyBg, first: cards107.first.slice(0, 2),
         unknown: cards107.unknown, total: cards107.total }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-107.png` });
+    // STORY 126 (DEF-084): phone destination cards are one
+    // full-width column, names never break inside a word, price
+    // never stacks one word per line, Ask/Help never cover a
+    // destination name or price at tested scroll positions.
+    const dest126 = await page.evaluate(async () => {
+      const list = document.querySelector("[data-all-destinations] .chilly-dest-list");
+      const cards = [...document.querySelectorAll("[data-all-destinations] .chilly-dest-list a")].slice(0, 24);
+      const cols = list ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length : 0;
+      const rows = cards.map(a => {
+        const name = a.querySelector(".chilly-dest-name"), meta = a.querySelector(".chilly-dest-meta");
+        const nr = name?.getBoundingClientRect(), mr = meta?.getBoundingClientRect(), ar = a.getBoundingClientRect();
+        return { name: name?.textContent.trim() || "", nameW: nr ? Math.round(nr.width) : 0,
+          nameH: nr ? Math.round(nr.height) : 0, metaH: mr ? Math.round(mr.height) : 0,
+          cardH: Math.round(ar.height), cardW: Math.round(ar.width),
+          wrap: name ? getComputedStyle(name).overflowWrap : "",
+          breakMode: name ? getComputedStyle(name).wordBreak : "" };
+      });
+      let floatOverlap = false; const overlaps = [];
+      for (const y of [0, 600, 1400, 2400]) {
+        scrollTo(0, y); await new Promise(r => setTimeout(r, 150));
+        const btns = [...document.querySelectorAll(".chilly-ai-btn,.chilly-chat-btn")]
+          .filter(b => { const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && getComputedStyle(b).display !== "none"; });
+        const texts = [...document.querySelectorAll("[data-all-destinations] .chilly-dest-name, [data-all-destinations] .chilly-dest-meta")]
+          .filter(e => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; });
+        for (const b of btns) for (const t of texts) {
+          const br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
+          if (br.left < tr.right && br.right > tr.left && br.top < tr.bottom && br.bottom > tr.top) {
+            floatOverlap = true; overlaps.push(t.textContent.trim().slice(0, 40));
+          }
+        }
+      }
+      scrollTo(0, 0);
+      return { cols, rows, floatOverlap, overlaps: overlaps.slice(0, 5),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    rec("dest-cards-126-phone-one-column", view.name,
+      dest126.overflow <= 1 && !dest126.floatOverlap
+      && dest126.rows.length >= 12
+      && dest126.rows.every(r => r.wrap !== "anywhere" && r.breakMode !== "break-all")
+      && (view.width > 1024 ? dest126.cols === 3
+        : view.width > 640 ? dest126.cols >= 2
+        : (dest126.cols === 1
+          && dest126.rows.every(r => r.nameW >= 180 && r.metaH <= 48 && r.cardH <= 150 && r.cardW >= view.width - 80))),
+      JSON.stringify({ cols: dest126.cols, floatOverlap: dest126.floatOverlap,
+        overlaps: dest126.overlaps, rows: dest126.rows.slice(0, 3) }).slice(0, 700));
+    await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-126.png` });
+    // Desktop approved by Sohail 2026-12-23: preserve 3-column
+    // destinations, 3-column how-it-works, footer columns.
+    r = await go("/");
+    const preserve126 = await page.evaluate(() => {
+      const cols = sel => { const e = document.querySelector(sel);
+        return e ? getComputedStyle(e).gridTemplateColumns.split(" ").filter(Boolean).length : 0; };
+      return { dest: cols("[data-popular-destinations] .chilly-dest-list"),
+        steps: cols(".chilly-steps"), footer: cols(".chilly-footer-grid"),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    rec("desktop-preserve-126", view.name, preserve126.overflow <= 1
+      && (view.width > 1024
+        ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4
+        : view.width > 640 ? preserve126.dest >= 2
+        : preserve126.dest === 1 && preserve126.steps === 1),
+      JSON.stringify(preserve126));
 
     // STORY 110: plan toggle counts, card attachment, no debug.
     r = await go(search106.href || "/destinations/");
@@ -1654,11 +1660,6 @@ for (const view of views) {
       out.mainFocused = document.activeElement === main;
       out.hash = location.hash;
       const lang = document.querySelector("#chilly-language");
-      if (lang && lang.getBoundingClientRect().height === 0) {
-        document.querySelector(
-          ".chilly-header .wp-block-navigation__responsive-container-open")?.click();
-        await new Promise(res => setTimeout(res, 400));
-      }
       if (lang) lang.focus();
       out.selectOutline = lang ? getComputedStyle(lang).outlineStyle
         + "/" + getComputedStyle(lang).outlineWidth : "";
@@ -1680,7 +1681,7 @@ for (const view of views) {
         && levels.every((l, i) => i === 0 || l - levels[i - 1] <= 1);
       out.levels = levels.join(",");
       const targets = [...document.querySelectorAll(
-        ".chilly-header .wp-block-navigation a,.chilly-theme-toggle,"
+        ".chilly-header .chilly-login-link,.chilly-theme-toggle,"
         + "#chilly-language,#chilly-currency,.chilly-cart-link")]
         .map(e => e.getBoundingClientRect().height).filter(h => h > 0);
       out.tapMin = targets.length ? Math.min(...targets) : 0;

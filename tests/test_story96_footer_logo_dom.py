@@ -73,15 +73,10 @@ class Story96(unittest.TestCase):
         # rewrite opens the collapsed mobile menu, so Destinos is
         # required in the after-open text with the nav visibly
         # rendered, and langOk must pass both snapshots.
-        self.assertIn(
-            "/Obtener/.test(l.text) && "
-            "/Destinos/.test(l.textAfter)", QA)
-        self.assertIn("/Destinos/.test(l.textAfter)", QA)
-        self.assertIn("/Obtener/.test(l.text)", QA)
-        self.assertIn("l.navVisible === true", QA)
-        self.assertIn(
-            "(view.width > 640 || (l.menuOpened === true && "
-            "l.menuOpen === true))", QA)
+        # Story 126: no menu; Login/Cart translate in place.
+        self.assertIn("/Iniciar sesión/.test(l.text)", QA)
+        self.assertIn("/Carrito/.test(l.text)", QA)
+        self.assertIn("l.navVisible === false", QA)
         self.assertIn("langOk(lang1) && langOk(lang2)", QA)
         self.assertNotIn("/Destinos|Obtener/", QA)
     def test_qa_counts_header_and_footer_marks(self):

@@ -28,10 +28,10 @@ for (const hook of ["chilly-plan-form", "chilly-plan-row", "chilly-add-to-cart",
 
 const header = `<header><div class="chilly-header">
 <p class="chilly-logo"><a href="/"><span class="chilly-logo-mark" aria-hidden="true">&#10038;</span>chilly<span>.</span></a></p>
-<nav aria-label="Primary"><a href="/destinations/">Destinations</a></nav>
-<div class="chilly-header-controls"><a class="chilly-cart-link" href="/cart/">Cart <span class="chilly-cart-count" hidden>0</span></a>
-<button type="button" class="chilly-theme-toggle" aria-pressed="false" aria-label="Switch to dark mode">&#9790;</button></div>
-<a class="chilly-get-esim" href="/destinations/">Get eSIM</a></div></header>`;
+<div class="chilly-header-controls"><p class="chilly-login-wrap"><a class="chilly-login-link" href="/login/">Login</a></p>
+<a class="chilly-cart-link" href="/cart/">Cart <span class="chilly-cart-count" hidden>0</span></a>
+<button type="button" class="chilly-theme-toggle" aria-pressed="false" aria-label="Switch to dark mode">&#9790;</button>
+<span class="chilly-locale-controls"><label class="chilly-locale-label" for="chilly-language"><span class="screen-reader-text">Language</span><select id="chilly-language" class="chilly-language-select" aria-label="Language"><option value="en">English</option><option value="es">Español</option></select></label><label class="chilly-locale-label" for="chilly-currency"><span class="screen-reader-text">Currency</span><select id="chilly-currency" class="chilly-currency-select" aria-label="Currency"><option value="USD">USD</option><option value="AED" disabled>AED (soon)</option></select></label></span></div></div></header>`;
 const footer = `<footer><div class="chilly-footer"><p class="chilly-footer-legal"><small>Preview sample data only. Staging dry-run: no payment or provisioning is taken on this site.</small></p></div></footer>`;
 const sample = `<p class="chilly-dryrun-note" data-preview-sample="1">Preview sample data — not the live catalogue.</p>`;
 

@@ -234,12 +234,22 @@ try {
     if (cs.cardBg !== wantCard) throw new Error(`Smoke ${view.name}: hero card bg ${cs.cardBg} want ${wantCard}`);
     await page.screenshot({ path: `test-results/staging-${view.name}.png` });
     // Toggle flips, persists in localStorage, survives reload.
-    // Story 124: on mobile the toggle lives in the drawer, so
-    // open the drawer the way a visitor does before clicking.
-    if (!(await page.locator(".chilly-theme-toggle").isVisible().catch(() => false))) {
-      await page.click(".chilly-header .wp-block-navigation__responsive-container-open");
-      await page.waitForTimeout(500);
-    }
+    // Story 126: no header menu or hamburger; toggle is direct.
+    const header126 = await page.evaluate(() => {
+      const vis = sel => [...document.querySelectorAll(sel)].filter(e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== "none"; }).length;
+      return { nav: vis(".chilly-header .wp-block-navigation, .chilly-header nav"),
+        hamburger: vis(".chilly-header .wp-block-navigation__responsive-container-open"),
+        get: vis(".chilly-header .chilly-get-esim"),
+        login: vis(".chilly-header .chilly-login-link"), cart: vis(".chilly-header .chilly-cart-link"),
+        theme: vis(".chilly-header .chilly-theme-toggle"),
+        lang: vis(".chilly-header .chilly-language-select"), cur: vis(".chilly-header .chilly-currency-select") };
+    });
+    if (header126.nav || header126.hamburger || header126.get
+      || header126.login !== 1 || header126.cart !== 1 || header126.theme !== 1
+      || header126.lang !== 1 || header126.cur !== 1)
+      throw new Error(`Smoke ${view.name}: header-126 ${JSON.stringify(header126)}`);
     await page.click(".chilly-theme-toggle");
     const flipped = await page.evaluate(() => ({
       theme: document.documentElement.getAttribute("data-theme"),

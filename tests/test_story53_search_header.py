@@ -51,6 +51,6 @@ class Story53(unittest.TestCase):
         self.assertIn("border-radius:999px", css)
     def test_qa_types_and_asserts(self):
         qa = (R/"qa-uiux/run.mjs").read_text()
-        for marker in ["search-dropdown-least-price","currency-switch","language-switch","get-esim-aligned"]:
+        for marker in ["search-dropdown-least-price","currency-switch","language-switch","header-126-no-menu"]:
             self.assertIn(marker, qa)
 if __name__ == "__main__": unittest.main()

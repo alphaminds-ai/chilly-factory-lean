@@ -119,10 +119,10 @@ block directly in the template as a replacement for post content.
 
 ## 5. Template parts
 
-- `parts/header.html`: one logo, one navigation, one Get eSIM action, and
-  the theme toggle. No duplicate Cart text and cart icon. No crowded second
-  row. Language and currency controls, when present, sit in one clean row
-  or inside the menu. They never crush the logo or the action button.
+- `parts/header.html`: one logo plus only Login, Cart, dark/light theme
+  toggle, language and currency (Sohail, 2026-12-23). No navigation menu,
+  no hamburger, no Get eSIM in the header. No duplicate Cart text and cart
+  icon. Phone header wraps to two clean rows so controls never crush.
 - `parts/footer.html`: logo and short line, then Shop, Support and Company
   columns. Each link appears once. No duplicate Shop heading. No duplicate
   Support heading. No debug text. No raw product list below the footer.
@@ -173,14 +173,16 @@ broken.
 4. The All, Unlimited and Fixed toggle must work by real clicks. Unlimited
    shows unlimited plans. Fixed shows fixed plans. Counts match visible
    plans. An empty result says so plainly.
-5. Header is clean on mobile. Logo left, menu clear, Get eSIM clear, no
-   duplicate Cart, no crushed controls.
+5. Header is clean on mobile. Logo plus only Login, Cart, dark/light,
+   language and currency. No menu, no hamburger, no Get eSIM in header,
+   no duplicate Cart, no crushed controls.
 6. Footer links appear once. Columns are even. No debug text anywhere.
 7. Ask Chilly and Help stack with a gap and never cover prices, plan names
    or checkout actions in a way that blocks reading or tapping.
-8. Adaptive layout: mobile one plan column and two destination columns,
-   tablet two plan columns, desktop two plan columns and four destination
-   columns. No horizontal overflow at any width.
+8. Adaptive layout: mobile one plan column and one full-width destination
+   column, one card after the other (Sohail, 2026-12-23); tablet two plan
+   columns, desktop two plan columns and four destination columns.
+   Destination names never break inside a word. No horizontal overflow.
 9. Nothing product-related is hardcoded. Destinations, plans, prices, data,
    validity, speed, fair use, network, hotspot and activation derive from
    published WooCommerce products and categories. Supplier silence says
@@ -262,10 +264,10 @@ IMPLEMENTATION-NOTES.md, Sohail pasted draft corrections.
   at least 12 pixel gap and zero overlap with price, actions,
   plan details and footer links. These thresholds need
   Playwright proof; until proven they are named gaps, not Done.
-- Mobile header priority target: logo, cart and menu trigger
-  in the top bar; navigation, account, language, currency,
-  theme switch and Get eSIM in the drawer. Current vanilla
-  header does not yet prove this; DEF-080 records the gap.
+- Mobile header (Sohail, 2026-12-23, supersedes drawer design):
+  logo plus only Login, Cart, dark/light, language and currency.
+  No navigation menu, no hamburger, no Get eSIM in header.
+  QA header-126-no-menu fails if any returns visible.
 - Database overrides for templates, parts and global styles
   must be listed before visual regression. Unexpected override
   fails or becomes a defect. Deleting overrides is destructive
