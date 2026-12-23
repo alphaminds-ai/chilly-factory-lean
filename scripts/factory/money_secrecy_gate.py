@@ -73,7 +73,7 @@ SENSITIVE_IDENT = re.compile(
     r"|(?:->|\.)\s*" + _SENSITIVE_NAME + r"\b"
     r"|\b(?:ESIMACCESS|SUPPLIER|PROVIDER)_\w*(?:KEY|SECRET|TOKEN)\b"
     r"|(?:->|\.)\s*(?:email|phone)\b|\[\s*['\"]cost['\"]\s*\]"
-    r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
+    r"|get_(?:post|user|order)_meta\s*\([^)]*['\"]_?\w*"
     + _SENSITIVE_NAME + r"\w*['\"])", re.I)
 
 # --- Sinks -------------------------------------------------------------
@@ -147,8 +147,7 @@ SAFE_CMP = re.compile(
 WHOLE_PAYLOAD = re.compile(
     r"\$\w*(?:supplier|provider|plan|order|user|customer|product)\w*"
     r"(?!\s*(?:\[|->|\.))\b"
-    r"|get_(?:post|user|order)_meta\s*\((?:[^()]|\([^()]*\))*\)"
-    ", re.I)
+    r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
 DYNAMIC = re.compile(
     r"(?:\$\w+\s*\(|call_user_func|base64_decode\s*\([^)]*['\"]"
     r"|['\"]\w+['\"]\s*\.\s*['\"]\w+['\"]\s*=>)", re.I)
