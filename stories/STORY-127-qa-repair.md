@@ -16,3 +16,12 @@ Native only: theme.json, block templates/parts/patterns, global
 and block styles, WooCommerce native where suitable. No Tailwind,
 React, page builder. Custom gaps: locale controls, theme toggle,
 cart count, destination derivation, unified login.
+
+## Ask Check Decide Save Pick
+Gates: policy/gates.json, all 12 gates apply to Story 127.
+Story ask: does Story 127 repair the 12 post-merge QA failures on test2, at exact head?
+- ASK: each gate names question, who, Story 127, head.
+- CHECK: CI, reviewer, security, Playwright evidence exact head; unknown stays unknown.
+- DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
+- SAVE: verdicts, run ids, screenshots, no secrets.
+- PICK: merge and deploy, repair, next, park or discard, owner.
