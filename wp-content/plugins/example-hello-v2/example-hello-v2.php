@@ -3484,7 +3484,7 @@ function chilly_vanilla_cookies_page(): void {
 		. esc_html__( 'Cookies', 'example-hello-v2' ) . ' | ' . esc_html( get_bloginfo( 'name' ) ) . '</title>';
 	wp_head();
 	echo '</head><body>' . $header;
-	echo '<main class="chilly-section">' . chilly_vanilla_cookies() . chilly_legal_version_line( 'unknown' ) . '</main>'; WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in chilly_legal_version_line.
+	echo '<main class="chilly-section">' . chilly_vanilla_cookies() . chilly_legal_version_line( 'unknown' ) . '</main>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in chilly_legal_version_line.
 	echo $footer;
 	wp_footer();
 	echo '</body></html>';
