@@ -4374,3 +4374,94 @@ add_action( 'template_redirect', 'chilly_default_category_404', 1 );
 
 
 
+
+/** Story 154: admin operations dashboard first slice, test2 only. */
+/** Pure: integer cents to USD label, no float money math. */
+function chilly_ops_cents_label( int $cents ): string {
+	$sign = $cents < 0 ? '-' : '';
+	$abs  = abs( $cents );
+	return $sign . 'USD ' . intdiv( $abs, 100 ) . '.' . str_pad( (string) ( $abs % 100 ), 2, '0', STR_PAD_LEFT );
+}
+
+/** Pure: reconciliation verdict from wallet and ledger totals. */
+function chilly_ops_reconcile_state( int $wallet_cents, int $ledger_cents, int $mismatch_users ): string {
+	if ( $mismatch_users > 0 || $wallet_cents !== $ledger_cents ) {
+		return 'mismatch';
+	}
+	return 'matched';
+}
+
+/** Pure: catalogue state allowlist, unknown stays unknown. */
+function chilly_ops_catalogue_state( string $raw ): string {
+	return in_array( $raw, array( 'complete', 'importing', 'failed', 'incomplete' ), true ) ? $raw : 'unknown';
+}
+
+function chilly_ops_menu(): void {
+	if ( ! chilly_catalogue_host_ok() ) {
+		return;
+	}
+	add_menu_page( 'Chilly Ops', 'Chilly Ops', 'manage_options', 'chilly-ops', 'chilly_ops_render', 'dashicons-chart-area', 27 );
+}
+add_action( 'admin_menu', 'chilly_ops_menu' );
+
+/** Read-only ops screen. Refresh form carries a nonce. */
+function chilly_ops_render(): void {
+	if ( ! chilly_catalogue_host_ok() || ! current_user_can( 'manage_options' ) ) {
+		wp_die( esc_html__( 'Chilly Ops is admin-only on the test site.', 'example-hello-v2' ), '', array( 'response' => 403 ) );
+	}
+	if ( isset( $_GET['chilly_ops_refresh'] ) ) {
+		check_admin_referer( 'chilly_ops_refresh' );
+	}
+	global $wpdb;
+	$ledger_table = $wpdb->prefix . 'chilly_ledger';
+	$wallet_table = $wpdb->prefix . 'chilly_wallets';
+	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from prefix only.
+	$ledger = $wpdb->get_row( "SELECT COUNT(*) AS entries, COALESCE(SUM(cents),0) AS total, COALESCE(SUM(CASE WHEN cents > 0 THEN cents ELSE 0 END),0) AS credits, COALESCE(SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END),0) AS debits, COUNT(DISTINCT user_id) AS users FROM {$ledger_table}", ARRAY_A );
+	$wallet = $wpdb->get_row( "SELECT COUNT(*) AS wallets, COALESCE(SUM(balance_cents),0) AS total FROM {$wallet_table}", ARRAY_A );
+	$mismatch = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wallet_table} w LEFT JOIN (SELECT user_id, SUM(cents) AS total FROM {$ledger_table} GROUP BY user_id) l ON l.user_id = w.user_id WHERE w.balance_cents <> COALESCE(l.total, 0)" );
+	$audit = $wpdb->get_results( "SELECT id, user_id, cents, kind FROM {$ledger_table} ORDER BY id DESC LIMIT 10", ARRAY_A );
+	// phpcs:enable
+	$ledger_total = (int) ( $ledger['total'] ?? 0 );
+	$wallet_total = (int) ( $wallet['total'] ?? 0 );
+	$state = chilly_ops_reconcile_state( $wallet_total, $ledger_total, $mismatch );
+	$catalogue = chilly_catalogue_derived();
+	$cat_state = chilly_ops_catalogue_state( (string) ( $catalogue['state'] ?? 'unknown' ) );
+	echo '<div class="wrap" data-chilly-ops="1"><h1>Chilly Ops</h1>';
+	echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '">'
+		. '<input type="hidden" name="page" value="chilly-ops" />'
+		. wp_nonce_field( 'chilly_ops_refresh', '_wpnonce', true, false )
+		. '<button type="submit" name="chilly_ops_refresh" value="1" class="button">Refresh</button></form>';
+	echo '<section data-ops-section="dry-run"><h2>Dry-run status</h2>'
+		. '<p>Dry-run ON. Payment, provisioning, payout and refund are disabled on this test site.</p></section>';
+	echo '<section data-ops-section="provisioning"><h2>Failed provisioning queue</h2>'
+		. '<p>State: unknown. No provisioning queue is connected yet, so no count is claimed.</p></section>';
+	echo '<section data-ops-section="ledger"><h2>Ledger reconciliation</h2>'
+		. '<p>State: ' . esc_html( $state ) . '. Wallet total: ' . esc_html( chilly_ops_cents_label( $wallet_total ) )
+		. '. Ledger total: ' . esc_html( chilly_ops_cents_label( $ledger_total ) )
+		. '. Entries: ' . esc_html( (string) (int) ( $ledger['entries'] ?? 0 ) )
+		. '. Credits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['credits'] ?? 0 ) ) )
+		. '. Debits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['debits'] ?? 0 ) ) )
+		. '. Wallets: ' . esc_html( (string) (int) ( $wallet['wallets'] ?? 0 ) )
+		. '. Mismatch users: ' . esc_html( (string) $mismatch ) . '.</p></section>';
+	echo '<section data-ops-section="audit"><h2>Recent ledger audit</h2><table class="widefat striped"><thead><tr><th>Entry</th><th>User</th><th>Amount</th><th>Kind</th></tr></thead><tbody>';
+	if ( is_array( $audit ) && array() !== $audit ) {
+		foreach ( $audit as $row ) {
+			echo '<tr><td>' . esc_html( (string) (int) ( $row['id'] ?? 0 ) ) . '</td><td>'
+				. esc_html( (string) (int) ( $row['user_id'] ?? 0 ) ) . '</td><td>'
+				. esc_html( chilly_ops_cents_label( (int) ( $row['cents'] ?? 0 ) ) ) . '</td><td>'
+				. esc_html( sanitize_key( (string) ( $row['kind'] ?? 'unknown' ) ) ) . '</td></tr>';
+		}
+	} else {
+		echo '<tr><td colspan="4">No ledger entries yet.</td></tr>';
+	}
+	echo '</tbody></table></section>';
+	echo '<section data-ops-section="supplier"><h2>Supplier balance</h2>'
+		. '<p>State: unknown, not connected. No supplier key or cost is shown here.</p></section>';
+	echo '<section data-ops-section="catalogue"><h2>Catalogue sync</h2>'
+		. '<p>State: ' . esc_html( $cat_state ) . '. Published plans: ' . esc_html( (string) (int) ( $catalogue['published'] ?? 0 ) )
+		. '. Destinations: ' . esc_html( (string) (int) ( $catalogue['destinations'] ?? 0 ) )
+		. '. Total expected: ' . esc_html( (string) (int) ( $catalogue['total'] ?? 0 ) ) . '.</p></section>';
+	echo '<section data-ops-section="zero-total"><h2>Zero-total approvals</h2>'
+		. '<p>State: unknown. No zero-total approval queue is connected yet, so no approval action exists here.</p></section>';
+	echo '</div>';
+}
