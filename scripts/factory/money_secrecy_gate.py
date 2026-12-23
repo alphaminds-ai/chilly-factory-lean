@@ -146,7 +146,7 @@ SAFE_CMP = re.compile(
     r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
     r"|\$\w+\s*===\s*'')")
 WHOLE_PAYLOAD = re.compile(
-    r"\$(?:current_user|wc_order|selected_\w+|"
+    r"\$(?:current_user|wc_order|selected_(?:supplier|provider|plan|order|user|customer|product)s?(?:_(?:data|details|response|payload|profile))?|"
     r"(?:supplier|provider|plan|order|user|customer|product)s?"
     r"(?:_(?:data|details|response|payload|profile|rows?|result|info))?"
     r"|\w+_(?:supplier|provider|plan|order|user|customer|product)s?"
@@ -161,8 +161,10 @@ DYNAMIC = re.compile(
 def _strip_safe(stmt):
     """Remove only the safe-wrapped operands, keep the rest visible."""
     out = SAFE_CMP.sub("SAFE", stmt)
-    out = re.sub(r"\(\s*\$\w+\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
-                 r"(?:\$\w+|'[^']*'|\d+)\s*\)", "SAFE", out)
+    operand = r"(?:\$\w+(?:\[[^\]]*\]|->\w+)*|'[^']*'|\"[^\"]*\""
+    operand += r"|\d+(?:\.\d+)?|null|true|false)"
+    out = re.sub(operand + r"\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
+                 + operand, "SAFE", out)
     prev = None
     while prev != out:
         prev = out
@@ -241,7 +243,9 @@ def scan_text(path, text, added_lines=None, initial_taint=None):
         cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+)",
                        flat)
         if cm and (SENSITIVE_IDENT.search(_strip_safe(cm.group(2))) or
-                   any(v in tainted for v in VAR.findall(cm.group(2)))):
+                   WHOLE_PAYLOAD.search(_strip_safe(cm.group(2))) or
+                   any(v in tainted
+                       for v in VAR.findall(_strip_safe(cm.group(2))))):
             tainted[cm.group(1)] = (start, "tainted")
         # JS: const x = plan.wholesale_cost / fetch payload
         jm = re.search(r"(?:const|let|var)\s+(\w+)\s*=\s*(.+)", flat)

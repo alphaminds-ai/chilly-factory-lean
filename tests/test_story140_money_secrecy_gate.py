@@ -107,7 +107,7 @@ SAFE_VAR = {
   " 'price' => $plan['retail_price'], 'id' => $user->ID));"),
  "scalar-vars": ("wp-content/plugins/x/rest.php",
   "<?php wp_send_json(array('a'=>$order_id,'b'=>$plan_id,'c'=>$user_id,"
-  "'d'=>$product_name,'e'=>$supplier_name,'f'=>$order_status,'g'=>$order_number,'h'=>$plan_price,'i'=>$order_total,'j'=>$order_currency,'k'=>$plan_days,'l'=>$product_sku,'m'=>$user_role,'n'=>$customer_country));"),
+  "'d'=>$product_name,'e'=>$supplier_name,'f'=>$order_status,'g'=>$order_number,'h'=>$plan_price,'i'=>$order_total,'j'=>$order_currency,'k'=>$plan_days,'l'=>$product_sku,'m'=>$user_role,'n'=>$customer_country,'o'=>$selected_price,'p'=>$selected_plan_price,'q'=>$selected_currency));"),
  "title-accessor": ("wp-content/plugins/x/a.php",
   "<?php echo esc_html(get_the_title($product));"),
  "keyed-meta": ("wp-content/plugins/x/rest.php",
@@ -189,6 +189,22 @@ class Story140(unittest.TestCase):
                   "wp-content/plugins/x/rest.php":
                   "<?php wp_send_json(array('p' => $v));"}
         ok, _, _, hits = gate.check(list(files2), files2,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+    def test_boolean_comparison_rhs(self):
+        for rhs in ("$x === $supplier_cost", "$supplier_cost > 10",
+                    "($supplier_cost === null)",
+                    "$x === $supplier_cost ? 'a' : 'b'"):
+            files = {"wp-content/plugins/x/a.php": f"<?php $v = {rhs};",
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (rhs, hits))
+        same = {"wp-content/plugins/x/rest.php":
+                "<?php $out['m'] = ($x === $supplier_cost);"
+                " wp_send_json($out);"}
+        ok, _, _, hits = gate.check(list(same), same,
                                     labels=("policy-approved",))
         self.assertTrue(ok, hits)
     def test_high_risk_content_tame_path(self):
