@@ -176,5 +176,89 @@ class Story141RepairFixtures(unittest.TestCase):
         self.assertIn("dry_run_proof", MAIN)
 
 
+class Story141RepairRound2Fixtures(unittest.TestCase):
+    """Re-review FAIL on e816f4c: four remaining defects."""
+
+    def test_null_claim_reference_omitted_not_empty_string(self):
+        # Defect 1: null with %s stores '' and poisons the unique key.
+        self.assertIn("class PayRamEventInsert", CORE)
+        self.assertIn("if ( null !== $claimReference )", CORE)
+        self.assertIn("PayRamEventInsert::build(", MAIN)
+        self.assertNotIn("'claim_reference' => $claimReference", MAIN)
+        self.assertIn("claim_reference VARCHAR(191) NULL DEFAULT NULL", MAIN)
+        self.assertIn("SET claim_reference = NULL WHERE claim_reference = ''", MAIN)
+        fixtures = (PLUGIN / "tests/run-fixtures.php").read_text()
+        self.assertIn("two null-claim rows both insert", fixtures)
+        self.assertIn("empty-string claim would collide (old bug)", fixtures)
+
+    def test_atomic_paying_gate_and_stale_reclaim_source(self):
+        # Defect 2: concurrent same-event deliveries, one payer only.
+        self.assertIn("function chilly_payram_begin_paying", MAIN)
+        self.assertIn("'state'     => 'paying'", MAIN)
+        self.assertIn("'state'    => 'claimed'", MAIN)  # conditional update
+        self.assertIn("paying_at DATETIME NULL DEFAULT NULL", MAIN)
+        self.assertIn("PAYING_STALE_SECONDS = 120", CORE)
+        self.assertIn("paying_at IS NULL OR paying_at < %s", MAIN)
+        self.assertIn("function chilly_payram_release_paying", MAIN)
+        self.assertIn("paying_at = NULL", MAIN)
+        # Mark credited only from the paying winner state.
+        mark = MAIN[MAIN.find("function chilly_payram_mark_credited"):]
+        self.assertIn("'state'    => 'paying'", mark[:700])
+        # payment_complete sits after the paying gate.
+        self.assertLess(MAIN.find("chilly_payram_begin_paying( $eventId )"),
+                        MAIN.find("$order->payment_complete"))
+        fixtures = (PLUGIN / "tests/run-fixtures.php").read_text()
+        self.assertIn("concurrent same-event loser retries, never pays", fixtures)
+        self.assertIn("stale paying reclaim resumes", fixtures)
+        self.assertIn("claimed cannot complete, only paying", fixtures)
+
+    def test_invoice_amount_compared_with_order_total(self):
+        # Defect 3: exact-to-meta must not pay a different amount due.
+        self.assertIn("review_amount_mismatch", CORE)
+        self.assertIn("function centsFromDecimalString", CORE)
+        self.assertIn("matchesOrderTotal( (string) $order->get_total() )", MAIN)
+        self.assertLess(MAIN.find("matchesOrderTotal"),
+                        MAIN.find("$order->payment_complete"))
+        self.assertIn("function get_total", (R / "stubs/woocommerce.php").read_text())
+
+    def test_order_total_cents_string_math_fixtures(self):
+        # Mirror of centsFromDecimalString contract: no float math.
+        def cents(total):
+            total = total.strip()
+            if not total or total[0] in "+-" or "," in total:
+                return None
+            whole, dot, frac = total.partition(".")
+            if not whole.isdigit() or (dot and not frac.isdigit()):
+                return None
+            if len(frac) > 2 and frac[2:].strip("0"):
+                return None
+            return int(whole) * 100 + int((frac[:2]).ljust(2, "0") or "0")
+
+        self.assertEqual(cents("14.00"), 1400)
+        self.assertEqual(cents("14"), 1400)
+        self.assertEqual(cents("14.5"), 1450)
+        self.assertEqual(cents("14.500"), 1450)
+        self.assertEqual(cents("14.000"), 1400)
+        self.assertIsNone(cents("14.005"))  # sub-cent: review, not rounded
+        self.assertIsNone(cents("-14.00"))
+        self.assertIsNone(cents("1,400.00"))
+        self.assertIsNone(cents(""))
+        self.assertNotEqual(cents("15.00"), INVOICE["amount_cents"])
+
+    def test_disabled_connector_webhook_fails_closed(self):
+        # Defect 4: enabled=0 means 503, no DB write, no order note.
+        self.assertIn("function chilly_payram_is_enabled", MAIN)
+        webhook = MAIN[MAIN.find("function chilly_payram_webhook"):]
+        gate = webhook.find("if ( ! chilly_payram_is_enabled() )")
+        self.assertGreaterEqual(gate, 0)
+        self.assertLess(gate, webhook.find("chilly_payram_record_event"))
+        self.assertLess(gate, webhook.find("add_order_note"))
+        self.assertIn("503", webhook[gate:gate + 400])
+        # Dry-run proof requires dry-run on, not merely live blocked.
+        self.assertIn(
+            "if ( ! chilly_payram_live_calls_allowed() && ! chilly_payram_is_dry_run() )",
+            MAIN)
+
+
 if __name__ == "__main__":
     unittest.main()
