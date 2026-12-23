@@ -585,6 +585,16 @@
    "clause": "exactly one visible email field and one Get code button before code sent, zero code fields, zero account type selector, zero social coming-soon buttons; role never taken from request",
    "test": "tests/test_story126_header_phone.py",
    "marker": "qa login-card login-unified-126"
+  },
+  {
+   "id": "DEF-086",
+   "evidence": "Sohail 2026-12-23 12:42 Asia/Dubai: horizontal country names taking whole phone screen, no visible UI change; fresh Playwright 390px reproduced 358x84px pill rows, deployed CSS hash matched main Story 137",
+   "fix": "Story 138 compact phone destination rows 56-72px, name font at most 17px, radius at most 18px, one column preserved, desktop three columns preserved, bottom-bar links one baseline",
+   "regression": "qa-uiux dest-cards-126-phone-one-column desktop-preserve-126 phone-audit-130",
+   "name": "Phone destination cards giant horizontal pill rows taking whole screen",
+   "clause": "phone destination rows one after another, height 56-72px, name font at most 17px, radius at most 18px, name width at least 180px, no mid-word break, desktop three columns card width under 600px, bottom-bar links same top within 1px",
+   "test": "tests/test_story138_compact_phone_destinations.py",
+   "marker": "qa dest-cards-126-phone-one-column desktop-preserve-126"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

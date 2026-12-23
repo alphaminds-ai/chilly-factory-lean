@@ -1545,6 +1545,8 @@ for (const view of views) {
       JSON.stringify({ bodyBg: cards107.bodyBg, first: cards107.first.slice(0, 2),
         unknown: cards107.unknown, total: cards107.total }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-107.png` });
+    // STORY 138 (DEF-086): compact phone rows, card 56-72px,
+    // name font <=17px, radius <=18px; giant pill rows FAIL.
     // STORY 126 (DEF-084): phone destination cards are one
     // full-width column, names never break inside a word, price
     // never stacks one word per line, Ask/Help never cover a
@@ -1559,6 +1561,8 @@ for (const view of views) {
         return { name: name?.textContent.trim() || "", nameW: nr ? Math.round(nr.width) : 0,
           nameH: nr ? Math.round(nr.height) : 0, metaH: mr ? Math.round(mr.height) : 0,
           cardH: Math.round(ar.height), cardW: Math.round(ar.width),
+          nameFont: name ? parseFloat(getComputedStyle(name).fontSize) : 0,
+          radius: parseFloat(getComputedStyle(a).borderTopLeftRadius),
           wrap: name ? getComputedStyle(name).overflowWrap : "",
           hyphens: name ? getComputedStyle(name).hyphens : "",
           breakMode: name ? getComputedStyle(name).wordBreak : "" };
@@ -1590,7 +1594,7 @@ for (const view of views) {
       && (view.width > 1024 ? dest126.cols === 3 && dest126.rows.every(r => r.cardW < 600)
         : view.width > 640 ? dest126.cols === 3
         : (dest126.cols === 1
-          && dest126.rows.every(r => r.nameW >= 180 && r.metaH <= 48 && r.cardH <= 150 && r.cardW >= view.width - 80))),
+          && dest126.rows.every(r => r.nameW >= 180 && r.metaH <= 48 && r.cardH >= 56 && r.cardH <= 72 && r.nameFont <= 17 && r.radius <= 18 && r.cardW >= view.width - 80))),
       JSON.stringify({ cols: dest126.cols, floatOverlap: dest126.floatOverlap,
         overlaps: dest126.overlaps, rows: dest126.rows.slice(0, 3) }).slice(0, 700));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-dest-cards-126.png` });
@@ -1602,7 +1606,12 @@ for (const view of views) {
         if (!e) return 0;
         const xs = [...e.children].map(c => Math.round(c.getBoundingClientRect().x));
         return new Set(xs).size; };
+      const pop = [...document.querySelectorAll("[data-popular-destinations] .chilly-dest-list a")].slice(0, 8);
+      const barLinks = [...document.querySelectorAll(".chilly-bottom-bar a")];
       return { dest: cols("[data-popular-destinations] .chilly-dest-list"),
+        popH: pop.map(a => Math.round(a.getBoundingClientRect().height)),
+        popFont: pop.map(a => parseFloat(getComputedStyle(a.querySelector(".chilly-dest-name")).fontSize)),
+        barTops: barLinks.map(a => Math.round(a.getBoundingClientRect().top)),
         steps: cols(".chilly-steps"), footer: cols(".chilly-footer-grid"),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
@@ -1616,7 +1625,12 @@ for (const view of views) {
       && (view.width > 1024
         ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4
         : view.width > 640 ? preserve126.dest === 3 && preserve126.steps === 3
-        : preserve126.dest === 1 && preserve126.steps === 1),
+        : preserve126.dest === 1 && preserve126.steps === 1
+          && preserve126.popH.length >= 4
+          && preserve126.popH.every(h => h >= 56 && h <= 72)
+          && preserve126.popFont.every(f => f <= 17)
+          && preserve126.barTops.length === 5
+          && Math.max(...preserve126.barTops) - Math.min(...preserve126.barTops) <= 1),
       JSON.stringify(preserve126));
 
     // STORY 110: plan toggle counts, card attachment, no debug.

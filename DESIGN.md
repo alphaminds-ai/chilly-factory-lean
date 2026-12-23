@@ -182,7 +182,9 @@ broken.
    phone all-destinations list they are hidden so they can never cover a
    destination card; help stays in the footer and on other pages.
 8. Adaptive layout: mobile one plan column and one full-width destination
-   column, one card after the other (Sohail, 2026-12-23); tablet two plan
+   column with compact rows, one row after the other, card height 56-72px, name font at
+   most 17px, no giant horizontal pill cards taking the whole screen
+   (Sohail, 2026-12-23 12:42, DEF-086); tablet two plan
    columns, desktop two plan columns and three destination columns (desktop approved by Sohail 2026-12-23; preserve it).
    Destination names never break inside a word. No horizontal overflow.
 9. Nothing product-related is hardcoded. Destinations, plans, prices, data,
