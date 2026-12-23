@@ -11,8 +11,7 @@ live parked, dry-run ON.
 
 ## Ask Check Decide Save Pick
 Gates: policy/gates.json, all 12 gates apply to Story 150.
-Story ask: do three throwaway stores render and simulate end to
-end dry-run on test2 at exact head after this repair?
+Story ask: does Story 150 make three throwaway stores render and simulate dry-run on test2 at exact head?
 - ASK: each gate names question, who, Story 150, head.
 - CHECK: CI, reviewer, security, simulation screenshots exact head, stale unknown never PASS.
 - DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
