@@ -31,6 +31,7 @@ enum PayRamState: string {
 	case ReviewWrongCurrency   = 'review_wrong_currency';
 	case ReviewWrongAsset      = 'review_wrong_token';
 	case ReviewUnknownInvoice  = 'review_unknown_invoice';
+	case ReviewAmountMismatch  = 'review_amount_mismatch';
 	case RejectedSignature     = 'rejected_signature';
 	case RejectedMalformed     = 'rejected_malformed';
 	case ErrorRetry            = 'error_retry';
@@ -97,6 +98,44 @@ final class PayRamInvoice {
 			return null;
 		}
 		return $token;
+	}
+
+	/**
+	 * Parse a WooCommerce order-total decimal string to integer
+	 * cents with string math only (no float money math). Accepts
+	 * "14", "14.5", "14.50" and trailing zeros past two decimals
+	 * ("14.500"); rejects signs, commas, exponents, empty strings,
+	 * and any fraction that is not an exact cent amount
+	 * ("14.005"), so an unrepresentable total fails closed to
+	 * review instead of being rounded into a credit.
+	 */
+	public static function centsFromDecimalString( string $total ): ?int {
+		$total = trim( $total );
+		if ( 1 !== preg_match( '/^(\d+)(?:\.(\d+))?$/', $total, $matches ) ) {
+			return null;
+		}
+		$whole = ltrim( $matches[1], '0' );
+		if ( strlen( $whole ) > 15 ) {
+			return null; // Would overflow integer cents.
+		}
+		$fraction = $matches[2] ?? '';
+		if ( strlen( $fraction ) > 2
+			&& '' !== trim( substr( $fraction, 2 ), '0' ) ) {
+			return null; // Not an exact cent amount.
+		}
+		$cents = (int) ( '' === $whole ? '0' : $whole ) * 100;
+		$cents += (int) str_pad( substr( $fraction, 0, 2 ), 2, '0' );
+		return $cents;
+	}
+
+	/**
+	 * The invoice amount must equal the WooCommerce order total
+	 * due, not only the amount stored in order meta. A mapping
+	 * whose amount differs from the order total never credits.
+	 */
+	public function matchesOrderTotal( string $orderTotal ): bool {
+		$dueCents = self::centsFromDecimalString( $orderTotal );
+		return null !== $dueCents && $dueCents === $this->amountCents;
 	}
 
 	/**
@@ -249,14 +288,64 @@ final class PayRamWebhook {
 }
 
 /**
+ * Event-row insert payload for $wpdb->insert.
+ *
+ * claim_reference is OMITTED entirely when null so the column
+ * takes its NULL default. Passing null with a %s format would be
+ * stored by WordPress as an empty string, and the unique key on
+ * claim_reference would then reject every later review/proof row
+ * as a duplicate of ''. Review and dry-run proof rows therefore
+ * carry no claim_reference key at all; only an exact-payment
+ * claim sets it (once per invoice reference).
+ */
+final class PayRamEventInsert {
+	/**
+	 * @return array{data:array<string,string|int>,formats:array<int,string>}
+	 */
+	public static function build(
+		string $eventId,
+		string $reference,
+		string $state,
+		int $amountCents,
+		?string $claimReference,
+		string $createdAt
+	): array {
+		$data    = array(
+			'event_id'     => $eventId,
+			'reference'    => $reference,
+			'state'        => $state,
+			'amount_cents' => $amountCents,
+			'created_at'   => $createdAt,
+		);
+		$formats = array( '%s', '%s', '%s', '%d', '%s' );
+		if ( null !== $claimReference ) {
+			$data['claim_reference'] = $claimReference;
+			$formats[]               = '%s';
+		}
+		return array(
+			'data'    => $data,
+			'formats' => $formats,
+		);
+	}
+}
+
+/**
  * Credit-once claim guard (pure model of the DB rules):
  *
  * - Once per event id AND once per invoice reference: a second,
  *   distinct exact event for an already-credited reference is
  *   Duplicate and credits nothing.
- * - Claim first, complete second: a crash after claim leaves the
- *   event pending, and a retry of the same event resumes the
- *   credit instead of being dropped as a duplicate.
+ * - Claim first, pay second, complete third. The claimed -> paying
+ *   transition is the atomic winner gate (a conditional UPDATE in
+ *   the DB): of two concurrent deliveries of the same event, only
+ *   the one that wins claimed -> paying may call payment_complete;
+ *   the loser gets ErrorRetry while paying is fresh, so the sender
+ *   retries instead of the order being paid twice.
+ * - A paying row older than PAYING_STALE_SECONDS is reclaimable by
+ *   a retry of the same event, so a crash during payment_complete
+ *   does not lose a paid order. A winner that fails cleanly
+ *   releases paying -> claimed so an immediate retry can resume.
+ * - Only the paying winner may complete (mark credited).
  * - Malformed/rejected events are never recorded, so a corrected
  *   retry with the same event id can still credit. Review events
  *   are recorded, but a later exact event with the same id may
@@ -264,19 +353,24 @@ final class PayRamWebhook {
  *   downgrades.
  */
 final class PayRamLedgerOnce {
-	/** @var array<string,array{reference:string,status:string}> */
+	public const PAYING_STALE_SECONDS = 120;
+
+	/** @var array<string,array{reference:string,status:string,paying_at:?int}> */
 	private array $events = array();
 	/** @var array<string,true> */
 	private array $creditedReferences = array();
 	private int $creditedCents        = 0;
 
 	/**
-	 * Claim an event for processing. Returns Credited when the
-	 * caller must pay the order (first claim or crash resume),
-	 * Duplicate when nothing more may happen, or the review /
-	 * malformed state itself.
+	 * Claim an event and win the paying gate. Returns Credited
+	 * only when the caller is the single winner that must pay the
+	 * order (first claim, released-claim resume, or stale-paying
+	 * reclaim), ErrorRetry when a concurrent delivery already
+	 * holds a fresh paying row, Duplicate when nothing more may
+	 * happen, or the review / malformed state itself.
 	 */
-	public function claim( string $eventId, string $reference, PayRamState $state ): PayRamState {
+	public function claim( string $eventId, string $reference, PayRamState $state, ?int $now = null ): PayRamState {
+		$now = $now ?? time();
 		if ( ! PayRamWebhook::isValidEventId( $eventId )
 			|| ! PayRamWebhook::isValidReference( $reference ) ) {
 			return PayRamState::RejectedMalformed;
@@ -290,68 +384,115 @@ final class PayRamLedgerOnce {
 			if ( 'credited' === $existing['status'] ) {
 				return PayRamState::Duplicate;
 			}
+			if ( 'paying' === $existing['status'] ) {
+				if ( $existing['reference'] !== $reference
+					|| PayRamState::Credited !== $state ) {
+					return PayRamState::Duplicate;
+				}
+				$payingAt = $existing['paying_at'];
+				if ( null !== $payingAt && $now - $payingAt <= self::PAYING_STALE_SECONDS ) {
+					// Concurrent duplicate: another delivery is
+					// paying right now. Retry later, never pay twice.
+					return PayRamState::ErrorRetry;
+				}
+				// Stale paying (crash during payment): reclaim.
+				$this->events[ $eventId ]['paying_at'] = $now;
+				return PayRamState::Credited;
+			}
 			if ( 'claimed' === $existing['status'] ) {
-				// Crash-after-claim resume for the same invoice.
-				return $existing['reference'] === $reference
-					&& PayRamState::Credited === $state
-					? PayRamState::Credited
-					: PayRamState::Duplicate;
+				// Released or crash-before-paying resume.
+				if ( $existing['reference'] !== $reference
+					|| PayRamState::Credited !== $state ) {
+					return PayRamState::Duplicate;
+				}
+				$this->events[ $eventId ]['status']    = 'paying';
+				$this->events[ $eventId ]['paying_at'] = $now;
+				return PayRamState::Credited;
 			}
 			// Review row: only an exact corrected event upgrades it.
 			if ( PayRamState::Credited !== $state ) {
 				return PayRamState::Duplicate;
 			}
-			if ( isset( $this->creditedReferences[ $reference ] ) ) {
+			if ( $this->referenceHeld( $reference ) ) {
 				return PayRamState::Duplicate;
 			}
 			$this->events[ $eventId ] = array(
 				'reference' => $reference,
-				'status'    => 'claimed',
+				'status'    => 'paying',
+				'paying_at' => $now,
 			);
 			return PayRamState::Credited;
 		}
 		if ( PayRamState::Credited === $state ) {
-			if ( isset( $this->creditedReferences[ $reference ] ) ) {
+			if ( $this->referenceHeld( $reference ) ) {
 				return PayRamState::Duplicate;
-			}
-			foreach ( $this->events as $row ) {
-				if ( $row['reference'] === $reference && 'claimed' === $row['status'] ) {
-					return PayRamState::Duplicate;
-				}
 			}
 			$this->events[ $eventId ] = array(
 				'reference' => $reference,
-				'status'    => 'claimed',
+				'status'    => 'paying',
+				'paying_at' => $now,
 			);
 			return PayRamState::Credited;
 		}
 		$this->events[ $eventId ] = array(
 			'reference' => $reference,
 			'status'    => 'review',
+			'paying_at' => null,
 		);
 		return $state;
 	}
 
-	/** Mark a claimed event credited. False means nothing changed. */
+	/** Another event already holds this reference's credit. */
+	private function referenceHeld( string $reference ): bool {
+		if ( isset( $this->creditedReferences[ $reference ] ) ) {
+			return true;
+		}
+		foreach ( $this->events as $row ) {
+			if ( $row['reference'] === $reference
+				&& in_array( $row['status'], array( 'claimed', 'paying', 'credited' ), true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Release a paying row back to claimed after a clean failure,
+	 * so an immediate retry can win the gate again. False means
+	 * nothing changed (not the paying winner).
+	 */
+	public function release( string $eventId, string $reference ): bool {
+		$existing = $this->events[ $eventId ] ?? null;
+		if ( null === $existing || 'paying' !== $existing['status']
+			|| $existing['reference'] !== $reference ) {
+			return false;
+		}
+		$this->events[ $eventId ]['status']    = 'claimed';
+		$this->events[ $eventId ]['paying_at'] = null;
+		return true;
+	}
+
+	/** Mark the paying winner credited. False means nothing changed. */
 	public function complete( string $eventId, string $reference, int $amountCents ): bool {
 		$existing = $this->events[ $eventId ] ?? null;
-		if ( null === $existing || 'claimed' !== $existing['status']
+		if ( null === $existing || 'paying' !== $existing['status']
 			|| $existing['reference'] !== $reference || $amountCents <= 0
 			|| isset( $this->creditedReferences[ $reference ] ) ) {
 			return false;
 		}
 		$this->events[ $eventId ]['status']    = 'credited';
+		$this->events[ $eventId ]['paying_at'] = null;
 		$this->creditedReferences[ $reference ] = true;
 		$this->creditedCents                   += $amountCents;
 		return true;
 	}
 
 	/** Claim and complete in one step (simple callers and fixtures). */
-	public function apply( string $eventId, PayRamState $state, int $amountCents, string $reference = '' ): PayRamState {
+	public function apply( string $eventId, PayRamState $state, int $amountCents, string $reference = '', ?int $now = null ): PayRamState {
 		if ( '' === $reference ) {
 			$reference = $eventId;
 		}
-		$claimed = $this->claim( $eventId, $reference, $state );
+		$claimed = $this->claim( $eventId, $reference, $state, $now );
 		if ( PayRamState::Credited !== $claimed ) {
 			return $claimed;
 		}
