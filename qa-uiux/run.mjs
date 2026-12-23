@@ -1907,6 +1907,83 @@ for (const view of views) {
   await ctx.close();
   await new Promise(res => setTimeout(res, 2000)); // respect origin throttle
 }
+
+// STORY 152 (DEF-095): destination columns by width, not
+// pointer. Phone desktop mode 980 coarse must be 3 columns.
+for (const scheme of ["light", "dark"]) {
+  for (const w of [390, 768, 980, 1024, 1440]) {
+    const name = `w${w}-${scheme}`;
+    const ctx152 = await browser.newContext({
+      viewport: { width: w, height: 900 }, colorScheme: scheme,
+      hasTouch: w <= 1024 });
+    const page152 = await ctx152.newPage();
+    try {
+      const r152 = await page152.goto(BASE + "/destinations/",
+        { waitUntil: "domcontentloaded", timeout: 45000 });
+      await page152.waitForTimeout(400);
+      const m152 = await page152.evaluate(() => {
+        const cards = [...document.querySelectorAll(
+          "[data-all-destinations] .chilly-dest-list a")].slice(0, 12);
+        const xs = [...new Set(cards.map(a =>
+          Math.round(a.getBoundingClientRect().x)))];
+        const first = cards[0]?.getBoundingClientRect();
+        const clipped = cards.some(a => [...a.querySelectorAll(
+          ".chilly-dest-name,.chilly-dest-meta")].some(e =>
+          e.scrollWidth > e.clientWidth + 1));
+        const floats = [...document.querySelectorAll(
+          ".chilly-ai-btn,.chilly-chat-btn,.chilly-bottom-bar")]
+          .filter(e => { const r = e.getBoundingClientRect();
+            return r.width > 0 && r.height > 0
+              && getComputedStyle(e).display !== "none"
+              && getComputedStyle(e).position === "fixed"; });
+        const texts = [...document.querySelectorAll(
+          "[data-all-destinations] .chilly-dest-name,"
+          + "[data-all-destinations] .chilly-dest-meta")]
+          .filter(e => { const r = e.getBoundingClientRect();
+            return r.bottom > 0 && r.top < innerHeight; });
+        const overlap = floats.some(b => texts.some(t => {
+          const br = b.getBoundingClientRect();
+          const tr = t.getBoundingClientRect();
+          return br.left < tr.right && br.right > tr.left
+            && br.top < tr.bottom && br.bottom > tr.top; }));
+        return { cols: xs.length, cardW: first ? Math.round(first.width) : 0,
+          cardH: first ? Math.round(first.height) : 0, clipped, overlap,
+          coarse: matchMedia("(pointer: coarse)").matches,
+          overflow: document.documentElement.scrollWidth
+            - document.documentElement.clientWidth,
+          theme: document.documentElement.getAttribute("data-theme") };
+      });
+      await page152.screenshot({
+        path: `${OUT}screenshots/${name}-dest-columns-152.png` });
+      await page152.goto(BASE + "/",
+        { waitUntil: "domcontentloaded", timeout: 45000 });
+      await page152.waitForTimeout(400);
+      const steps152 = await page152.evaluate(() => {
+        const e = document.querySelector(".chilly-steps");
+        if (!e) return 0;
+        return new Set([...e.children].map(c =>
+          Math.round(c.getBoundingClientRect().x))).size;
+      });
+      const wantCols = w <= 640 ? 1 : w <= 768 ? 2 : 3;
+      const wantSteps = w <= 768 ? 1 : 3;
+      rec("dest-columns-152", name,
+        r152.status() === 200 && m152.cols === wantCols
+        && steps152 === wantSteps && !m152.clipped && !m152.overlap
+        && m152.overflow <= 1 && m152.theme === scheme
+        && (w !== 980 || m152.coarse)
+        && (w !== 390 || (m152.cardW >= 330 && m152.cardH >= 56
+          && m152.cardH <= 72))
+        && (w !== 1440 || (m152.cardW >= 350 && m152.cardW <= 400
+          && m152.cardH >= 80 && m152.cardH <= 104)),
+        JSON.stringify({ ...m152, steps: steps152, wantCols }));
+    } catch (e) {
+      rec("dest-columns-152", name, false, e.message);
+    }
+    await ctx152.close();
+    await new Promise(res => setTimeout(res, 1000));
+  }
+}
+
 await browser.close();
 const fails = results.filter(x => !x.pass);
 writeFileSync(OUT + "report.md", "# Story 17 UI/UX functional gate\n\n" +
