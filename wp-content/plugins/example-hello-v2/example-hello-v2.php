@@ -1731,24 +1731,24 @@ function chilly_staging_cache_headers(): void {
 	chilly_private_cache_headers();
 	if ( chilly_public_cache_allowed() ) {
 		$GLOBALS['chilly_public_cache_candidate'] = true;
+		header( 'X-Chilly-Cache: candidate' );
 		// Chunk size 0: default chunk flush would send headers
 		// before the shutdown decision on large pages (DEF-089).
 		ob_start( null, 0 );
 	}
 }
 add_action( 'template_redirect', 'chilly_staging_cache_headers', 0 );
-/** Final cache decision at shutdown, buffer still held. */
+/** Final cache decision at wp_head, candidate buffer held. */
 function chilly_public_cache_final_headers(): void {
 	if ( empty( $GLOBALS['chilly_public_cache_candidate'] )
 		|| ! chilly_catalogue_host_ok() ) { return; }
-	if ( headers_sent() ) { if ( ob_get_level() > 0 ) { ob_end_flush(); } return; }
+	if ( headers_sent() ) { return; }
 	$veto = chilly_public_cache_veto(
 		headers_list(), chilly_public_cache_allowed(), http_response_code(),
 		defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE );
 	if ( $veto ) {
 		header( 'X-Chilly-Cache: veto' );
 		chilly_private_cache_headers();
-		if ( ob_get_level() > 0 ) { ob_end_flush(); }
 		return;
 	}
 	header_remove( 'Pragma' );
@@ -1756,9 +1756,8 @@ function chilly_public_cache_final_headers(): void {
 	header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
 	header( 'X-LiteSpeed-Cache-Control: public,max-age=300' );
 	header( 'X-Chilly-Cache: public' );
-	if ( ob_get_level() > 0 ) { ob_end_flush(); }
 }
-add_action( 'shutdown', 'chilly_public_cache_final_headers', 0 );
+add_action( 'wp_head', 'chilly_public_cache_final_headers', 999 );
 /** Purge guest public cache after content-changing events. */
 function chilly_public_cache_purge(): void {
 	if ( chilly_catalogue_host_ok() && ! headers_sent() ) {

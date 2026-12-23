@@ -625,6 +625,16 @@
    "clause": "guest public response carries public max-age=60 s-maxage=300 and X-Chilly-Cache public with LiteSpeed hit; private no-store",
    "test": "tests/test_story142_cache_buffer.py",
    "marker": "qa cache-141-public-private smoke cache-141"
+  },
+  {
+   "id": "DEF-090",
+   "evidence": "Smoke 51371285743 cache-141 private; fresh guest probes no X-Chilly-Cache header, shutdown decision never sent",
+   "fix": "Story 143 final decision wp_head 999, candidate diagnostic",
+   "regression": "qa cache-141-public-private smoke cache-141",
+   "name": "Shutdown cache decision after buffer flush",
+   "clause": "guest public X-Chilly-Cache public plus public headers and LiteSpeed hit; private no-store",
+   "test": "tests/test_story143_cache_wp_head.py",
+   "marker": "qa cache-141-public-private smoke cache-141"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",
