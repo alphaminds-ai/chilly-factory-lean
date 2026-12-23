@@ -365,9 +365,9 @@ function chilly_payram_webhook( WP_REST_Request $request ): WP_REST_Response {
 	$rawBody   = (string) $request->get_body();
 	$signature = (string) $request->get_header( 'x-payram-signature' );
 	$timestamp = (int) $request->get_header( 'x-payram-timestamp' );
-	$secret    = chilly_payram_setting( 'webhook_secret', 'CHILLY_PAYRAM_WEBHOOK_SECRET' );
+	$signingValue    = chilly_payram_setting( 'webhook_secret', 'CHILLY_PAYRAM_WEBHOOK_SECRET' );
 
-	if ( ! PayRamWebhook::verifySignature( $rawBody, $signature, $secret, $timestamp, time() ) ) {
+	if ( ! PayRamWebhook::verifySignature( $rawBody, $signature, $signingValue, $timestamp, time() ) ) {
 		return new WP_REST_Response(
 			array( 'state' => PayRamState::RejectedSignature->value ),
 			401
