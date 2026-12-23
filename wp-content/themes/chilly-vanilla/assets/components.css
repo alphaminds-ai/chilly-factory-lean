@@ -381,3 +381,7 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-language-select { min-width: 118px; }
   .chilly-currency-select { min-width: 96px; }
 }
+
+.chilly-header { align-items: center; }
+.chilly-header .chilly-login-link { order: 1; }
+.chilly-header .chilly-login-wrap { order: 1; }
