@@ -40,11 +40,11 @@ try {
     const ctx = await browser.newContext();
     try {
       const res = await ctx.request.get(BASE + path, { headers, maxRedirects: 0 });
-      await res.text();
+      const body = await res.text();
       const h = res.headers();
-      return { status: res.status(), ms: Date.now() - t,
+      return { status: res.status(), ms: Date.now() - t, body,
         cc: h["cache-control"] || "", ls: h["x-litespeed-cache"] || "",
-        cf: h["cf-cache-status"] || "" };
+        cf: h["cf-cache-status"] || "", setCookie: !!h["set-cookie"] };
     } finally { await ctx.close(); }
   };
   const home1 = await probe("/"), home2 = await probe("/");
@@ -52,13 +52,30 @@ try {
   const cart = await probe("/cart/"), account = await probe("/my-account/");
   const cookie = await probe("/", { cookie: "chilly_probe=1" });
   const query = await probe("/?chilly_probe=1");
-  const pub = x => x.status === 200 && /public/.test(x.cc) && /max-age=60/.test(x.cc)
-    && /s-maxage=3600/.test(x.cc) && !/no-store/.test(x.cc);
-  const priv = x => /no-store|no-cache/.test(x.cc) && !/public/.test(x.cc);
+  const auth = await probe("/", { authorization: "Bearer probe" });
+  const logged = await probe("/", { cookie: "wordpress_logged_in_probe=1" });
+  const referral = await probe("/", { cookie: "chilly_ref=probe" });
+  const wooSession = await probe("/", { cookie: "wp_woocommerce_session_probe=1" });
+  const catPath = (home1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product-category\/[^"]+)"/) || [])[1] || "";
+  const prodPath = (home1.body.match(/href="https:\/\/test2\.blackbyte\.net(\/product\/[^"]+)"/) || [])[1] || "";
+  const shop1 = await probe("/shop/"), shop2 = await probe("/shop/");
+  const cat1 = catPath ? await probe(catPath) : null, cat2 = catPath ? await probe(catPath) : null;
+  const prod1 = prodPath ? await probe(prodPath) : null, prod2 = prodPath ? await probe(prodPath) : null;
+  const pub = x => !!x && x.status === 200 && /public/.test(x.cc) && /max-age=60/.test(x.cc)
+    && /s-maxage=300/.test(x.cc) && !/no-store/.test(x.cc) && !x.setCookie;
+  const priv = x => !!x && /no-store|no-cache/.test(x.cc) && !/public/.test(x.cc) && x.ls !== "hit";
+  const slim = x => x && ({ status: x.status, ms: x.ms, cc: x.cc, ls: x.ls, cf: x.cf, setCookie: x.setCookie });
   rec("cache-141-public-private", "all",
-    pub(home2) && pub(dest2) && home2.ls === "hit" && dest2.ls === "hit"
-      && priv(cart) && priv(account) && priv(cookie) && priv(query),
-    JSON.stringify({ home1, home2, dest1, dest2, cart, account, cookie, query }));
+    pub(home2) && pub(dest2) && pub(shop2) && pub(cat2) && pub(prod2)
+      && home2.ls === "hit" && dest2.ls === "hit" && shop2.ls === "hit"
+      && cat2.ls === "hit" && prod2.ls === "hit"
+      && priv(cart) && priv(account) && priv(cookie) && priv(query)
+      && priv(auth) && priv(logged) && priv(referral) && priv(wooSession),
+    JSON.stringify({ catPath, prodPath, home1: slim(home1), home2: slim(home2),
+      dest1: slim(dest1), dest2: slim(dest2), shop1: slim(shop1), shop2: slim(shop2),
+      cat1: slim(cat1), cat2: slim(cat2), prod1: slim(prod1), prod2: slim(prod2),
+      cart: slim(cart), account: slim(account), cookie: slim(cookie), query: slim(query),
+      auth: slim(auth), logged: slim(logged), referral: slim(referral), wooSession: slim(wooSession) }));
 } catch (e) { rec("cache-141-public-private", "all", false, e.message); }
 let firstProduct = null, firstCategory = null;
 for (const view of views) {

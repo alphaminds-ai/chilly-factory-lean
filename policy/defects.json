@@ -612,7 +612,7 @@
    "fix": "Story 141 guest public allowlist page cache, private no-store, purge only on successful deploy-ensure",
    "regression": "qa-uiux cache-141-public-private; smoke cache-141",
    "name": "Guest public HTML uncached and purge-all on every page made test2 slow",
-   "clause": "guest GET no query no cookie front/destinations/shop/category/product public max-age=60 s-maxage=3600 stale-while-revalidate=86400 with LiteSpeed hit proven; login cart checkout account dashboard admin POST logged-in cookie/query no-store",
+   "clause": "guest GET no query no cookie front/destinations/shop/category/product public max-age=60 s-maxage=300 stale-while-revalidate=600 with LiteSpeed hit proven; login cart checkout account dashboard admin POST logged-in cookie/query no-store",
    "test": "tests/test_story141_performance_cache.py",
    "marker": "qa cache-141-public-private smoke cache-141"
   }

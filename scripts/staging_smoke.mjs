@@ -80,7 +80,7 @@ try {
     // must carry public cache headers, never no-store.
     const cache141 = response.headers()["cache-control"] || "";
     if (!/public/.test(cache141) || /no-store/.test(cache141)
-        || !/s-maxage=3600/.test(cache141))
+        || !/s-maxage=300/.test(cache141))
       throw new Error(`Smoke ${view.name}: cache-141 ${cache141}`);
     const header = response.headers()["x-robots-tag"] || "";
     const meta = await page.evaluate(() =>

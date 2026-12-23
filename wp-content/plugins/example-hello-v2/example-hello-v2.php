@@ -1168,6 +1168,7 @@ function chilly_esimaccess_sync(): void {
 				'synced_at'    => time(),
 			)
 		);
+		chilly_public_cache_purge();
 	} finally {
 		// Compare-and-delete only this writer's own heartbeat value:
 		// a stalled writer must never delete its successor's lock.
@@ -1717,16 +1718,45 @@ function chilly_public_cache_allowed(): bool {
 function chilly_staging_cache_headers(): void {
 	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
 	if ( chilly_public_cache_allowed() ) {
-		header_remove( 'Pragma' );
-		header( 'Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400' );
-		header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
-		header( 'X-LiteSpeed-Cache-Control: public,max-age=3600' );
+		// Candidate only: public instruction is deferred to the
+		// final wp_head re-check, so a later handler that sets a
+		// cookie or nocache can still veto caching this response.
+		$GLOBALS['chilly_public_cache_candidate'] = true;
 		return;
 	}
 	nocache_headers();
 	header( 'X-LiteSpeed-Cache-Control: no-cache' );
 }
 add_action( 'template_redirect', 'chilly_staging_cache_headers', 0 );
+/** Final cache decision before body output. */
+function chilly_public_cache_final_headers(): void {
+	if ( empty( $GLOBALS['chilly_public_cache_candidate'] )
+		|| ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
+	$veto = ! chilly_public_cache_allowed();
+	foreach ( headers_list() as $sent ) {
+		if ( 0 === stripos( $sent, 'Set-Cookie:' )
+			|| ( 0 === stripos( $sent, 'Cache-Control:' )
+				&& 1 === preg_match( '/no-store|no-cache|private/i', $sent ) ) ) {
+			$veto = true;
+		}
+	}
+	if ( $veto ) {
+		nocache_headers();
+		header( 'X-LiteSpeed-Cache-Control: no-cache' );
+		return;
+	}
+	header_remove( 'Pragma' );
+	header( 'Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600' );
+	header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
+	header( 'X-LiteSpeed-Cache-Control: public,max-age=300' );
+}
+add_action( 'wp_head', 'chilly_public_cache_final_headers', 999 );
+/** Purge guest public cache after content-changing events. */
+function chilly_public_cache_purge(): void {
+	if ( chilly_catalogue_host_ok() && ! headers_sent() ) {
+		header( 'X-LiteSpeed-Purge: *' );
+	}
+}
 
 /**
  * Story 20: email-code + social login, reseller/affiliate/wallet dashboard.
@@ -3805,6 +3835,7 @@ function chilly_service_banner_save(): void {
 		'text'    => isset( $_POST['banner_text'] ) && is_string( $_POST['banner_text'] ) ? sanitize_text_field( wp_unslash( $_POST['banner_text'] ) ) : '',
 	);
 	update_option( 'chilly_service_banner', chilly_service_banner_normalize( $raw ), false );
+	chilly_public_cache_purge();
 	wp_safe_redirect( admin_url( 'admin.php?page=chilly-service-banner&service_banner=saved' ) );
 	exit;
 }

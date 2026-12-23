@@ -19,10 +19,14 @@ class Story141(unittest.TestCase):
             self.assertIn(marker, block)
     def test_headers_and_purge_only_on_deploy(self):
         block = PHP[PHP.index("function chilly_public_cache_allowed"):PHP.index("/**\n * Story 20:")]
-        self.assertIn("public, max-age=60, s-maxage=3600, stale-while-revalidate=86400", block)
-        self.assertIn("X-LiteSpeed-Cache-Control: public,max-age=3600", block)
+        self.assertIn("public, max-age=60, s-maxage=300, stale-while-revalidate=600", block)
+        self.assertIn("X-LiteSpeed-Cache-Control: public,max-age=300", block)
+        self.assertIn("chilly_public_cache_final_headers", block)
+        self.assertIn("headers_list()", block)
+        self.assertIn("Set-Cookie:", block)
+        self.assertIn("chilly_public_cache_purge();", PHP)
         self.assertIn("nocache_headers()", block)
-        self.assertNotIn("X-LiteSpeed-Purge", block)
+        self.assertEqual(block.count("X-LiteSpeed-Purge"), 1)  # purge helper only
         self.assertIn("200 === $result['status']", DASH)
         self.assertIn("header( 'X-LiteSpeed-Purge: *' )", DASH)
     def test_qa_smoke_story_defect_saved(self):

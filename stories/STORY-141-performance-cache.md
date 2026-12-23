@@ -9,8 +9,8 @@ sent nocache plus purge-all on every test2 page.
 Fix, test2 only: allowlist guest GET with no query, no
 cookie, no authorization, not logged in, only front page,
 /destinations/, shop archive, product category, single
-product. Those get public, max-age=60, s-maxage=3600,
-stale-while-revalidate=86400 and LiteSpeed public cache.
+product. Those get public, max-age=60, s-maxage=300,
+stale-while-revalidate=600 and LiteSpeed public cache.
 Everything else keeps nocache: login, cart, checkout,
 account, dashboard, admin, POST, logged-in, cookie or
 query bearing. Purge-all moves to successful deploy-ensure
