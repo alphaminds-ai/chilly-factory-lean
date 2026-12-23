@@ -5,7 +5,11 @@
  * @package example_hello_v2
  */
 
-/** Exact fail-closed headers sent first on every response. */
+/**
+ * Exact fail-closed headers sent first on every response.
+ *
+ * @return array<int,string>
+ */
 function chilly_public_cache_own_headers(): array {
 	return array(
 		'Cache-Control: no-cache, no-store, must-revalidate, max-age=0, private',
