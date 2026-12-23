@@ -22,6 +22,9 @@ Wallet service and order booking are later stories.
 - Integer cents only. A journal needs at least two legs, every
   leg non-zero, allowlisted account and kind, three-letter
   currency, and legs summing to exactly zero, or nothing writes.
+  Leg field presence and exact types (string account, integer
+  user, organisation and cents) are checked before any
+  arithmetic, so float or missing cents writes nothing.
 - Idempotency key is unique in the database. Replay with the
   same payload returns the first journal as duplicate. Replay
   with a different amount, user, organisation or currency (any
@@ -31,7 +34,12 @@ Wallet service and order booking are later stories.
   back the whole journal.
 - Append-only: no update or delete path for journals or legs.
   Correction is a new reversal journal naming the journal it
-  reverses; the original stays unchanged.
+  reverses; the original stays unchanged. Enforcement sits
+  inside the posting transaction with the original row locked
+  FOR UPDATE: kind correction exactly when a journal is
+  reversed, the original must exist, legs must exactly negate
+  it in its currency, and it must not already be reversed.
+  An exact replay of the same correction returns duplicate.
 - No public trigger: no REST route, no AJAX, no form. Posting is
   internal code only and refuses any host except test2.
 
@@ -40,7 +48,10 @@ Wallet service and order booking are later stories.
 - Test2 proof marker data-ledger-journal-proof asserted by
   staging smoke: balanced post, replay duplicate, four mismatch
   replays, unbalanced rejected, rollback leaves no journal,
-  correction nets to zero, migration idempotent, downgrade
+  correction nets to zero, float and missing-field legs write
+  nothing, five correction rejections (nonexistent original,
+  double reversal, non-negating legs, kind inconsistency both
+  ways) write nothing, migration idempotent, downgrade
   shadow drop, parallel claim blocked by unique key lock.
 - Independent reviewer and security verdicts on the exact head
   (money and SQL, high risk), green checks, policy-approved

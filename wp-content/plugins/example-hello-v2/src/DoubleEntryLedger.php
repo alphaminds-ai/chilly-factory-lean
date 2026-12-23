@@ -32,7 +32,11 @@ final class DoubleEntryLedger {
 	/**
 	 * Validate one journal before any database write.
 	 *
-	 * @param array<int,array{account:string,user_id:int,org_id:int,cents:int}> $legs Signed legs.
+	 * Legs arrive untrusted: presence and exact types are checked
+	 * before any arithmetic, so a float or missing cents value can
+	 * never be truncated or treated as zero on the way to storage.
+	 *
+	 * @param array<int,mixed> $legs Signed legs, shape enforced here.
 	 * @return Result Ok carries total positive cents; err names the failure.
 	 */
 	public static function validate( string $kind, string $currency, array $legs, string $idempotency_key ): Result {
@@ -51,6 +55,16 @@ final class DoubleEntryLedger {
 		$sum      = 0;
 		$positive = 0;
 		foreach ( $legs as $leg ) {
+			if ( ! is_array( $leg ) ) {
+				return Result::err( 'invalid leg fields' );
+			}
+			if ( ! isset( $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] )
+				|| ! is_string( $leg['account'] )
+				|| ! is_int( $leg['user_id'] )
+				|| ! is_int( $leg['org_id'] )
+				|| ! is_int( $leg['cents'] ) ) {
+				return Result::err( 'invalid leg fields' );
+			}
 			if ( ! in_array( $leg['account'], self::ACCOUNTS, true ) ) {
 				return Result::err( 'invalid leg account' );
 			}
@@ -100,6 +114,32 @@ final class DoubleEntryLedger {
 			$out[]        = $leg;
 		}
 		return $out;
+	}
+
+	/**
+	 * True only when the proposed legs are the exact negated
+	 * multiset of the original legs: same accounts, owners and
+	 * counts, every cents value negated. Order does not matter,
+	 * any other difference does.
+	 *
+	 * @param array<int,array{account:string,user_id:int,org_id:int,cents:int}> $legs Proposed correction legs.
+	 * @param array<int,array{account:string,user_id:int,org_id:int,cents:int}> $original_legs Original journal legs.
+	 */
+	public static function negatesLegs( array $legs, array $original_legs ): bool {
+		if ( count( $legs ) !== count( $original_legs ) ) {
+			return false;
+		}
+		$proposed = array();
+		foreach ( $legs as $leg ) {
+			$proposed[] = $leg['account'] . ':' . $leg['user_id'] . ':' . $leg['org_id'] . ':' . $leg['cents'];
+		}
+		$negated = array();
+		foreach ( $original_legs as $leg ) {
+			$negated[] = $leg['account'] . ':' . $leg['user_id'] . ':' . $leg['org_id'] . ':' . ( -$leg['cents'] );
+		}
+		sort( $proposed, SORT_STRING );
+		sort( $negated, SORT_STRING );
+		return $proposed === $negated;
 	}
 
 	/**

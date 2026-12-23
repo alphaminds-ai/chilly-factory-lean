@@ -80,9 +80,49 @@ class T(unittest.TestCase):
         self.assertNotIn("wp_ajax_nopriv", PLUGIN)
         self.assertNotIn("admin_post_chilly_ledger", PLUGIN)
 
+    def test_leg_field_types_before_arithmetic(self):
+        # Presence and exact types are checked before any sum, so
+        # float cents cannot truncate into an unbalanced journal
+        # and a missing cents cannot store as a zero leg.
+        for s in ["isset( $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] )",
+                  "is_string( $leg['account'] )", "is_int( $leg['user_id'] )",
+                  "is_int( $leg['org_id'] )", "is_int( $leg['cents'] )",
+                  "invalid leg fields"]:
+            self.assertIn(s, CORE)
+        self.assertLess(CORE.index("invalid leg fields"), CORE.index("$sum +="))
+        # Proof posts float and missing-field legs, expects invalid
+        # and zero stored rows for both keys.
+        for s in ["'cents' => 60.5", "'cents' => 40.5", "story155-proof-float",
+                  "story155-proof-missing", "'types'      => $types_ok",
+                  "0 === $type_rows"]:
+            self.assertIn(s, PLUGIN)
+
+    def test_correction_enforced_inside_transaction(self):
+        post = PLUGIN.split("function chilly_ledger_post_journal")[1].split(
+            "function chilly_ledger_journal_proof")[0]
+        # Kind consistency, original locked FOR UPDATE, existing
+        # reversal check and exact negation all sit between
+        # START TRANSACTION and the journal insert.
+        txn = post.split("START TRANSACTION")[1].split("INSERT IGNORE INTO $journals")[0]
+        for s in ["( 'correction' === $kind ) !== ( $reverses_journal_id > 0 )",
+                  "WHERE id = %d FOR UPDATE",
+                  "WHERE reverses_journal_id = %d FOR UPDATE",
+                  "null === $original", "negatesLegs( $clean_legs, $original_legs )",
+                  "$is_replay"]:
+            self.assertIn(s, txn)
+        self.assertIn("function negatesLegs", CORE)
+        # Proof rejects nonexistent, double, wrong-legs and both
+        # kind-inconsistent corrections, writing nothing.
+        for s in ["story155-proof-reject-nonexistent", "story155-proof-reject-double",
+                  "story155-proof-reject-wrong-legs", "story155-proof-reject-kind",
+                  "story155-proof-reject-no-original", "'rejects'    => $reject_count",
+                  "0 !== $reject_rows"]:
+            self.assertIn(s, PLUGIN)
+
     def test_smoke_asserts_proof(self):
         for s in ["data-ledger-journal-proof", "ledgerJournalProof",
-                  'journal.mismatches !== "4"', 'journal.parallel !== "1"']:
+                  'journal.mismatches !== "4"', 'journal.parallel !== "1"',
+                  'journal.types !== "1"', 'journal.rejects !== "5"']:
             self.assertIn(s, SMOKE + PLUGIN)
 
     def test_story_contract(self):
