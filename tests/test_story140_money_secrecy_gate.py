@@ -102,6 +102,12 @@ BYPASS = {
   '<?php error_log("cost $supplier_cost > 10");'),
  "interpolated-echo": ("wp-content/plugins/x/a.php",
   '<?php echo "$api_key === $x";'),
+ "interp-property": ("wp-content/plugins/x/a.php",
+  '<?php error_log("cost {$o->supplier_cost}");'),
+ "interp-brace": ("wp-content/plugins/x/a.php",
+  '<?php echo "key ${api_key}";'),
+ "dq-sensitive-key": ("wp-content/plugins/x/rest.php",
+  '<?php wp_send_json(array("supplier_cost" => $retail_price));'),
  "outbound-http": ("wp-content/plugins/x/a.php",
   "<?php wp_remote_post($url, array('body' => $supplier_cost));"),
 }
@@ -202,7 +208,9 @@ class Story140(unittest.TestCase):
                     "$order->get_total() > $supplier_cost",
                     "$supplier_cost * 1.2 < $retail_price",
                     "count($items) > $supplier_cost",
-                    "$supplier_cost > MAX_COST"):
+                    "$supplier_cost > MAX_COST",
+                    "($order->get_total() - $supplier_cost) > 0",
+                    "$supplier_cost > -1", "$supplier_cost > .5"):
             files = {"wp-content/plugins/x/a.php": f"<?php $v = {rhs};",
                      "wp-content/plugins/x/rest.php":
                      "<?php wp_send_json(array('p' => $v));"}

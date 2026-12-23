@@ -163,7 +163,13 @@ def _strip_safe(stmt):
     # Mask quoted strings: single-quoted text is inert; double-quoted
     # interpolation still exposes its variables as raw values.
     def _dq(m):
-        return " " + " ".join(VAR.findall(m.group(0))) + " "
+        seg = m.group(0)
+        if SENSITIVE_IDENT.search("[" + seg + "]"):
+            return seg
+        exprs = re.findall(
+            r"\$\{?\w+\}?(?:\[[^\]]*\]|->\w+)*", seg)
+        exprs = [e.replace("${", "$").replace("}", "") for e in exprs]
+        return " " + " ".join(exprs) + " "
     out = re.sub(r'"(?:[^"\\]|\\.)*"', _dq, stmt)
     out = re.sub(r"'(?:[^'\\]|\\.)*'",
                  lambda m: m.group(0) if SENSITIVE_IDENT.search(
@@ -171,7 +177,8 @@ def _strip_safe(stmt):
     out = SAFE_CMP.sub("SAFE", out)
     atom = (r"(?:\$\w+(?:\[[^\]]*\]|->\w+(?:\([^()]*\))?)*"
             r"|\w+(?:::\w+)?(?:\([^()]*\))?|\d+(?:\.\d+)?"
-            r"|null|true|false|'SAFE'|\([^()]*\))")
+            r"|null|true|false|'SAFE'|[-+]?(?:\d+(?:\.\d+)?|\.\d+)"
+            r"|\((?:[^()]|\([^()]*\))*\))")
     operand = atom + r"(?:\s*[-+*/%]\s*" + atom + r")*"
     out = re.sub(operand + r"\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
                  + operand, "SAFE", out)
