@@ -29,6 +29,7 @@ class Story154(unittest.TestCase):
         self.assertNotIn("/ 100", BLOCK)
         self.assertIn("function chilly_ops_reconcile_state", BLOCK)
         self.assertIn("LIMIT 10", BLOCK)
+        self.assertIn("UNION SELECT user_id", BLOCK)
         self.assertIn("esc_html( sanitize_key(", BLOCK)
     def test_qa_locked_and_contract(self):
         self.assertIn('rec("chilly-ops-locked"', QA)
