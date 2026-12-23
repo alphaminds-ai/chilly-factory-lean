@@ -4440,14 +4440,18 @@ function chilly_ops_render(): void {
 		. '<p>Dry-run ON. Payment, provisioning, payout and refund are disabled on this test site.</p></section>';
 	echo '<section data-ops-section="provisioning"><h2>Failed provisioning queue</h2>'
 		. '<p>State: unknown. No provisioning queue is connected yet, so no count is claimed.</p></section>';
-	echo '<section data-ops-section="ledger"><h2>Ledger reconciliation</h2>'
-		. '<p>State: ' . esc_html( $state ) . '. Wallet total: ' . esc_html( chilly_ops_cents_label( $wallet_total ) )
-		. '. Ledger total: ' . esc_html( chilly_ops_cents_label( $ledger_total ) )
-		. '. Entries: ' . esc_html( (string) (int) ( $ledger['entries'] ?? 0 ) )
-		. '. Credits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['credits'] ?? 0 ) ) )
-		. '. Debits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['debits'] ?? 0 ) ) )
-		. '. Wallets: ' . esc_html( (string) (int) ( $wallet['wallets'] ?? 0 ) )
-		. '. Mismatch users: ' . esc_html( (string) $mismatch ) . '.</p></section>';
+	echo '<section data-ops-section="ledger"><h2>Ledger reconciliation</h2>';
+	if ( $query_ok ) {
+		echo '<p>State: ' . esc_html( $state ) . '. Wallet total: ' . esc_html( chilly_ops_cents_label( $wallet_total ) )
+			. '. Ledger total: ' . esc_html( chilly_ops_cents_label( $ledger_total ) )
+			. '. Entries: ' . esc_html( (string) (int) ( $ledger['entries'] ?? 0 ) )
+			. '. Credits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['credits'] ?? 0 ) ) )
+			. '. Debits: ' . esc_html( chilly_ops_cents_label( (int) ( $ledger['debits'] ?? 0 ) ) )
+			. '. Wallets: ' . esc_html( (string) (int) ( $wallet['wallets'] ?? 0 ) )
+			. '. Mismatch users: ' . esc_html( (string) $mismatch ) . '.</p></section>';
+	} else {
+		echo '<p>State: unknown. Ledger values are unknown because a database query failed. No zero value is claimed.</p></section>';
+	}
 	echo '<section data-ops-section="audit"><h2>Recent ledger audit</h2><table class="widefat striped"><thead><tr><th>Entry</th><th>User</th><th>Amount</th><th>Kind</th></tr></thead><tbody>';
 	if ( is_array( $audit ) && array() !== $audit ) {
 		foreach ( $audit as $row ) {
@@ -4457,7 +4461,7 @@ function chilly_ops_render(): void {
 				. esc_html( sanitize_key( (string) ( $row['kind'] ?? 'unknown' ) ) ) . '</td></tr>';
 		}
 	} else {
-		echo '<tr><td colspan="4">No ledger entries yet.</td></tr>';
+		echo $query_ok ? '<tr><td colspan="4">No ledger entries yet.</td></tr>' : '<tr><td colspan="4">Ledger audit unknown because a database query failed.</td></tr>';
 	}
 	echo '</tbody></table></section>';
 	echo '<section data-ops-section="supplier"><h2>Supplier balance</h2>'
