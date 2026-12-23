@@ -160,9 +160,19 @@ DYNAMIC = re.compile(
 
 def _strip_safe(stmt):
     """Remove only the safe-wrapped operands, keep the rest visible."""
-    out = SAFE_CMP.sub("SAFE", stmt)
-    operand = r"(?:\$\w+(?:\[[^\]]*\]|->\w+)*|'[^']*'|\"[^\"]*\""
-    operand += r"|\d+(?:\.\d+)?|null|true|false)"
+    # Mask quoted strings: single-quoted text is inert; double-quoted
+    # interpolation still exposes its variables as raw values.
+    def _dq(m):
+        return " " + " ".join(VAR.findall(m.group(0))) + " "
+    out = re.sub(r'"(?:[^"\\]|\\.)*"', _dq, stmt)
+    out = re.sub(r"'(?:[^'\\]|\\.)*'",
+                 lambda m: m.group(0) if SENSITIVE_IDENT.search(
+                     "[" + m.group(0) + "]") else "'SAFE'", out)
+    out = SAFE_CMP.sub("SAFE", out)
+    atom = (r"(?:\$\w+(?:\[[^\]]*\]|->\w+(?:\([^()]*\))?)*"
+            r"|\w+(?:::\w+)?(?:\([^()]*\))?|\d+(?:\.\d+)?"
+            r"|null|true|false|'SAFE'|\([^()]*\))")
+    operand = atom + r"(?:\s*[-+*/%]\s*" + atom + r")*"
     out = re.sub(operand + r"\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
                  + operand, "SAFE", out)
     prev = None
@@ -170,6 +180,7 @@ def _strip_safe(stmt):
         prev = out
         out = SAFE_CALL.sub("SAFE", out)
     return out
+
 
 def scan_text(path, text, added_lines=None, initial_taint=None):
     """Return leak hits [{path,line,sink,source}] for one file.
