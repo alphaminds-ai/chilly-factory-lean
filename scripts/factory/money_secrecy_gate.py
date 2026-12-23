@@ -81,7 +81,7 @@ SINKS = (
     ("public-response", re.compile(
         r"wp_send_json|rest_ensure_response|new\s+WP_REST_Response"
         r"|wp_ajax_|register_rest_route|json_encode\s*\(\s*\$|header\s*\("
-        r"|\breturn\s+(?:array\s*\(|\[)", re.I)),
+        r"|\breturn\s+(?:array\s*\(|\[|\$)", re.I)),
     ("language-model-tool", re.compile(
         r"tool[_\-]?(?:definition|schema|result|call)|function[_\-]?call"
         r"|chat/completions|openai|anthropic|gemini"
@@ -132,7 +132,7 @@ def _sink_for(path, stmt):
                 continue
             return name
     for name, pat in PATH_SINKS:
-        if pat.search(path) and re.search(r"\becho\b|return\s+(?:array|\[)", stmt):
+        if pat.search(path) and re.search(r"\becho\b|return\s+(?:array|\[|\$)", stmt):
             return name
     return None
 
@@ -145,7 +145,8 @@ SAFE_CMP = re.compile(
     r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
     r"|\$\w+\s*===\s*'')")
 WHOLE_PAYLOAD = re.compile(
-    r"\$(?:supplier|provider)\w*(?:response|payload|data|rows?|result)\w*\b", re.I)
+    r"\$(?:supplier\w*|provider\w*|plan|order|user|customer|product)s?\b"
+    r"|get_(?:post|user|order)_meta\s*\(\s*\$?\w*\s*\)", re.I)
 DYNAMIC = re.compile(
     r"(?:\$\w+\s*\(|call_user_func|base64_decode\s*\([^)]*['\"]"
     r"|['\"]\w+['\"]\s*\.\s*['\"]\w+['\"]\s*=>)", re.I)
@@ -197,7 +198,7 @@ def scan_text(path, text, added_lines=None, initial_taint=None):
         if m:
             tainted_used = [v for v in tainted_used if v != m.group(1)]
         whole = bool(WHOLE_PAYLOAD.search(stripped)) and sink in (
-            "public-response", "language-model-tool", "log")
+            "public-response", "language-model-tool", "log", "screen")
         dynamic = bool(DYNAMIC.search(stmt)) and bool(
             SENSITIVE_IDENT.search(stmt) or tainted_used)
         if sink and (sensitive or tainted_used or whole or dynamic):
@@ -264,6 +265,11 @@ def check(paths, files, labels=(), added=None):
         for v in VAR.findall(text):
             if SENSITIVE_IDENT.search(v):
                 seed[v] = (1, "tainted")
+        for line in text.splitlines():
+            m = ASSIGN.search(line.replace("\n", " "))
+            if m and (SENSITIVE_IDENT.search(_strip_safe(m.group(2))) or
+                      any(v in seed for v in VAR.findall(m.group(2)))):
+                seed[m.group(1)] = (1, "tainted")
     for path, text in files.items():
         if path.startswith(("tests/", "stories/")):
             continue  # fixtures/contracts name the fields, they do not leak

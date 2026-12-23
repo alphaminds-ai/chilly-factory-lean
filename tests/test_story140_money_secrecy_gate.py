@@ -78,6 +78,16 @@ BYPASS = {
   "<?php $supplier_response = supplier_fetch(); wp_send_json($supplier_response);"),
  "js-dom": ("wp-content/plugins/x/app.js",
   "el.innerHTML = plan.wholesale_cost;"),
+ "whole-plan": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json($plan);"),
+ "whole-order-log": ("wp-content/plugins/x/a.php",
+  "<?php error_log(json_encode($order));"),
+ "whole-user": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json($user);"),
+ "keyless-meta": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(get_post_meta($id));"),
+ "bare-return": ("wp-content/plugins/x/rest.php",
+  "<?php return $supplier_response;"),
  "outbound-http": ("wp-content/plugins/x/a.php",
   "<?php wp_remote_post($url, array('body' => $supplier_cost));"),
 }
@@ -105,6 +115,14 @@ class Story140(unittest.TestCase):
         for name, (path, text) in SAFE_VAR.items():
             with self.subTest(name=name):
                 self.assertEqual([], gate.scan_text(path, text), name)
+    def test_cross_file_generic_taint(self):
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php $v = $plan['wholesale_cost'];",
+                 "wp-content/plugins/x/rest.php":
+                 "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})
