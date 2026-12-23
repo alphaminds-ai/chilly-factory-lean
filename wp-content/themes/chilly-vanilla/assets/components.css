@@ -172,8 +172,8 @@ html[data-theme="dark"] .chilly-plan-toggle button[aria-pressed="true"] { backgr
 /* Purchase flow (plugin gap markup, token skin only): selectable
    plan cards, days and travellers steppers, selected price,
    add to cart, view cart and checkout in dry-run (disabled). */
-.chilly-logo { margin: 0; }
-.chilly-logo a { text-decoration: none; }
+.chilly-logo { margin: 0; min-height: 44px; display: flex; align-items: center; }
+.chilly-logo a { text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
 .chilly-cart-link { display: inline-flex; align-items: center; gap: 6px; }
 .chilly-cart-count { background: var(--chilly-accent); color: var(--chilly-accent-ink); border-radius: var(--chilly-radius-control); padding: 2px 8px; font-size: 0.8125rem; font-weight: 800; }
 .chilly-cart-count[hidden] { display: none; }
