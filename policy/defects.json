@@ -575,6 +575,16 @@
    "clause": "header logo plus only Login Cart dark/light language currency, no visible navigation hamburger or Get eSIM; phone destination cards one full-width column, name text at least 180px, no mid-word break, meta at most 48px, card at most 150px, zero floating overlap at scroll positions",
    "test": "tests/test_story126_header_phone.py",
    "marker": "qa header-126-no-menu header-controls-126 dest-cards-126-phone-one-column smoke header-126"
+  },
+  {
+   "id": "DEF-085",
+   "evidence": "Sohail login screenshot 2026-12-23 06:56 Asia/Dubai: duplicate Email fields, Account type selector, social coming-soon buttons",
+   "fix": "Story 126 unified login: one email, one Get code, then code only; no account type; new customer default, existing roles preserved; no social until configured",
+   "regression": "qa-uiux login-card login-unified-126",
+   "name": "Login duplicate email fields and account type selector",
+   "clause": "exactly one visible email field and one Get code button before code sent, zero code fields, zero account type selector, zero social coming-soon buttons; role never taken from request",
+   "test": "tests/test_story126_header_phone.py",
+   "marker": "qa login-card login-unified-126"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

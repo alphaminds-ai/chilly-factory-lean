@@ -200,7 +200,7 @@ try {
     if (/Great things are on the horizon|Something big is brewing/.test(text)) throw new Error(`Smoke ${view.name}: coming-soon page rendered`);
     const parity = await page.evaluate(() => document.querySelector("[data-parity]")?.dataset || null);
     const loginMarker = await page.evaluate(() => document.querySelector("[data-login]")?.dataset || null);
-    if (!loginMarker || loginMarker.social !== "coming-soon") throw new Error(`Smoke ${view.name}: login ${JSON.stringify(loginMarker)}`);
+    if (!loginMarker || loginMarker.social !== "none-configured") throw new Error(`Smoke ${view.name}: login ${JSON.stringify(loginMarker)}`);
     if (!parity || parity.comingSoon !== "off" || parity.privacy !== "publish" || Number(parity.pages) < 4 || parity.chatbot !== "1" || parity.seo !== "1")
       throw new Error(`Smoke ${view.name}: parity ${JSON.stringify(parity)}`);
     if (/Sample Page|V2 Hello/.test(text)) throw new Error(`Smoke ${view.name}: auto page nav present`);

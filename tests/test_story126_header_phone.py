@@ -50,6 +50,16 @@ class Story126(unittest.TestCase):
                        "r.nameW >= 180", "r.metaH <= 48",
                        "!dest126.floatOverlap", "header-126"):
             self.assertIn(needle, QA + SMOKE)
+    def test_unified_login_no_account_type(self):
+        php = (R / "wp-content/plugins/example-hello-v2/example-hello-v2.php").read_text()
+        self.assertNotIn("login_role", php)
+        self.assertNotIn("Account type", php)
+        self.assertNotIn("Social login coming soon", php)
+        self.assertIn("Get code", php)
+        self.assertIn("'role' => 'customer'", php)
+        self.assertIn("chilly_login_email_cookie", php)
+        self.assertIn('"login-unified-126"', QA)
+        self.assertIn("login.emails === 1", QA)
     def test_design_story_defect_saved(self):
         self.assertIn("No navigation menu", DESIGN)
         self.assertIn("one full-width destination", DESIGN)

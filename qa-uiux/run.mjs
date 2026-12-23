@@ -983,9 +983,17 @@ for (const view of views) {
     }
     // Story 20 login/social/dashboard.
     r = await go("/login/");
-    const login = await page.evaluate(() => ({ text: document.body.innerText, card: !!document.querySelector("[data-login-card]"), email: !!document.querySelector('input[name="login_email"]'), code: !!document.querySelector('input[name="login_code"]'), socialDisabled: [...document.querySelectorAll(".chilly-social button")].every(b => b.disabled), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    rec("login-card", view.name, r.status() < 400 && login.card && login.email && login.code && login.overflow <= 1, JSON.stringify(login).slice(0,160));
-    rec("social-disabled", view.name, login.socialDisabled && /coming soon/i.test(login.text), "social coming soon disabled");
+    const login = await page.evaluate(() => ({ text: document.body.innerText, card: !!document.querySelector("[data-login-card]"),
+      emails: document.querySelectorAll('[data-login-card] input[type="email"]').length,
+      codes: document.querySelectorAll('[data-login-card] input[name="login_code"]').length,
+      accountType: !!document.querySelector('[data-login-card] select[name="login_role"]') || /Account type/.test(document.body.innerText),
+      getCode: [...document.querySelectorAll("[data-login-card] button")].filter(b => /Get code/.test(b.textContent)).length,
+      social: document.querySelectorAll(".chilly-social button").length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    rec("login-card", view.name, r.status() < 400 && login.card && login.emails === 1 && login.codes === 0
+      && login.getCode === 1 && !login.accountType && login.overflow <= 1, JSON.stringify(login).slice(0,300));
+    rec("login-unified-126", view.name, login.emails === 1 && !login.accountType
+      && login.social === 0 && !/coming soon/i.test(login.text), JSON.stringify(login).slice(0,300));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-login.png` });
     r = await go("/wallet/");
     const dash = await page.evaluate(() => ({ text: document.body.innerText, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
