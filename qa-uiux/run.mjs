@@ -267,6 +267,7 @@ for (const view of views) {
     // Reviewer repair: open Ask Chilly and measure the panel
     // itself; closed buttons alone cannot catch panel overflow.
     const askHidden130 = view.width <= 1024;
+    const askBtn130 = await page.evaluate(() => [...document.querySelectorAll(".chilly-ai-btn,.chilly-chat-btn")].map(e=>{const r=e.getBoundingClientRect();return getComputedStyle(e).display==="none"||r.height===0;}));
     if (!askHidden130) await page.click(".chilly-ai-btn");
     await page.waitForTimeout(200);
     const askOpen = await page.evaluate(() => {
@@ -292,7 +293,7 @@ for (const view of views) {
       && mirror.planGrid === 0 && !mirror.photo && !mirror.queryBelowFooter
       && mirror.footerLast && mirror.askHelpStacked && mirror.searchClear
       && mirror.sectionOrderOk
-      && (askHidden130 ? !askOpen.askPanelVisible : askOpen.askPanelVisible && askOpen.askPanelWithinViewport)
+      && (askHidden130 ? askBtn130.length>=1 && askBtn130.every(Boolean) : askOpen.askPanelVisible && askOpen.askPanelWithinViewport)
       && askOpen.overflow <= 1 && mirror.overflow <= 1,
       JSON.stringify({ mirror, askOpen }).slice(0, 1600));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-mirror-home-101.png` });
@@ -1602,11 +1603,12 @@ for (const view of views) {
         steps: cols(".chilly-steps"), footer: cols(".chilly-footer-grid"),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
-    const phone130 = await page.evaluate(() => ({ bar: (()=>{const e=document.querySelector(".chilly-bottom-bar"); if(!e) return 0; const r=e.getBoundingClientRect(); return getComputedStyle(e).display!=="none"&&r.height>=44?1:0;})(),
+    const phone130 = await page.evaluate(() => ({ bar: (()=>{const e=document.querySelector(".chilly-bottom-bar"); if(!e) return 0; const r=e.getBoundingClientRect(); const links=[...e.querySelectorAll("a")]; return getComputedStyle(e).display!=="none"&&r.height>=44&&getComputedStyle(e).position==="fixed"&&links.length===5&&links.every(a=>a.getBoundingClientRect().height>=44)?1:0;})(),
+      barHiddenDesktop: (()=>{const e=document.querySelector(".chilly-bottom-bar"); return !e||getComputedStyle(e).display==="none";})(),
       langW: document.querySelector(".chilly-language-select")?.getBoundingClientRect().width||0,
       curW: document.querySelector(".chilly-currency-select")?.getBoundingClientRect().width||0 }));
     rec("phone-audit-130", view.name, phone130.langW>=110 && phone130.curW>=90
-      && (view.width>640 || phone130.bar===1), JSON.stringify(phone130));
+      && (view.width>640 ? phone130.barHiddenDesktop : phone130.bar===1), JSON.stringify(phone130));
     rec("desktop-preserve-126", view.name, preserve126.overflow <= 1
       && (view.width > 1024
         ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4
@@ -1649,7 +1651,7 @@ for (const view of views) {
           return br.bottom < pr.top || br.top > pr.bottom || br.right < pr.left || br.left > pr.right; })); })(),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       theme: document.documentElement.getAttribute("data-theme"),
-      footerDup: (() => { const t=[...document.querySelectorAll("footer a")].map(a=>a.innerText.trim()).filter(Boolean);
+      footerDup: (() => { const t=[...document.querySelectorAll("footer a")].filter(a=>!a.closest(".chilly-bottom-bar")).map(a=>a.innerText.trim()).filter(Boolean);
         return t.filter((v,i)=>t.indexOf(v)!==i); })(),
       floatOverlap: (() => { const a=document.querySelector(".chilly-ai-btn");
         const h=document.querySelector(".chilly-chat-btn");
