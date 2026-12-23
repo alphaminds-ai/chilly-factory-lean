@@ -850,6 +850,7 @@ for (const view of views) {
     rec("footer-links", view.name, ["/shop/","/support/","/privacy-policy/","/terms/","/refund-policy/","/my-account/"].every(h => parity.footerLinks.includes(h)), parity.footerLinks.join(","));
     rec("coming-soon-absent", view.name, !/Great things are on the horizon|Something big is brewing/.test(parity.text) && parity.marker?.comingSoon === "off", JSON.stringify(parity.marker));
     rec("seo-meta", view.name, parity.desc.length > 20 && /noindex/.test(parity.robots), `desc=${parity.desc.slice(0,60)} robots=${parity.robots}`);
+    if (view.width <= 1024) await go("/support/");
     await page.click(".chilly-chat-btn");
     await page.fill(".chilly-chat-input", "refund please");
     await page.click(".chilly-chat-form button[type=submit]");
