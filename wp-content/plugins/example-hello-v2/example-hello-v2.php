@@ -4088,7 +4088,7 @@ function chilly_service_banner_render(): void {
 		echo '<p data-service-banner-saved="1">' . esc_html__( 'Saved.', 'chilly-lean' ) . '</p>';
 	}
 	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
-	echo wp_nonce_field( 'chilly_service_banner_save', '_wpnonce', true, false ); WordPress.Security.EscapeOutput.OutputNotEscaped -- nonce field markup.
+	echo wp_nonce_field( 'chilly_service_banner_save', '_wpnonce', true, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- nonce field markup.
 	echo '<input type="hidden" name="action" value="chilly_service_banner_save" />';
 	echo '<p><label><input type="checkbox" name="banner_enabled" value="1"' . checked( $state['enabled'], true, false ) . ' /> ' . esc_html__( 'Show the banner to visitors', 'chilly-lean' ) . '</label></p>';
 	echo '<p><label>' . esc_html__( 'Banner text (280 characters maximum)', 'chilly-lean' ) . '<br /><textarea name="banner_text" rows="3" cols="70" maxlength="280">' . esc_textarea( $state['text'] ) . '</textarea></label></p>';
