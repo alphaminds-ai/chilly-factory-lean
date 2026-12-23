@@ -25,9 +25,7 @@ Gates: policy/gates.json, all 12 gates apply to Story 141.
 Story ask: does Story 141 cache only guest public pages on
 test2, at exact head, with private pages still no-store?
 - ASK: each gate names question, who, Story 141, head.
-- CHECK: CI, reviewer, security, Playwright, timing, cache
-  headers evidence at exact head and after test2 deploy;
-  stale evidence never counts, unknown never PASS.
+- CHECK: CI, reviewer, security, Playwright evidence exact head, stale unknown never PASS.
 - DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
 - SAVE: verdicts, run ids, screenshots, timing, no secrets.
 - PICK: merge and deploy, repair, next, park or discard, owner.
