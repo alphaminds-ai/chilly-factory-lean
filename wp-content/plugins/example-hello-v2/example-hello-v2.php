@@ -2806,13 +2806,13 @@ add_shortcode( 'chilly_cart_link', 'chilly_vanilla_cart_link' );
  * currencies with verified prices are enabled. Others are shown
  * disabled with the reason, never converted from an unproven
  * rate and never a USD value under another currency label. */
-/** @return array{languages: array<string,string>, currencies: array<string,bool>} */
+/** @return array{languages: array<string,string>, currencies: array<string,array{symbol:string,verified:bool}>} */
 function chilly_locale_config(): array {
 	$config = apply_filters( 'chilly_locale_config', array(
-		'languages' => array( 'en' => 'English', 'ar' => 'العربية', 'hi' => 'हिन्दी', 'es' => 'Español' ),
-		'currencies' => array( 'USD' => true, 'AED' => false, 'EUR' => false, 'GBP' => false, 'INR' => false ),
+		'languages' => array( 'en' => '🇬🇧 English', 'ar' => '🇦🇪 العربية', 'hi' => '🇮🇳 हिन्दी', 'es' => '🇪🇸 Español' ),
+		'currencies' => array( 'USD' => array( 'symbol' => '$', 'verified' => true ), 'AED' => array( 'symbol' => 'د.إ', 'verified' => false ), 'EUR' => array( 'symbol' => '€', 'verified' => false ), 'GBP' => array( 'symbol' => '£', 'verified' => false ), 'INR' => array( 'symbol' => '₹', 'verified' => false ) ),
 	) );
-	return is_array( $config ) ? $config : array( 'languages' => array( 'en' => 'English' ), 'currencies' => array( 'USD' => true ) );
+	return is_array( $config ) ? $config : array( 'languages' => array( 'en' => '🇬🇧 English' ), 'currencies' => array( 'USD' => array( 'symbol' => '$', 'verified' => true ) ) );
 }
 function chilly_locale_controls(): string {
 	$config = chilly_locale_config();
@@ -2824,10 +2824,12 @@ function chilly_locale_controls(): string {
 	$lang .= '</select></label>';
 	$cur = '<label class="chilly-locale-label" for="chilly-currency"><span class="screen-reader-text">Currency</span>'
 		. '<select id="chilly-currency" class="chilly-currency-select" aria-label="Currency">';
-	foreach ( $config['currencies'] as $code => $verified ) {
+	foreach ( $config['currencies'] as $code => $cur_config ) {
+		$verified = ! empty( $cur_config['verified'] );
+		$symbol = (string) $cur_config['symbol'];
 		$cur .= '<option value="' . esc_attr( (string) $code ) . '"'
 			. ( $verified ? '' : ' disabled title="Verified prices in this currency are not available yet"' )
-			. '>' . esc_html( (string) $code . ( $verified ? '' : ' (soon)' ) ) . '</option>';
+			. '>' . esc_html( ( '' !== $symbol ? $symbol . ' ' : '' ) . (string) $code . ( $verified ? '' : ' (soon)' ) ) . '</option>';
 	}
 	$cur .= '</select></label>';
 	return '<span class="chilly-locale-controls">' . $lang . $cur . '</span>';

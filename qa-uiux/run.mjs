@@ -371,6 +371,8 @@ for (const view of views) {
       && !dd.bannedText && !dd.hamburgerLabel
       && dd.controlCounts.every(n => n === 1) && !dd.overlap && dd.controlsIn
       && /Login/.test(dd.headerText) && /Cart/.test(dd.headerText)
+      && /🇬🇧/.test(dd.headerText) && /\$ USD/.test(dd.headerText)
+      && dd.orderXY.slice(1).every((p,i)=>Math.abs(p[1]-dd.orderXY[i][1])>10||p[0]-dd.orderXY[i][0]<=220)
       && dd.orderXY.every((p,i,a)=>i===0||p[1]>a[i-1][1]+10||(Math.abs(p[1]-a[i-1][1])<=10&&p[0]>a[i-1][0]))
       && Math.abs(dd.orderXY[0][1]-dd.orderXY[1][1])<=10,
       JSON.stringify(dd).slice(0,600));
@@ -1581,7 +1583,7 @@ for (const view of views) {
       && dest126.rows.every(r => r.wrap === "normal" && r.breakMode === "normal"
         && r.hyphens === "none" && r.nameH > 0 && r.nameH <= 56)
       && (view.width > 1024 ? dest126.cols === 3
-        : view.width > 640 ? dest126.cols >= 2
+        : view.width > 640 ? dest126.cols === 1
         : (dest126.cols === 1
           && dest126.rows.every(r => r.nameW >= 180 && r.metaH <= 48 && r.cardH <= 150 && r.cardW >= view.width - 80))),
       JSON.stringify({ cols: dest126.cols, floatOverlap: dest126.floatOverlap,
@@ -1602,7 +1604,7 @@ for (const view of views) {
     rec("desktop-preserve-126", view.name, preserve126.overflow <= 1
       && (view.width > 1024
         ? preserve126.dest === 3 && preserve126.steps === 3 && preserve126.footer === 4
-        : view.width > 640 ? preserve126.dest >= 2
+        : view.width > 640 ? preserve126.dest === 1 && preserve126.steps === 1
         : preserve126.dest === 1 && preserve126.steps === 1),
       JSON.stringify(preserve126));
 
