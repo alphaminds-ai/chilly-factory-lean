@@ -22,12 +22,12 @@ class Story124(unittest.TestCase):
         self.assertIn("min-width: 44px; min-height: 44px", CSS)
     def test_qa_uses_visible_controls_and_live_index(self):
         for needle in ('".chilly-ai-btn', '".chilly-autocomplete"',
-                       "chilly-get-esim:not(.chilly-drawer-get)",
+                       "header-126-no-menu",
                        "/wp-json/chilly/v1/autocomplete?q=Japan",
                        "/wp-json/wc/store/v1/products?per_page=1",
-                       '"header-124"', "alreadyOpen"):
+                       '"header-124"', "header-126-no-menu"):
             self.assertIn(needle, QA)
-        self.assertIn("responsive-container-open", SMOKE)
+        self.assertIn("header-126", SMOKE)
         self.assertNotIn("window.chillyDestinations", QA)
         self.assertNotIn('".chilly-search-dropdown"', QA)
 if __name__ == "__main__":

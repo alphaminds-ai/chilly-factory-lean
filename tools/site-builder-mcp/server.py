@@ -609,10 +609,16 @@ class SiteBuilder:
             text = header.read_text()
             if text.count('"chilly-logo"') < 1:
                 errors.append("header must carry exactly one logo")
-            # One desktop action plus one drawer action (Story 123);
-            # a third is a duplicate-header defect.
-            if not 1 <= text.count("Get eSIM") <= 2:
-                errors.append("header must carry one Get eSIM action plus drawer copy")
+            # Story 126 (Sohail 2026-12-23): no header menu,
+            # hamburger or Get eSIM. Logo plus only Login, Cart,
+            # dark/light, language and currency.
+            for banned in ("wp:navigation", "navigation-link", "Get eSIM"):
+                if banned in text:
+                    errors.append(f"header must not carry menu or Get eSIM: {banned}")
+            for kept in ("chilly-login-link", "chilly_cart_link",
+                         "chilly_theme_toggle", "chilly_locale_controls"):
+                if kept not in text:
+                    errors.append(f"header missing kept control: {kept}")
         if not (self.repo / "DESIGN.md").exists():
             errors.append("DESIGN.md missing from repo root")
         return {"ok": not errors, "errors": errors, "warnings": warnings,

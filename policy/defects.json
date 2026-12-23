@@ -565,6 +565,26 @@
    "clause": "one logo star, no visible duplicate account/mini-cart, nav labels translate, QA uses visible controls and live autocomplete index, drawer click no timeout",
    "test": "tests/test_story124_qa_header_repair.py",
    "marker": "qa header-124 autocomplete-122 search-dropdown-least-price get-esim-aligned language-switch shop-catalogue pretty-destination-slugs days-clamp-currency"
+  },
+  {
+   "id": "DEF-084",
+   "evidence": "Sohail phone screenshots 2026-12-23 06:47 Asia/Dubai; 570-pass QA missed drawer split, mid-word country breaks, Ask overlap",
+   "fix": "Story 126 header no menu/hamburger, phone destination cards one full-width column, floating buttons hidden over destination lists on phone",
+   "regression": "qa-uiux header-126-no-menu header-controls-126 dest-cards-126-phone-one-column; smoke header-126",
+   "name": "Phone drawer split, destination cards two narrow columns mid-word breaks, Ask Chilly overlap; Sohail removed header menus/hamburger and ordered one destination column",
+   "clause": "header logo plus only Login Cart dark/light language currency, no visible navigation hamburger or Get eSIM; phone destination cards one full-width column, name text at least 180px, no mid-word break, meta at most 48px, card at most 150px, zero floating overlap at scroll positions",
+   "test": "tests/test_story126_header_phone.py",
+   "marker": "qa header-126-no-menu header-controls-126 dest-cards-126-phone-one-column smoke header-126"
+  },
+  {
+   "id": "DEF-085",
+   "evidence": "Sohail login screenshot 2026-12-23 06:56 Asia/Dubai: duplicate Email fields, Account type selector, social coming-soon buttons",
+   "fix": "Story 126 unified login: one email, one Get code, then code only; no account type; new customer default, existing roles preserved; no social until configured",
+   "regression": "qa-uiux login-card login-unified-126",
+   "name": "Login duplicate email fields and account type selector",
+   "clause": "exactly one visible email field and one Get code button before code sent, zero code fields, zero account type selector, zero social coming-soon buttons; role never taken from request",
+   "test": "tests/test_story126_header_phone.py",
+   "marker": "qa login-card login-unified-126"
   }
  ],
  "rule": "Every defect gets contract clause, regression test, smoke/QA marker in same cycle. Unknown never PASS.",

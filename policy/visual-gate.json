@@ -1,11 +1,29 @@
 {
   "version": 1,
   "ask": "contract names exact visual and functional result before build",
-  "check": ["unit", "phpstan", "security", "playwright screenshots and clicks mobile desktop light dark"],
+  "check": [
+    "unit",
+    "phpstan",
+    "security",
+    "playwright screenshots and clicks mobile desktop light dark"
+  ],
   "screenshot_artifact": true,
   "decide": "green only exact head reviewer security visual pass else repair deadletter discard rewrite; post-merge fail rollback story",
   "save": "defect policy test status saved before Done",
   "pick": "next ready only after Save; idle watchdog starts or raises defect",
   "unknown_never_pass": true,
-  "qa_clauses": ["dest-cards-107", "plan-cards-110", "flags-106", "guides-index-105", "chatbot-plugin-92", "search-dropdown", "data-type-toggle"]
+  "qa_clauses": [
+    "dest-cards-107",
+    "plan-cards-110",
+    "flags-106",
+    "guides-index-105",
+    "chatbot-plugin-92",
+    "search-dropdown",
+    "data-type-toggle",
+    "header-126-no-menu",
+    "header-controls-126",
+    "dest-cards-126-phone-one-column",
+    "login-unified-126",
+    "desktop-preserve-126"
+  ]
 }

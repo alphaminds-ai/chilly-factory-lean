@@ -76,7 +76,7 @@ html[data-theme="dark"] .chilly-search-btn { background: var(--chilly-accent-ink
 .chilly-chip { background: var(--chilly-surface-soft); border-radius: var(--chilly-radius-control); padding: 8px 16px; margin: 0; font-size: 0.875rem; font-weight: 600; }
 
 /* Destinations */
-.chilly-dest-list { list-style: none; margin: 24px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.chilly-dest-list { list-style: none; margin: 24px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .chilly-dest-list li { margin: 0; }
 .chilly-dest-list a {
   display: flex; align-items: center; gap: 14px; height: 100%;
@@ -310,3 +310,45 @@ select:focus, a:focus, button:focus, input:focus {
   .chilly-header nav a { white-space: nowrap; }
   .chilly-language-select { max-width: 92px; }
 }
+
+/* Story 126 (DEF-084): Sohail removed header menus and the
+ * hamburger. Header is logo plus only Login, Cart, dark/light,
+ * language and currency. No navigation, no Get eSIM in header.
+ * Database-override menu/Get blocks are hidden as defence; QA
+ * fails if any is visible. Destination names never break inside
+ * a word, phone cards get full width, floating buttons never
+ * cover destination cards on phone. */
+.chilly-header .wp-block-navigation,
+.chilly-header .wp-block-navigation__responsive-container-open,
+.chilly-header .wp-block-navigation__responsive-container-close,
+.chilly-header .chilly-get-esim,
+.chilly-header .wp-block-buttons { display: none !important; }
+.chilly-header { flex-wrap: nowrap; }
+.chilly-header-controls { margin-left: auto; flex-wrap: nowrap; }
+[dir="rtl"] .chilly-header-controls { margin-left: 0; margin-right: auto; }
+.chilly-login-wrap { margin: 0; }
+.chilly-login-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.chilly-cart-link { white-space: nowrap; }
+.chilly-dest-name { overflow-wrap: normal; word-break: normal; hyphens: none; }
+.chilly-dest-meta { overflow-wrap: normal; word-break: normal; }
+@media (max-width: 640px) {
+  .chilly-header { flex-wrap: wrap; padding: 10px 14px; gap: 6px 10px; }
+  .chilly-logo { font-size: 1.375rem; }
+  .chilly-header-controls { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 10px; justify-content: flex-end; }
+  .chilly-locale-controls { order: 4; flex: 1 1 100%; display: flex; gap: 8px; }
+  .chilly-locale-label { flex: 1 1 auto; display: flex; }
+  .chilly-locale-label:last-child { flex: 0 1 118px; }
+  .chilly-language-select, .chilly-currency-select { width: 100%; max-width: none; min-height: 44px; }
+  .chilly-dest-list { grid-template-columns: 1fr; gap: 12px; }
+  .chilly-dest-list a { padding: 16px; gap: 12px; }
+  body:has([data-all-destinations]) .chilly-ai-btn,
+  body:has([data-all-destinations]) .chilly-chat-btn { display: none !important; }
+}
+.chilly-login-wrap { order: 1; } .chilly-cart-link { order: 2; }
+.chilly-theme-toggle { order: 3; } .chilly-locale-controls { order: 4; }
+
+.chilly-login-card { max-width: 560px; margin: 0 auto; }
+.chilly-login-form { display: flex; flex-direction: column; gap: 14px; }
+.chilly-login-form label { display: flex; flex-direction: column; gap: 6px; font-weight: 700; }
+.chilly-login-form input { width: 100%; min-height: 48px; font: inherit; color: var(--chilly-ink); background: var(--chilly-surface); border: 1px solid var(--chilly-line); border-radius: var(--chilly-radius-control); padding: 12px 16px; }
+.chilly-login-form button { min-height: 48px; border: 0; border-radius: var(--chilly-radius-control); background: var(--chilly-accent); color: var(--chilly-accent-ink); font: inherit; font-weight: 800; cursor: pointer; }

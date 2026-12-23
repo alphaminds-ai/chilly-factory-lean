@@ -1798,7 +1798,17 @@ function chilly_schedule_rate_cleanup(): void {
 }
 add_action( 'init', 'chilly_schedule_rate_cleanup', 5 );
 
-/** One Login/Register card: email code + social coming soon disabled. */
+/** Unified login (Story 126): one email field, one Get code
+ * button, then code entry only. No account type selection ever;
+ * server-side account roles decide dashboard scope. New users
+ * auto-register as customer, existing roles are preserved. No
+ * social buttons until a provider is configured. */
+function chilly_login_email_cookie(): string {
+	$raw = isset( $_COOKIE['chilly_login_email'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['chilly_login_email'] ) ) : '';
+	$parts = explode( '|', $raw, 2 );
+	if ( 2 !== count( $parts ) || ! is_email( $parts[0] ) ) { return ''; }
+	return hash_equals( hash_hmac( 'sha256', strtolower( $parts[0] ), wp_salt() ), $parts[1] ) ? $parts[0] : '';
+}
 function chilly_login_shortcode(): string {
 	if ( ! chilly_catalogue_host_ok() ) { return '<p>Login is available on the staging store.</p>'; }
 	if ( is_user_logged_in() ) {
@@ -1806,26 +1816,26 @@ function chilly_login_shortcode(): string {
 	}
 	$state = isset( $_GET['login'] ) ? sanitize_text_field( wp_unslash( $_GET['login'] ) ) : '';
 	$html = '<section class="chilly-card chilly-login-card" data-login-card="1"><h2>Login or register</h2>';
-	if ( 'sent' === $state ) { $html .= '<p role="status">If that email can receive a code, it is on its way. Enter it below within 10 minutes.</p>'; }
+	if ( 'sent' === $state ) {
+		$email = chilly_login_email_cookie();
+		$html .= '<p role="status">If that email can receive a code, it is on its way. Enter it below within 10 minutes.</p>'
+			. '<form class="chilly-login-form" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+			. wp_nonce_field( 'chilly_email_verify', '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="chilly_email_verify" />'
+			. '<input type="hidden" name="login_email" value="' . esc_attr( $email ) . '" />'
+			. '<label>Code <input type="text" name="login_code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code" /></label>'
+			. '<button type="submit">Verify code</button></form>'
+			. '<p><a href="' . esc_url( home_url( '/login/' ) ) . '">Use a different email</a></p>';
+		return $html . '</section>';
+	}
 	if ( 'rejected' === $state ) { $html .= '<p role="alert">That code was not accepted. Request a new code.</p>'; }
 	if ( 'mail-failed' === $state ) { $html .= '<p role="alert">We could not send a code just now. Try again later.</p>'; }
-	$html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+	$html .= '<form class="chilly-login-form" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
 		. wp_nonce_field( 'chilly_email_code', '_wpnonce', true, false )
 		. '<input type="hidden" name="action" value="chilly_email_code" />'
 		. '<label>Email <input type="email" name="login_email" required maxlength="120" autocomplete="email" /></label>'
-		. '<label>Account type <select name="login_role"><option value="customer">Customer</option><option value="chilly_reseller">Reseller</option><option value="chilly_affiliate">Affiliate</option></select></label>'
-		. '<button type="submit">Email me a code</button></form>'
-		. '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
-		. wp_nonce_field( 'chilly_email_verify', '_wpnonce', true, false )
-		. '<input type="hidden" name="action" value="chilly_email_verify" />'
-		. '<label>Email <input type="email" name="login_email" required maxlength="120" autocomplete="email" /></label>'
-		. '<label>Code <input type="text" name="login_code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code" /></label>'
-		. '<button type="submit">Verify code</button></form>'
-		. '<div class="chilly-social"><p>Social login coming soon, pending provider setup:</p>';
-	foreach ( array( 'Google', 'Facebook', 'X', 'LinkedIn' ) as $provider ) {
-		$html .= '<button type="button" disabled aria-disabled="true">' . esc_html( $provider ) . ' (coming soon)</button>';
-	}
-	return $html . '</div></section>';
+		. '<button type="submit">Get code</button></form>';
+	return $html . '</section>';
 }
 add_shortcode( 'chilly_login', 'chilly_login_shortcode' );
 
@@ -1834,16 +1844,17 @@ function chilly_email_code_request(): void {
 	check_admin_referer( 'chilly_email_code' );
 	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
 	$email = isset( $_POST['login_email'] ) ? sanitize_email( wp_unslash( $_POST['login_email'] ) ) : '';
-	$role = isset( $_POST['login_role'] ) ? sanitize_text_field( wp_unslash( $_POST['login_role'] ) ) : 'customer';
-	if ( ! in_array( $role, array( 'customer', 'chilly_reseller', 'chilly_affiliate' ), true ) ) { $role = 'customer'; }
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate = chilly_rate_count( 'login', $ip );
 	$email_rate = chilly_rate_count( 'loginmail', md5( strtolower( $email ) ) );
 	if ( is_email( $email ) && strlen( $email ) <= 120 && $rate <= 10 && $email_rate <= 5 ) {
 		$code = (string) wp_rand( 100000, 999999 );
 		$key = 'chilly_code_' . md5( strtolower( $email ) );
-		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'role' => $role, 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
+		set_transient( $key, array( 'hash' => wp_hash( $code . '|' . strtolower( $email ) ), 'chilly_code_attempts' => 0, 'expires' => time() + 10 * MINUTE_IN_SECONDS ), 10 * MINUTE_IN_SECONDS );
 		$mailed = wp_mail( $email, 'Your Chilly login code', 'Your login code is ' . $code . '. It expires in 10 minutes. If you did not request it, ignore this email.' );
+		if ( $mailed ) {
+			setcookie( 'chilly_login_email', $email . '|' . hash_hmac( 'sha256', strtolower( $email ), wp_salt() ), array( 'expires' => time() + 10 * MINUTE_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ) );
+		}
 		if ( ! $mailed ) {
 			delete_transient( $key );
 			wp_safe_redirect( home_url( '/login/?login=mail-failed' ) );
@@ -1861,6 +1872,7 @@ function chilly_email_code_verify(): void {
 	check_admin_referer( 'chilly_email_verify' );
 	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
 	$email = isset( $_POST['login_email'] ) ? sanitize_email( wp_unslash( $_POST['login_email'] ) ) : '';
+	if ( '' === $email ) { $email = chilly_login_email_cookie(); }
 	$code = isset( $_POST['login_code'] ) ? sanitize_text_field( wp_unslash( $_POST['login_code'] ) ) : '';
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$rate = chilly_rate_count( 'verify', $ip );
@@ -1868,10 +1880,8 @@ function chilly_email_code_verify(): void {
 	$key = 'chilly_code_' . md5( strtolower( $email ) );
 	$data = get_transient( $key );
 	$ok = false;
-	$role = 'customer';
 	if ( is_array( $data ) && $rate <= 20 && $email_rate <= 20 && time() < (int) ( $data['expires'] ?? 0 ) && 1 === preg_match( '/^\d{6}$/', $code ) ) {
 		$attempts = chilly_rate_count( 'codeattempt', md5( strtolower( $email ) . '|' . (string) ( $data['hash'] ?? '' ) ) );
-		$role = in_array( $data['role'] ?? '', array( 'customer', 'chilly_reseller', 'chilly_affiliate' ), true ) ? (string) $data['role'] : 'customer';
 		if ( $attempts > 5 ) {
 			delete_transient( $key );
 		} elseif ( hash_equals( (string) ( $data['hash'] ?? '' ), wp_hash( $code . '|' . strtolower( $email ) ) ) ) {
@@ -1892,7 +1902,7 @@ function chilly_email_code_verify(): void {
 		$login = $base;
 		$n = 1;
 		while ( username_exists( $login ) ) { $n++; $login = $base . $n; }
-		$user_id = wp_insert_user( array( 'user_login' => $login, 'user_email' => $email, 'role' => $role, 'user_pass' => wp_generate_password( 32, true, true ) ) );
+		$user_id = wp_insert_user( array( 'user_login' => $login, 'user_email' => $email, 'role' => 'customer', 'user_pass' => wp_generate_password( 32, true, true ) ) );
 		$user = is_int( $user_id ) ? get_user_by( 'id', $user_id ) : false;
 	}
 	if ( ! $user instanceof WP_User || in_array( 'administrator', $user->roles, true ) ) {
@@ -1990,7 +2000,7 @@ add_action( 'admin_post_chilly_markup', 'chilly_markup_save' );
 /** Login/dashboard marker for smoke/QA. */
 function chilly_login_marker(): void {
 	if ( ! chilly_catalogue_host_ok() ) { return; }
-	echo '<p data-login="1" data-social="coming-soon" data-dashboard-pages="4" hidden>login</p>';
+	echo '<p data-login="1" data-social="none-configured" data-dashboard-pages="4" hidden>login</p>';
 }
 add_action( 'wp_footer', 'chilly_login_marker', 32 );
 
