@@ -478,7 +478,7 @@ add_action( 'template_redirect', 'chilly_factory_dashboard_locked_page', 1 );
  * production reads header, default token path and clock.
  * @return array{status:int,state:string}|null
  */
-function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?string $token_file = null, ?int $now = null ): ?array {
+function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?string $token_file = null, ?int $now = null, ?string $htaccess_path = null, ?string $backup_path = null ): ?array {
 	if ( null === $presented ) {
 		$header = $_SERVER['HTTP_X_CHILLY_DEPLOY_ENSURE'] ?? null;
 		if ( ! is_string( $header ) ) { return null; }
@@ -506,8 +506,8 @@ function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?str
 	$guard_ok = function_exists( 'chilly_cache_guard_install' )
 		&& defined( 'ABSPATH' )
 		&& chilly_cache_guard_install(
-			ABSPATH . '.htaccess',
-			dirname( __DIR__ ) . '/data/htaccess-backup.txt'
+			$htaccess_path ?? ABSPATH . '.htaccess',
+			$backup_path ?? dirname( __DIR__ ) . '/data/htaccess-backup.txt'
 		);
 	if ( ! $guard_ok ) {
 		return array( 'status' => 500, 'state' => 'cache-guard-failed' );

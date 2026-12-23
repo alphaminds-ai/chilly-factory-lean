@@ -46,11 +46,13 @@ function wp_update_post($a){ $GLOBALS['calls'][] = ['update',$a];
         if (isset($a[$k])) { $GLOBALS['store'][$a['ID']]->$k = $a[$k]; } }
     return $a['ID']; }
 class WP_Admin_Bar { public function add_node($n){} }
+require dirname($argv[1]) . '/PublicCache.php';
 require $argv[1];
 $results = [];
 for ($i = 0; $i < $cfg['repeat']; $i++) {
     $results[] = chilly_factory_dashboard_deploy_ensure(
-        $cfg['presented'], $cfg['token_file'], $cfg['now']); }
+        $cfg['presented'], $cfg['token_file'], $cfg['now'],
+        $cfg['htaccess'], $cfg['backup']); }
 echo json_encode(['calls'=>$GLOBALS['calls'],'results'=>$results,
     'store'=>array_map(fn($o)=>(array)$o,array_values($GLOBALS['store']))]);
 """
@@ -68,8 +70,11 @@ class Story58(unittest.TestCase):
             if token_file_content is not None:
                 tf.write_text(token_file_content + "\n")
                 os.utime(tf, (now - age, now - age))
+            ht = Path(td) / ".htaccess"
+            ht.write_text("# BEGIN WordPress\nRewriteRule . /index.php [L]\n# END WordPress\n")
             cfg = {"host": host, "method": method, "presented": presented,
                    "token_file": str(tf), "now": now,
+                   "htaccess": str(ht), "backup": str(Path(td) / "backup.txt"),
                    "occupants": list(occupants), "repeat": repeat}
             h, j = Path(td) / "h.php", Path(td) / "c.json"
             h.write_text(HARNESS); j.write_text(json.dumps(cfg))
