@@ -1695,17 +1695,19 @@ add_filter( 'woocommerce_coming_soon_exclude', 'chilly_coming_soon_exclude_test2
  * guest GET, no query, no cookie, no authorization header, front
  * page, /destinations/, shop archive, product category, single
  * product. Language, currency and theme are browser-applied, so
- * guest HTML is identical for every guest. Purge-all lives on
- * successful deploy-ensure only (DEF-009 stale page protection
- * without private visits wiping the public cache).
+ * guest HTML is identical for every guest. Purge-all on successful deploy-ensure, catalogue sync
+ * completion and service-banner save (DEF-009 stale page
+ * protection without private visits wiping public cache).
  */
 function chilly_public_cache_allowed(): bool {
 	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
 		? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'GET' !== $method || array() !== $_GET || array() !== $_COOKIE
-		|| isset( $_SERVER['HTTP_AUTHORIZATION'] ) || isset( $_SERVER['HTTP_COOKIE'] )
+		|| isset( $_SERVER['HTTP_AUTHORIZATION'] ) || isset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] )
+		|| isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['HTTP_COOKIE'] )
 		|| is_user_logged_in() || is_admin() || wp_doing_ajax()
-		|| ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || is_search() ) {
+		|| ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || is_search()
+		|| is_feed() || is_embed() ) {
 		return false;
 	}
 	$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
@@ -1715,24 +1717,29 @@ function chilly_public_cache_allowed(): bool {
 	return is_front_page() || is_post_type_archive( 'product' )
 		|| is_tax( 'product_cat' ) || is_singular( 'product' );
 }
-function chilly_staging_cache_headers(): void {
-	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
-	if ( chilly_public_cache_allowed() ) {
-		// Candidate only: public instruction is deferred to the
-		// final wp_head re-check, so a later handler that sets a
-		// cookie or nocache can still veto caching this response.
-		$GLOBALS['chilly_public_cache_candidate'] = true;
-		return;
-	}
+function chilly_private_cache_headers(): void {
 	nocache_headers();
+	header( 'Cache-Control: no-cache, no-store, must-revalidate, max-age=0, private' );
 	header( 'X-LiteSpeed-Cache-Control: no-cache' );
 }
+function chilly_staging_cache_headers(): void {
+	if ( ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
+	// Fail closed first: every response starts explicit no-store.
+	// A guest public candidate may upgrade at shutdown only after
+	// the whole body rendered with no cookie or nocache veto.
+	chilly_private_cache_headers();
+	if ( chilly_public_cache_allowed() ) {
+		$GLOBALS['chilly_public_cache_candidate'] = true;
+		ob_start();
+	}
+}
 add_action( 'template_redirect', 'chilly_staging_cache_headers', 0 );
-/** Final cache decision before body output. */
+/** Final cache decision at shutdown, buffer still held. */
 function chilly_public_cache_final_headers(): void {
 	if ( empty( $GLOBALS['chilly_public_cache_candidate'] )
-		|| ! chilly_catalogue_host_ok() || headers_sent() ) { return; }
-	$veto = ! chilly_public_cache_allowed();
+		|| ! chilly_catalogue_host_ok() ) { return; }
+	if ( headers_sent() ) { if ( ob_get_level() > 0 ) { ob_end_flush(); } return; }
+	$veto = ! chilly_public_cache_allowed() || 200 !== http_response_code();
 	foreach ( headers_list() as $sent ) {
 		if ( 0 === stripos( $sent, 'Set-Cookie:' )
 			|| ( 0 === stripos( $sent, 'Cache-Control:' )
@@ -1741,16 +1748,17 @@ function chilly_public_cache_final_headers(): void {
 		}
 	}
 	if ( $veto ) {
-		nocache_headers();
-		header( 'X-LiteSpeed-Cache-Control: no-cache' );
+		chilly_private_cache_headers();
+		if ( ob_get_level() > 0 ) { ob_end_flush(); }
 		return;
 	}
 	header_remove( 'Pragma' );
 	header( 'Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600' );
 	header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + 60 ) . ' GMT' );
 	header( 'X-LiteSpeed-Cache-Control: public,max-age=300' );
+	if ( ob_get_level() > 0 ) { ob_end_flush(); }
 }
-add_action( 'wp_head', 'chilly_public_cache_final_headers', 999 );
+add_action( 'shutdown', 'chilly_public_cache_final_headers', 0 );
 /** Purge guest public cache after content-changing events. */
 function chilly_public_cache_purge(): void {
 	if ( chilly_catalogue_host_ok() && ! headers_sent() ) {

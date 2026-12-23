@@ -13,9 +13,9 @@ product. Those get public, max-age=60, s-maxage=300,
 stale-while-revalidate=600 and LiteSpeed public cache.
 Everything else keeps nocache: login, cart, checkout,
 account, dashboard, admin, POST, logged-in, cookie or
-query bearing. Purge-all moves to successful deploy-ensure
-only, so deploys never serve stale public HTML and private
-visits never wipe the public cache. Dry-run ON, live parked,
+query bearing. Purge-all on successful deploy-ensure, catalogue sync
+completion and service-banner save, so content changes do
+not serve stale public HTML and private visits never wipe it. Dry-run ON, live parked,
 Version 1 paused. Cloudflare Cache Rule is not changed;
 if LiteSpeed hit is not proven after deploy, that approval
 is named separately, unknown never PASS.

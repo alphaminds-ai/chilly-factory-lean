@@ -35,11 +35,13 @@ const qaStarted = Date.now();
 // Fresh request context sends no cookies, like a first guest.
 const browser = await chromium.launch();
 try {
-  const probe = async (path, headers = {}) => {
+  const probe = async (path, headers = {}, method = "GET") => {
     const t = Date.now();
     const ctx = await browser.newContext();
     try {
-      const res = await ctx.request.get(BASE + path, { headers, maxRedirects: 0 });
+      const res = method === "POST"
+        ? await ctx.request.post(BASE + path, { headers, maxRedirects: 0 })
+        : await ctx.request.get(BASE + path, { headers, maxRedirects: 0 });
       const body = await res.text();
       const h = res.headers();
       return { status: res.status(), ms: Date.now() - t, body,
@@ -50,6 +52,9 @@ try {
   const home1 = await probe("/"), home2 = await probe("/");
   const dest1 = await probe("/destinations/"), dest2 = await probe("/destinations/");
   const cart = await probe("/cart/"), account = await probe("/my-account/");
+  const checkout = await probe("/checkout/"), login = await probe("/login/");
+  const dashboard = await probe("/wallet/"), wpLogin = await probe("/wp-login.php");
+  const post = await probe("/", {}, "POST");
   const cookie = await probe("/", { cookie: "chilly_probe=1" });
   const query = await probe("/?chilly_probe=1");
   const auth = await probe("/", { authorization: "Bearer probe" });
@@ -63,18 +68,19 @@ try {
   const prod1 = prodPath ? await probe(prodPath) : null, prod2 = prodPath ? await probe(prodPath) : null;
   const pub = x => !!x && x.status === 200 && /public/.test(x.cc) && /max-age=60/.test(x.cc)
     && /s-maxage=300/.test(x.cc) && !/no-store/.test(x.cc) && !x.setCookie;
-  const priv = x => !!x && /no-store|no-cache/.test(x.cc) && !/public/.test(x.cc) && x.ls !== "hit";
+  const priv = x => !!x && /no-store/.test(x.cc) && !/public/.test(x.cc) && x.ls !== "hit";
   const slim = x => x && ({ status: x.status, ms: x.ms, cc: x.cc, ls: x.ls, cf: x.cf, setCookie: x.setCookie });
   rec("cache-141-public-private", "all",
     pub(home2) && pub(dest2) && pub(shop2) && pub(cat2) && pub(prod2)
       && home2.ls === "hit" && dest2.ls === "hit" && shop2.ls === "hit"
       && cat2.ls === "hit" && prod2.ls === "hit"
-      && priv(cart) && priv(account) && priv(cookie) && priv(query)
+      && priv(cart) && priv(account) && priv(checkout) && priv(login)
+      && priv(dashboard) && priv(wpLogin) && priv(post) && priv(cookie) && priv(query)
       && priv(auth) && priv(logged) && priv(referral) && priv(wooSession),
     JSON.stringify({ catPath, prodPath, home1: slim(home1), home2: slim(home2),
       dest1: slim(dest1), dest2: slim(dest2), shop1: slim(shop1), shop2: slim(shop2),
       cat1: slim(cat1), cat2: slim(cat2), prod1: slim(prod1), prod2: slim(prod2),
-      cart: slim(cart), account: slim(account), cookie: slim(cookie), query: slim(query),
+      cart: slim(cart), account: slim(account), checkout: slim(checkout), login: slim(login), dashboard: slim(dashboard), wpLogin: slim(wpLogin), post: slim(post), cookie: slim(cookie), query: slim(query),
       auth: slim(auth), logged: slim(logged), referral: slim(referral), wooSession: slim(wooSession) }));
 } catch (e) { rec("cache-141-public-private", "all", false, e.message); }
 let firstProduct = null, firstCategory = null;

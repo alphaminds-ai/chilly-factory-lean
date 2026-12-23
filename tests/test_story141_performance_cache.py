@@ -25,6 +25,10 @@ class Story141(unittest.TestCase):
         self.assertIn("headers_list()", block)
         self.assertIn("Set-Cookie:", block)
         self.assertIn("chilly_public_cache_purge();", PHP)
+        self.assertIn("chilly_private_cache_headers", block)
+        self.assertIn("ob_start()", block)
+        self.assertIn("200 !== http_response_code()", block)
+        self.assertIn("is_feed()", block)
         self.assertIn("nocache_headers()", block)
         self.assertEqual(block.count("X-LiteSpeed-Purge"), 1)  # purge helper only
         self.assertIn("200 === $result['status']", DASH)
