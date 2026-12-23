@@ -51,6 +51,45 @@ GOOD = {
         "wp_send_json(array('v' => $v));"),
 }
 
+BYPASS = {
+ "safe-wrapper-beside-raw": ("wp-content/plugins/x/rest.php",
+  "<?php wp_send_json(array('cost'=>$wholesale_cost,'n'=>count($items)));"),
+ "empty-ternary-raw": ("wp-content/plugins/x/rest.php",
+  "<?php echo empty($api_key) ? '' : $api_key;"),
+ "array-element": ("wp-content/plugins/x/rest.php",
+  "<?php $out['x'] = $wholesale_cost; wp_send_json($out);"),
+ "property": ("wp-content/plugins/x/rest.php",
+  "<?php $o->x = $activation_code; echo $o->x;"),
+ "foreach": ("wp-content/plugins/x/rest.php",
+  "<?php foreach ($supplier_rows as $row) { wp_send_json($row); }"),
+ "list": ("wp-content/plugins/x/rest.php",
+  "<?php list($a) = array($wholesale_cost); echo $a;"),
+ "superglobal": ("wp-content/plugins/x/rest.php",
+  "<?php $_SESSION['k'] = $api_key; echo $_SESSION['k'];"),
+ "var-dump": ("wp-content/plugins/x/a.php", "<?php var_dump($api_key);"),
+ "die": ("wp-content/plugins/x/a.php", "<?php die($activation_code);"),
+ "exception": ("wp-content/plugins/x/a.php",
+  "<?php throw new Exception($api_key);"),
+ "mail": ("wp-content/plugins/x/a.php",
+  "<?php wp_mail($to, 'x', $activation_code);"),
+ "user-email": ("wp-content/plugins/x/rest.php",
+  "<?php return array('e' => $user->email);"),
+ "whole-payload": ("wp-content/plugins/x/rest.php",
+  "<?php $supplier_response = supplier_fetch(); wp_send_json($supplier_response);"),
+ "js-dom": ("wp-content/plugins/x/app.js",
+  "el.innerHTML = plan.wholesale_cost;"),
+ "outbound-http": ("wp-content/plugins/x/a.php",
+  "<?php wp_remote_post($url, array('body' => $supplier_cost));"),
+}
+SAFE_VAR = {
+ "boolean-var": ("wp-content/plugins/x/s.php",
+  "<?php $has = '' !== $api_key; echo $has ? 'set' : 'unset';"),
+ "hash-var": ("wp-content/plugins/x/s.php",
+  "<?php $h = hash('sha256', $api_key); echo $h;"),
+ "redact-var": ("wp-content/plugins/x/s.php",
+  "<?php $r = redact($wholesale_cost); echo $r;"),
+}
+
 
 class Story140(unittest.TestCase):
     def test_bad_fixtures_fail(self):
@@ -58,6 +97,18 @@ class Story140(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(gate.scan_text(path, text), name)
 
+    def test_bypass_fixtures_fail(self):
+        for name, (path, text) in BYPASS.items():
+            with self.subTest(name=name):
+                self.assertTrue(gate.scan_text(path, text), name)
+    def test_safe_variable_fixtures_pass(self):
+        for name, (path, text) in SAFE_VAR.items():
+            with self.subTest(name=name):
+                self.assertEqual([], gate.scan_text(path, text), name)
+    def test_high_risk_content_tame_path(self):
+        ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
+            {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})
+        self.assertEqual(("high", False), (tier, ok))
     def test_good_fixtures_pass(self):
         for name, (path, text) in GOOD.items():
             with self.subTest(name=name):

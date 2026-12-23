@@ -34,7 +34,8 @@ HIGH_RISK_PATHS = (".github/workflows/", "scripts/factory/", "policy/",
 HIGH_RISK_CONTENT = re.compile(
     r"CREATE\s+TABLE|ALTER\s+TABLE|dbDelta|register_rest_route|wp_ajax_"
     r"|->\s*(charges|payouts|refunds)\b|\bprovision\w*\s*\("
-    r"|\b(wallet|ledger)_\w*\s*\(|update_(user|post)_meta\s*\([^)]*"
+    r"|\b(wallet|ledger|refund|payout|pay_out|process_refund|supplier|provision)\w*\s*\("
+    r"|update_(user|post)_meta\s*\([^)]*"
     r"(balance|wallet|ledger|supplier|cost)", re.I)
 
 
@@ -69,8 +70,9 @@ SENSITIVE_IDENT = re.compile(
     r"(?:\$" + _SENSITIVE_NAME + r"\b"
     r"|\[\s*['\"]_?\w*" + _SENSITIVE_NAME + r"\w*['\"]\s*\]"
     r"|['\"]_?\w*" + _SENSITIVE_NAME + r"\w*['\"]\s*=>"
-    r"|->\s*" + _SENSITIVE_NAME + r"\b"
+    r"|(?:->|\.)\s*" + _SENSITIVE_NAME + r"\b"
     r"|\b(?:ESIMACCESS|SUPPLIER|PROVIDER)_\w*(?:KEY|SECRET|TOKEN)\b"
+    r"|(?:->|\.)\s*(?:email|phone)\b|\[\s*['\"]cost['\"]\s*\]"
     r"|get_(?:post|user|order)_meta\s*\([^)]*['\"]_?\w*"
     + _SENSITIVE_NAME + r"\w*['\"])", re.I)
 
@@ -82,18 +84,21 @@ SINKS = (
         r"|\breturn\s+(?:array\s*\(|\[)", re.I)),
     ("language-model-tool", re.compile(
         r"tool[_\-]?(?:definition|schema|result|call)|function[_\-]?call"
-        r"|chatbot|ask[_\-]?chilly|llm|openai|anthropic|gemini"
+        r"|chat/completions|openai|anthropic|gemini"
         r"|system[_\-]?prompt|tool_choice", re.I)),
     ("log", re.compile(
         r"error_log\s*\(|->\s*(?:log|info|warning|error|debug)\s*\("
-        r"|wc_get_logger|file_put_contents\s*\([^)]*log", re.I)),
+        r"|wc_get_logger|file_put_contents\s*\(|var_dump\s*\(|print_r\s*\("
+        r"|\bdie\s*\(|\bexit\s*\(|throw\s+new|wp_mail\s*\(|setcookie\s*\("
+        r"|update_option\s*\(|set_transient\s*\(|wp_remote_(?:post|get|request)\s*\("
+        r"|curl_exec\s*\(|console\.(?:log|error)\s*\(|innerHTML|document\.write"
+        r"|fetch\s*\(", re.I)),
     ("screen", re.compile(
         r"\becho\b|\bprint\b|printf\s*\(|add_shortcode|<\?="
         r"|esc_html\s*\(|esc_attr\s*\(", re.I)),
 )
 # Path context upgrades a plain echo/return into a named sink.
 PATH_SINKS = (
-    ("language-model-tool", re.compile(r"chatbot|llm|tool|ask[-_]?chilly", re.I)),
     ("screen", re.compile(r"templates?/|patterns?/|dashboard|shortcode"
                           r"|partner|customer|account", re.I)),
     ("public-response", re.compile(r"rest|ajax|api|endpoint", re.I)),
@@ -132,7 +137,30 @@ def _sink_for(path, stmt):
     return None
 
 
-def scan_text(path, text, added_lines=None):
+
+SAFE_CALL = re.compile(
+    r"(?:hash|hash_hmac|redact\w*|mask\w*|count|strlen|boolval|empty|isset)"
+    r"\s*\((?:[^()]|\([^()]*\))*\)", re.I)
+SAFE_CMP = re.compile(
+    r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
+    r"|\$\w+\s*===\s*'')")
+WHOLE_PAYLOAD = re.compile(
+    r"\$(?:supplier|provider)\w*(?:response|payload|data|rows?|result)\w*\b", re.I)
+DYNAMIC = re.compile(
+    r"(?:\$\w+\s*\(|call_user_func|base64_decode\s*\([^)]*['\"]"
+    r"|['\"]\w+['\"]\s*\.\s*['\"]\w+['\"]\s*=>)", re.I)
+
+
+def _strip_safe(stmt):
+    """Remove only the safe-wrapped operands, keep the rest visible."""
+    out = SAFE_CMP.sub("SAFE", stmt)
+    prev = None
+    while prev != out:
+        prev = out
+        out = SAFE_CALL.sub("SAFE", out)
+    return out
+
+def scan_text(path, text, added_lines=None, initial_taint=None):
     """Return leak hits [{path,line,sink,source}] for one file.
 
     Taint flows through assignments. When added_lines is given, only
@@ -140,7 +168,7 @@ def scan_text(path, text, added_lines=None):
     code does not false-fail while new leaks still fail.
     """
     lines = text.splitlines()
-    tainted = {}          # var -> (source line, label)
+    tainted = dict(initial_taint or {})
     hits = []
     # Join statements spanning lines (arrays sent to a sink).
     stmts, buf, start = [], [], 1
@@ -163,7 +191,16 @@ def scan_text(path, text, added_lines=None):
         # The assignment target itself is not a use.
         if m:
             tainted_used = [v for v in tainted_used if v != m.group(1)]
-        if sink and (sensitive or tainted_used) and not SAFE_WRAPPER.search(stmt):
+        stripped = _strip_safe(stmt)
+        sensitive = SENSITIVE_IDENT.search(stripped)
+        tainted_used = [v for v in VAR.findall(stripped) if v in tainted]
+        if m:
+            tainted_used = [v for v in tainted_used if v != m.group(1)]
+        whole = bool(WHOLE_PAYLOAD.search(stripped)) and sink in (
+            "public-response", "language-model-tool", "log")
+        dynamic = bool(DYNAMIC.search(stmt)) and bool(
+            SENSITIVE_IDENT.search(stmt) or tainted_used)
+        if sink and (sensitive or tainted_used or whole or dynamic):
             src_line = start
             if tainted_used:
                 src_line = tainted[tainted_used[0]][0]
@@ -172,13 +209,41 @@ def scan_text(path, text, added_lines=None):
                 hits.append({"path": path, "line": start, "sink": sink,
                              "source_line": src_line})
             continue
+        flat = stmt.replace("\n", " ")
+        fe = re.search(r"foreach\s*\(\s*(\$\w+)[^)]*?as\s+"
+                       r"(?:\$\w+\s*=>\s*)?(\$\w+)", flat)
+        if fe and (fe.group(1) in tainted or SENSITIVE_IDENT.search(flat)):
+            tainted[fe.group(2)] = (start, "tainted")
+        li = re.search(r"list\s*\(([^)]*)\)\s*=\s*(.+)", flat)
+        if li and (SENSITIVE_IDENT.search(li.group(2)) or
+                   any(v in tainted for v in VAR.findall(li.group(2)))):
+            for v in VAR.findall(li.group(1)):
+                tainted[v] = (start, "tainted")
         if m:
             target, rhs = m.group(1), m.group(2)
-            if SENSITIVE_IDENT.search(rhs) or \
-                    any(v in tainted for v in VAR.findall(rhs)):
+            rhs_clean = _strip_safe(rhs)
+            if SENSITIVE_IDENT.search(rhs_clean) or \
+                    any(v in tainted for v in VAR.findall(rhs_clean)):
                 tainted[target] = (start, "tainted")
-            elif target in tainted and not SAFE_WRAPPER.search(rhs):
-                del tainted[target]  # reassigned to a clean value
+            elif target in tainted:
+                del tainted[target]  # reassigned clean / wholly wrapped
+        # Container / property / superglobal writes taint the container.
+        cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*\.?=\s*(.+)",
+                       flat)
+        if cm and (SENSITIVE_IDENT.search(_strip_safe(cm.group(2))) or
+                   any(v in tainted for v in VAR.findall(cm.group(2)))):
+            tainted[cm.group(1)] = (start, "tainted")
+        # JS: const x = plan.wholesale_cost / fetch payload
+        jm = re.search(r"(?:const|let|var)\s+(\w+)\s*=\s*(.+)", flat)
+        if jm and SENSITIVE_IDENT.search(jm.group(2).replace(".", "->")):
+            tainted["$" + jm.group(1)] = (start, "tainted")
+        if sink and any(("$" + v) in tainted
+                        for v in re.findall(r"\b(\w+)\b", stripped)):
+            if added_lines is None or any(
+                    n in added_lines for n in range(start, end + 1)):
+                if not any(h["line"] == start for h in hits):
+                    hits.append({"path": path, "line": start, "sink": sink,
+                                 "source_line": start})
     return hits
 
 
@@ -192,11 +257,19 @@ def check(paths, files, labels=(), added=None):
     diff_text = "\n".join(files.values())
     tier, reasons = classify(paths, diff_text)
     hits = []
+    seed = {}
     for path, text in files.items():
-        if path.startswith(("tests/", "stories/", "policy/")):
+        if path.startswith(("tests/", "stories/")):
+            continue
+        for v in VAR.findall(text):
+            if SENSITIVE_IDENT.search(v):
+                seed[v] = (1, "tainted")
+    for path, text in files.items():
+        if path.startswith(("tests/", "stories/")):
             continue  # fixtures/contracts name the fields, they do not leak
         hits.extend(scan_text(path, text,
-                              (added or {}).get(path) if added else None))
+                              (added or {}).get(path) if added else None,
+                              initial_taint=seed))
     ok = not hits
     if tier == "high" and "policy-approved" not in labels:
         ok = False
@@ -218,9 +291,12 @@ def main(argv=None):
     ap.add_argument("--labels", default="")
     ap.add_argument("--secrecy-only", action="store_true",
                     help="deploy gate: scan leaks, skip label rule")
+    ap.add_argument("--full-tree", action="store_true",
+                    help="scan whole deployable tree, not only diff")
     a = ap.parse_args(argv)
     try:
-        names = _git("diff", "--name-only", a.base, a.head).split()
+        names = [n for n in _git("diff", "--name-only", "-z",
+                                 a.base, a.head).split("\0") if n]
         diff = _git("diff", "--unified=0", a.base, a.head)
     except subprocess.CalledProcessError as exc:
         print(f"money-secrecy-gate: FAIL unknown diff: {exc}")
@@ -235,16 +311,28 @@ def main(argv=None):
             if m:
                 first, count = int(m.group(1)), int(m.group(2) or 1)
                 added[current].update(range(first, first + count))
+    if a.full_tree:
+        roots = [Path("wp-content/plugins"), Path("wp-content/themes")]
+        names = sorted(str(p) for r in roots if r.exists()
+                       for p in r.rglob("*") if p.is_file()
+                       and "tests" not in p.parts)
+        added = {}
     files = {}
     for name in names:
         p = Path(name)
-        if p.is_file() and p.suffix in (".php", ".js", ".mjs", ".py",
-                                        ".html", ".json", ".yml", ".yaml"):
-            try:
-                files[name] = p.read_text(errors="strict")
-            except (OSError, UnicodeDecodeError) as exc:
-                print(f"money-secrecy-gate: FAIL unreadable {name}: {exc}")
-                return 1
+        if not p.exists():
+            continue  # deleted in this change
+        if not p.is_file():
+            print(f"money-secrecy-gate: FAIL unscannable {name}")
+            return 1
+        if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif",
+                                ".ico", ".woff", ".woff2", ".zip"):
+            continue
+        try:
+            files[name] = p.read_text(errors="strict")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"money-secrecy-gate: FAIL unreadable {name}: {exc}")
+            return 1
     labels = () if a.secrecy_only else tuple(
         x for x in a.labels.split(",") if x)
     if a.secrecy_only:
@@ -252,9 +340,10 @@ def main(argv=None):
         tier, reasons = classify(names, "\n".join(files.values()))
         hits = []
         for path, text in files.items():
-            if path.startswith(("tests/", "stories/", "policy/")):
+            if path.startswith(("tests/", "stories/")):
                 continue
-            hits.extend(scan_text(path, text, added.get(path)))
+            hits.extend(scan_text(path, text,
+                                  None if a.full_tree else added.get(path)))
         ok = not hits
     else:
         ok, tier, reasons, hits = check(names, files, labels, added)
