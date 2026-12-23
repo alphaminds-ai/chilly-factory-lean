@@ -29,7 +29,7 @@ enum PayRamState: string {
 	case ReviewFuturePaidAt    = 'review_future_paid_at';
 	case ReviewWrongNetwork    = 'review_wrong_network';
 	case ReviewWrongCurrency   = 'review_wrong_currency';
-	case ReviewWrongToken      = 'review_wrong_token';
+	case ReviewWrongAsset      = 'review_wrong_token';
 	case ReviewUnknownInvoice  = 'review_unknown_invoice';
 	case RejectedSignature     = 'rejected_signature';
 	case RejectedMalformed     = 'rejected_malformed';
@@ -226,7 +226,7 @@ final class PayRamWebhook {
 		}
 		$token = PayRamInvoice::normalizeToken( $event['token'] );
 		if ( null === $token || $token !== $invoice->token ) {
-			return PayRamState::ReviewWrongToken;
+			return PayRamState::ReviewWrongAsset;
 		}
 		$network = PayRamInvoice::normalizeNetwork( $event['network'] );
 		if ( null === $network || $network !== $invoice->network ) {
