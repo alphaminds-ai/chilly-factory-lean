@@ -41,6 +41,21 @@ jobs:
             case ",$PR_LABELS," in *,policy-approved,*) echo "baseline change policy-approved";; *) echo "::error::visual-baseline change needs policy-approved"; exit 1;; esac
           fi
           python3 -c "import json; json.load(open('design/visual-baseline.json')); print('visual-baseline valid')"
+      - name: Money secrecy gate (Story 140, risk-tiered)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS"
+      - name: Money secrecy gate on main push (Story 140)
+        if: github.event_name == 'push'
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "::error::no base sha, unknown is not PASS"; exit 1;; esac
+          python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --secrecy-only
       - name: Secret scan (gitleaks binary pinned; action needs org license)
         run: |
           V=8.30.1
