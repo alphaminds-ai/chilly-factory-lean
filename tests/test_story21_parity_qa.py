@@ -4,8 +4,11 @@ def read(p): return (ROOT/p).read_text()
 class Story21(unittest.TestCase):
     def test_privacy_repair_and_cache(self):
         php=read("wp-content/plugins/example-hello-v2/example-hello-v2.php")
-        for k in ["chilly_parity_pages_v3","DEF-008","data-privacy","chilly_staging_no_cache","X-LiteSpeed-Purge","nocache_headers"]:
+        for k in ["chilly_parity_pages_v3","DEF-008","data-privacy","chilly_staging_cache_headers","chilly_public_cache_allowed","nocache_headers"]:
             self.assertIn(k,php)
+        # Story 141: purge-all only on successful deploy-ensure.
+        dash=read("wp-content/plugins/example-hello-v2/src/FactoryDashboard.php")
+        self.assertIn("X-LiteSpeed-Purge",dash)
     def test_policy_register_complete(self):
         reg=json.loads(read("policy/defects.json"))
         ids=[d["id"] for d in reg["defects"]]
