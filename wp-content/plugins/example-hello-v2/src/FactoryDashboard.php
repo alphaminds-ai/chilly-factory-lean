@@ -478,7 +478,7 @@ add_action( 'template_redirect', 'chilly_factory_dashboard_locked_page', 1 );
  * production reads header, default token path and clock.
  * @return array{status:int,state:string}|null
  */
-function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?string $token_file = null, ?int $now = null ): ?array {
+function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?string $token_file = null, ?int $now = null, ?string $htaccess_path = null, ?string $backup_path = null ): ?array {
 	if ( null === $presented ) {
 		$header = $_SERVER['HTTP_X_CHILLY_DEPLOY_ENSURE'] ?? null;
 		if ( ! is_string( $header ) ) { return null; }
@@ -500,9 +500,24 @@ function chilly_factory_dashboard_deploy_ensure( ?string $presented = null, ?str
 	if ( $now - $mtime > 900 || $mtime - $now > 60 ) {
 		return array( 'status' => 410, 'state' => 'expired' );
 	}
+	// Story 148 (DEF-094): install the LiteSpeed private guard
+	// into test2 .htaccess first (existing rules preserved), so
+	// a dashboard-not-ready deploy still guards and purges.
+	$guard_ok = function_exists( 'chilly_cache_guard_install' )
+		&& defined( 'ABSPATH' )
+		&& chilly_cache_guard_install(
+			$htaccess_path ?? ABSPATH . '.htaccess',
+			$backup_path ?? dirname( __DIR__ ) . '/data/htaccess-backup.txt'
+		);
+	if ( ! $guard_ok ) {
+		return array( 'status' => 500, 'state' => 'cache-guard-failed' );
+	}
 	chilly_factory_dashboard_page( true );
 	$state = chilly_factory_dashboard_page_state()[0];
-	return array( 'status' => 'ready' === $state ? 200 : 409, 'state' => $state );
+	return array(
+		'status' => 'ready' === $state ? 200 : 409,
+		'state' => $state,
+	);
 }
 
 /** Story 58 hook: state-only JSON, no pipeline data, never cached. */
@@ -514,7 +529,7 @@ function chilly_factory_dashboard_deploy_ensure_hook(): void {
 	header( 'Cache-Control: no-store' );
 	// Story 141: deploy is the one purge point for guest public
 	// page cache, so new code never serves stale public HTML.
-	if ( 200 === $result['status'] ) { header( 'X-LiteSpeed-Purge: *' ); }
+	if ( 200 === $result['status'] || 409 === $result['status'] ) { header( 'X-LiteSpeed-Purge: *' ); }
 	echo (string) json_encode( array( 'state' => $result['state'] ) );
 	exit;
 }
