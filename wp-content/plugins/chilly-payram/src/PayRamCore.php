@@ -224,8 +224,8 @@ final class PayRamWebhook {
 		if ( $invoice->currency !== strtoupper( trim( $event['currency'] ) ) ) {
 			return PayRamState::ReviewWrongCurrency;
 		}
-		$token = PayRamInvoice::normalizeToken( $event['token'] );
-		if ( null === $token || $token !== $invoice->token ) {
+		$asset = PayRamInvoice::normalizeToken( $event['token'] );
+		if ( null === $asset || $asset !== $invoice->token ) {
 			return PayRamState::ReviewWrongAsset;
 		}
 		$network = PayRamInvoice::normalizeNetwork( $event['network'] );
