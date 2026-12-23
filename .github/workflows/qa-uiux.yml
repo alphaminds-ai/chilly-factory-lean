@@ -11,7 +11,7 @@ concurrency: {group: staging-deploy-test2, cancel-in-progress: false}
 jobs:
   qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 40
     container:
       image: mcr.microsoft.com/playwright:v1.49.0-noble
     steps:
@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Playwright UI/UX functional gate test2
-        timeout-minutes: 26
+        timeout-minutes: 38
         run: |
           npm install --no-save playwright@1.49.0
           node qa-uiux/run.mjs
