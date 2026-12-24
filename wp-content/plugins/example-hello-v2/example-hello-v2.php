@@ -3081,7 +3081,7 @@ add_action( 'woocommerce_account_dashboard', 'chilly_delete_request_section', 20
 
 /** Record one pending delete-account support ticket; deletes nothing. */
 function chilly_delete_request_submit(): void {
-	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
 	if ( 'POST' !== $method ) { wp_safe_redirect( home_url( '/my-account/?delete_request=rejected' ) ); exit; }
 	check_admin_referer( 'chilly_delete_request' );
 	if ( ! chilly_catalogue_host_ok() ) { wp_safe_redirect( home_url( '/' ) ); exit; }
@@ -3120,6 +3120,45 @@ function chilly_delete_request_submit(): void {
 	exit;
 }
 add_action( 'admin_post_chilly_delete_request', 'chilly_delete_request_submit' );
+
+/** Story 125: marketing email choice. Default No. Saving sends no email. */
+function chilly_marketing_email_choice( int $user_id ): string {
+	$saved = get_user_meta( $user_id, 'chilly_marketing_email_opt_in', true );
+	return 'yes' === $saved ? 'yes' : 'no';
+}
+function chilly_marketing_email_section(): void {
+	if ( ! chilly_catalogue_host_ok() || ! is_user_logged_in() || ! current_user_can( 'read' ) ) { return; }
+	$user = wp_get_current_user();
+	if ( $user->ID <= 0 ) { return; }
+	$choice = chilly_marketing_email_choice( $user->ID );
+	$state = isset( $_GET['marketing_email'] ) && is_string( $_GET['marketing_email'] ) ? sanitize_text_field( wp_unslash( $_GET['marketing_email'] ) ) : '';
+	echo '<section class="chilly-card chilly-marketing-email" data-marketing-email="' . esc_attr( $choice ) . '"><h2>' . esc_html__( 'Marketing email', 'chilly-lean' ) . '</h2>';
+	echo '<p>' . esc_html__( 'Choose if we may send you marketing email about offers and news. Saving this choice does not send you an email. Order, login and other needed email will still be sent.', 'chilly-lean' ) . '</p>';
+	if ( 'saved' === $state ) { echo '<p role="status">' . esc_html__( 'Your marketing email choice is saved.', 'chilly-lean' ) . '</p>'; }
+	if ( 'rejected' === $state ) { echo '<p role="alert">' . esc_html__( 'Your choice was not saved. Please try again.', 'chilly-lean' ) . '</p>'; }
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+		. wp_nonce_field( 'chilly_marketing_email', '_wpnonce', true, false )
+		. '<input type="hidden" name="action" value="chilly_marketing_email" />'
+		. '<fieldset class="chilly-marketing-email-choices"><legend>' . esc_html__( 'Send me marketing email?', 'chilly-lean' ) . '</legend>'
+		. '<label><input type="radio" name="marketing_email" value="yes"' . checked( $choice, 'yes', false ) . ' /> ' . esc_html__( 'Yes', 'chilly-lean' ) . '</label>'
+		. '<label><input type="radio" name="marketing_email" value="no"' . checked( $choice, 'no', false ) . ' /> ' . esc_html__( 'No', 'chilly-lean' ) . '</label>'
+		. '</fieldset><button type="submit">' . esc_html__( 'Save choice', 'chilly-lean' ) . '</button></form></section>';
+}
+add_action( 'woocommerce_account_dashboard', 'chilly_marketing_email_section', 15 );
+function chilly_marketing_email_save(): void {
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+	if ( 'POST' !== $method ) { wp_safe_redirect( home_url( '/my-account/?marketing_email=rejected' ) ); exit; }
+	check_admin_referer( 'chilly_marketing_email' );
+	if ( ! chilly_catalogue_host_ok() || ! is_user_logged_in() || ! current_user_can( 'read' ) ) { wp_safe_redirect( home_url( '/my-account/?marketing_email=rejected' ) ); exit; }
+	$user = wp_get_current_user();
+	if ( $user->ID <= 0 ) { wp_safe_redirect( home_url( '/my-account/?marketing_email=rejected' ) ); exit; }
+	$raw = isset( $_POST['marketing_email'] ) && is_string( $_POST['marketing_email'] ) ? sanitize_text_field( wp_unslash( $_POST['marketing_email'] ) ) : '';
+	if ( 'yes' !== $raw && 'no' !== $raw ) { wp_safe_redirect( home_url( '/my-account/?marketing_email=rejected' ) ); exit; }
+	update_user_meta( $user->ID, 'chilly_marketing_email_opt_in', $raw );
+	wp_safe_redirect( home_url( '/my-account/?marketing_email=saved' ) );
+	exit;
+}
+add_action( 'admin_post_chilly_marketing_email', 'chilly_marketing_email_save' );
 
 /**
  * Story 116: vanilla theme data gaps, in the plugin where they belong.

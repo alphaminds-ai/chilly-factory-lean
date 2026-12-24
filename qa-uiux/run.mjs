@@ -1905,6 +1905,14 @@ for (const view of views) {
       && delReq.overflow <= 1 && delReq.theme === view.scheme,
       JSON.stringify({ ...delReq, text: delReq.text.slice(0, 120) }).slice(0, 380));
     await page.screenshot({ path: `${OUT}screenshots/${view.name}-delete-request-logged-out.png` });
+    const marketing125 = await page.evaluate(() => ({
+      section: !!document.querySelector("[data-marketing-email]"),
+      radios: document.querySelectorAll('input[name="marketing_email"]').length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      theme: document.documentElement.getAttribute("data-theme") }));
+    rec("marketing-email-125", view.name, !marketing125.section && marketing125.radios === 0
+      && marketing125.overflow <= 1 && marketing125.theme === view.scheme,
+      JSON.stringify(marketing125));
     rec("console-errors", view.name, errors.length === 0, errors.slice(0, 3).join(" | ") || "none");
     rec("failed-requests", view.name, failed.length === 0, failed.slice(0, 5).join(" | ") || "none");
   } catch (e) {
