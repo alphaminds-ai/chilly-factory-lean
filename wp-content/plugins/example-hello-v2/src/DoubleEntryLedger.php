@@ -16,12 +16,13 @@ final class DoubleEntryLedger {
 	public const SCHEMA_VERSION = 1;
 
 	/** @var array<int,string> */
-	public const KINDS = array( 'topup', 'debit', 'refund', 'commission', 'correction', 'adjustment' );
+	public const KINDS = array( 'topup', 'debit', 'refund', 'commission', 'correction', 'adjustment', 'hold', 'release' );
 
 	/** @var array<int,string> */
 	public const ACCOUNTS = array(
 		'wallet:user',
 		'wallet:org',
+		'wallet:hold',
 		'payment_clearing',
 		'revenue',
 		'supplier_payable',

@@ -534,6 +534,575 @@ function chilly_ledger_journal_marker(): void {
 add_action( 'wp_footer', 'chilly_ledger_journal_marker', 31 );
 
 /**
+ * Story 156: wallet service on the Story 155 journal. Available
+ * balance in chilly_wallets, held money in wallet:hold plus a
+ * holds row, append-only audit per outcome. One transaction per
+ * applied operation: conditional balance update, balanced
+ * journal and legs, hold change, old-ledger mirror (dashboard
+ * and admin reconciliation keep agreeing; journal and old
+ * ledger are never summed together) and audit row. Test2 host
+ * only, dry-run ON, no public trigger, no payment or payout.
+ *
+ * @return array{0:string,1:string} Holds and audit table names.
+ */
+function chilly_wallet_service_tables(): array {
+	global $wpdb;
+	return array( $wpdb->prefix . 'chilly_wallet_holds', $wpdb->prefix . 'chilly_wallet_audit' );
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_wallet_service_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/WalletService.php';
+	global $wpdb;
+	list( $holds, $audit_table ) = chilly_wallet_service_tables();
+	$holds_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $holds ) ) );
+	$audit_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) );
+	if ( $holds === $holds_exists && $audit_table === $audit_exists
+		&& \ChillyLean\WalletService::SCHEMA_VERSION === (int) get_option( 'chilly_wallet_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\WalletService::createSql( $holds, $audit_table, $wpdb->get_charset_collate() );
+	if ( 2 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$holds_ok = $holds === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $holds ) ) );
+	$audit_ok = $audit_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) );
+	if ( $holds_ok && $audit_ok ) {
+		update_option( 'chilly_wallet_schema_version', \ChillyLean\WalletService::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_wallet_service_migrate', 7 );
+
+/**
+ * Append one audit row. Audit is insert-only: no update or
+ * delete path exists. Returns false when the row did not land,
+ * so callers fail closed instead of moving money unaudited.
+ */
+function chilly_wallet_service_audit( int $wallet_user_id, int $actor_user_id, string $operation, int $amount_cents, string $currency, string $state, int $journal_id, int $hold_id, int $reference_journal_id, string $idempotency_key ): bool {
+	global $wpdb;
+	list( $holds, $audit_table ) = chilly_wallet_service_tables();
+	unset( $holds );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (wallet_user_id, actor_user_id, operation, amount_cents, currency, state, journal_id, hold_id, reference_journal_id, idempotency_key) VALUES (%d, %d, %s, %d, %s, %s, %d, %d, %d, %s)",
+			$wallet_user_id,
+			$actor_user_id,
+			$operation,
+			$amount_cents,
+			$currency,
+			$state,
+			$journal_id,
+			$hold_id,
+			$reference_journal_id,
+			$idempotency_key
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Audit one rejected outcome and build its result. Balance is
+ * -1 (unknown or not disclosed) on every rejection.
+ *
+ * @return array{state:string,journal_id:int,hold_id:int,balance_cents:int}
+ */
+function chilly_wallet_service_reject( int $wallet_user_id, int $actor_user_id, string $operation, int $amount_cents, string $currency, string $state, int $hold_id, int $reference_journal_id, string $idempotency_key ): array {
+	$audited = chilly_wallet_service_audit( $wallet_user_id, $actor_user_id, $operation, $amount_cents, $currency, $state, 0, $hold_id, $reference_journal_id, $idempotency_key );
+	return array(
+		'state'         => $audited ? $state : 'failed',
+		'journal_id'    => 0,
+		'hold_id'       => 0,
+		'balance_cents' => -1,
+	);
+}
+
+/**
+ * Build a duplicate-replay result: first journal and hold ids,
+ * current available balance, one duplicate audit row. No money
+ * moves on a replay.
+ *
+ * @return array{state:string,journal_id:int,hold_id:int,balance_cents:int}
+ */
+function chilly_wallet_service_duplicate( int $wallet_user_id, int $actor_user_id, string $operation, int $amount_cents, int $journal_id, int $reference_journal_id, string $idempotency_key ): array {
+	global $wpdb;
+	list( $holds, $audit_table ) = chilly_wallet_service_tables();
+	unset( $audit_table );
+	$hold_id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $holds WHERE hold_journal_id = %d OR release_journal_id = %d", $journal_id, $journal_id ) );
+	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $wallet_user_id ) );
+	$audited = chilly_wallet_service_audit( $wallet_user_id, $actor_user_id, $operation, $amount_cents, 'USD', 'duplicate', $journal_id, $hold_id, $reference_journal_id, $idempotency_key );
+	return array(
+		'state'         => $audited ? 'duplicate' : 'failed',
+		'journal_id'    => $journal_id,
+		'hold_id'       => $hold_id,
+		'balance_cents' => null === $balance ? -1 : (int) $balance,
+	);
+}
+
+/**
+ * Apply one wallet operation, internal code only.
+ *
+ * Request keys: operation, wallet_user_id, amount_cents,
+ * currency, idempotency_key, hold_id, reference_journal_id.
+ * Actor keys: id, roles, can_manage. The wallet row lock
+ * serialises racing operations on one wallet; the unique
+ * journal idempotency key settles cross-wallet key races, with
+ * the loser's balance change rolled back. Replay returns
+ * duplicate, replay with a different payload returns mismatch,
+ * and neither moves money.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,journal_id:int,hold_id:int,balance_cents:int}
+ */
+function chilly_wallet_service_apply( array $request, array $actor ): array {
+	$failed = array(
+		'state'         => 'failed',
+		'journal_id'    => 0,
+		'hold_id'       => 0,
+		'balance_cents' => -1,
+	);
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/WalletService.php';
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	$raw_operation = $request['operation'] ?? null;
+	$raw_wallet    = $request['wallet_user_id'] ?? null;
+	$raw_amount    = $request['amount_cents'] ?? null;
+	$raw_currency  = $request['currency'] ?? null;
+	$raw_key       = $request['idempotency_key'] ?? null;
+	$raw_hold      = $request['hold_id'] ?? 0;
+	$raw_reference = $request['reference_journal_id'] ?? 0;
+	$actor_id      = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$audit_op      = is_string( $raw_operation ) && in_array( $raw_operation, \ChillyLean\WalletService::OPERATIONS, true ) ? $raw_operation : 'invalid';
+	$audit_wallet  = is_int( $raw_wallet ) && $raw_wallet > 0 ? $raw_wallet : 0;
+	$audit_amount  = is_int( $raw_amount ) ? $raw_amount : 0;
+	$audit_key     = is_string( $raw_key ) && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/', $raw_key ) ? $raw_key : '';
+	$audit_hold    = is_int( $raw_hold ) && $raw_hold > 0 ? $raw_hold : 0;
+	$audit_ref     = is_int( $raw_reference ) && $raw_reference > 0 ? $raw_reference : 0;
+	$valid         = \ChillyLean\WalletService::validateRequest( $raw_operation, $raw_wallet, $raw_amount, $raw_currency, $raw_key, $raw_hold, $raw_reference );
+	if ( ! $valid->isOk() ) {
+		$state = 'amount overflow' === $valid->error() ? 'overflow' : 'invalid';
+		return chilly_wallet_service_reject( $audit_wallet, $actor_id, $audit_op, $audit_amount, 'USD' === $raw_currency ? 'USD' : '', $state, $audit_hold, $audit_ref, $audit_key );
+	}
+	$clean          = $valid->value();
+	$operation      = (string) $clean['operation'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$amount_cents   = (int) $clean['amount_cents'];
+	$currency       = (string) $clean['currency'];
+	$key            = (string) $clean['idempotency_key'];
+	$hold_id        = (int) $clean['hold_id'];
+	$reference_id   = (int) $clean['reference_journal_id'];
+	if ( ! \ChillyLean\WalletService::authorize( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $operation, $wallet_user_id ) ) {
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'forbidden', $hold_id, $reference_id, $key );
+	}
+	$kind = \ChillyLean\WalletService::journalKind( $operation );
+	$legs = \ChillyLean\WalletService::legs( $operation, $wallet_user_id, $amount_cents );
+	if ( '' === $kind || ! \ChillyLean\DoubleEntryLedger::validate( $kind, $currency, $legs, $key )->isOk() ) {
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'invalid', $hold_id, $reference_id, $key );
+	}
+	$hash  = \ChillyLean\WalletService::payloadHash( $clean );
+	$delta = \ChillyLean\WalletService::availableDelta( $operation, $amount_cents );
+	global $wpdb;
+	$wallets    = $wpdb->prefix . 'chilly_wallets';
+	$old_ledger = $wpdb->prefix . 'chilly_ledger';
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	list( $holds, $audit_table ) = chilly_wallet_service_tables();
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	$wallet_row = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $wallets (user_id, balance_cents) VALUES (%d, 0)", $wallet_user_id ) );
+	$balance    = false === $wallet_row ? null : $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $wallets WHERE user_id = %d FOR UPDATE", $wallet_user_id ) );
+	if ( null === $balance ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	$balance_cents = (int) $balance;
+	$existing      = $wpdb->get_row( $wpdb->prepare( "SELECT id, payload_hash FROM $journals WHERE idempotency_key = %s", $key ) );
+	if ( null !== $existing ) {
+		$same       = hash_equals( (string) $existing->payload_hash, $hash );
+		$journal_id = (int) $existing->id;
+		$wpdb->query( 'ROLLBACK' );
+		if ( $same ) {
+			return chilly_wallet_service_duplicate( $wallet_user_id, $actor_id, $operation, $amount_cents, $journal_id, $reference_id, $key );
+		}
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'mismatch', $hold_id, $reference_id, $key );
+	}
+	if ( 'release' === $operation ) {
+		$hold = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, amount_cents, currency, state FROM $holds WHERE id = %d FOR UPDATE", $hold_id ) );
+		if ( null === $hold || $wallet_user_id !== (int) $hold->wallet_user_id
+			|| $amount_cents !== (int) $hold->amount_cents || 'USD' !== (string) $hold->currency
+			|| 'held' !== (string) $hold->state ) {
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'invalid', $hold_id, $reference_id, $key );
+		}
+	}
+	if ( 'refund' === $operation ) {
+		$original = $wpdb->get_row( $wpdb->prepare( "SELECT kind, currency, total_cents FROM $journals WHERE id = %d", $reference_id ) );
+		$leg      = $wpdb->get_var( $wpdb->prepare( "SELECT cents FROM $legs_table WHERE journal_id = %d AND account = %s AND user_id = %d", $reference_id, 'wallet:user', $wallet_user_id ) );
+		$prior    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(amount_cents),0) FROM $audit_table WHERE operation = 'refund' AND state = 'applied' AND reference_journal_id = %d", $reference_id ) );
+		if ( null === $original || 'debit' !== (string) $original->kind
+			|| 'USD' !== (string) $original->currency || null === $leg
+			|| -(int) $original->total_cents !== (int) $leg
+			|| $amount_cents > (int) $original->total_cents
+			|| $prior > (int) $original->total_cents - $amount_cents ) {
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'invalid', $hold_id, $reference_id, $key );
+		}
+	}
+	$allowed = \ChillyLean\WalletService::balanceAllows( $operation, $balance_cents, $amount_cents );
+	if ( ! $allowed->isOk() ) {
+		$state = 'insufficient' === $allowed->error() ? 'insufficient' : ( 'overflow' === $allowed->error() ? 'overflow' : 'failed' );
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, $state, $hold_id, $reference_id, $key );
+	}
+	if ( $delta < 0 ) {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $wallets SET balance_cents = balance_cents - %d WHERE user_id = %d AND balance_cents >= %d", $amount_cents, $wallet_user_id, $amount_cents ) );
+	} else {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $wallets SET balance_cents = balance_cents + %d WHERE user_id = %d AND balance_cents <= %d", $amount_cents, $wallet_user_id, \ChillyLean\WalletService::MAX_CENTS - $amount_cents ) );
+	}
+	if ( 1 !== (int) $updated ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, %s, %s, %d, 0)", $key, $hash, $kind, $currency, $amount_cents ) );
+	if ( 1 !== (int) $inserted ) {
+		// Cross-wallet race on one key: the unique journal key
+		// settled it, rollback undoes this balance change.
+		$wpdb->query( 'ROLLBACK' );
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, payload_hash FROM $journals WHERE idempotency_key = %s", $key ) );
+		if ( null !== $row && hash_equals( (string) $row->payload_hash, $hash ) ) {
+			return chilly_wallet_service_duplicate( $wallet_user_id, $actor_id, $operation, $amount_cents, (int) $row->id, $reference_id, $key );
+		}
+		if ( null !== $row ) {
+			return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'mismatch', $hold_id, $reference_id, $key );
+		}
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	$journal_id    = (int) $wpdb->insert_id;
+	$effective_hold = $hold_id;
+	$writes_ok     = $journal_id > 0;
+	if ( $writes_ok ) {
+		foreach ( $legs as $leg ) {
+			$leg_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $journal_id, $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] ) );
+			if ( 1 !== (int) $leg_inserted ) {
+				$writes_ok = false;
+				break;
+			}
+		}
+	}
+	if ( $writes_ok && 'hold' === $operation ) {
+		$hold_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $holds (wallet_user_id, amount_cents, currency, state, hold_journal_id) VALUES (%d, %d, %s, 'held', %d)", $wallet_user_id, $amount_cents, $currency, $journal_id ) );
+		$writes_ok     = 1 === (int) $hold_inserted;
+		$effective_hold = $writes_ok ? (int) $wpdb->insert_id : 0;
+	}
+	if ( $writes_ok && 'release' === $operation ) {
+		$released  = $wpdb->query( $wpdb->prepare( "UPDATE $holds SET state = 'released', release_journal_id = %d, released_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'held'", $journal_id, $hold_id ) );
+		$writes_ok = 1 === (int) $released;
+	}
+	if ( $writes_ok ) {
+		$mirrored  = $wpdb->insert(
+			$old_ledger,
+			array(
+				'user_id' => $wallet_user_id,
+				'cents'   => $delta,
+				'kind'    => 'wallet_' . $operation,
+			)
+		);
+		$writes_ok = 1 === (int) $mirrored;
+	}
+	if ( $writes_ok ) {
+		$writes_ok = chilly_wallet_service_audit( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'applied', $journal_id, $effective_hold, $reference_id, $key );
+	}
+	if ( ! $writes_ok ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	if ( false === $wpdb->query( 'COMMIT' ) ) {
+		// Outcome unknown; replaying the same key resolves it as
+		// duplicate or applies it once, never twice.
+		return chilly_wallet_service_reject( $wallet_user_id, $actor_id, $operation, $amount_cents, $currency, 'failed', $hold_id, $reference_id, $key );
+	}
+	return array(
+		'state'         => 'applied',
+		'journal_id'    => $journal_id,
+		'hold_id'       => $effective_hold,
+		'balance_cents' => $balance_cents + $delta,
+	);
+}
+
+/**
+ * WordPress boundary: the actor comes from the current user
+ * and capability, never from request data.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced by apply.
+ * @return array{state:string,journal_id:int,hold_id:int,balance_cents:int}
+ */
+function chilly_wallet_service_apply_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_wallet_service_apply( $request, $actor );
+}
+
+/**
+ * Story 156 proof, once, test2 only, throwaway wallet 999006.
+ * Full credit, debit, hold, release, refund cycle back to zero,
+ * duplicate and mismatch replay, insufficient while held,
+ * forbidden actors, float, string and bool amounts, double
+ * release, over-refund, overflow, wallet row lock race,
+ * migration repeat and downgrade shadow drop. Dry-run records
+ * only: no payment, payout or provisioning call exists.
+ */
+function chilly_wallet_service_proof(): void {
+	if ( get_option( 'chilly_wallet_service_proof_v1' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/WalletService.php';
+	global $wpdb;
+	list( $holds, $audit_table ) = chilly_wallet_service_tables();
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	unset( $journals );
+	$user  = 999006;
+	$admin = array( 'id' => 999007, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$other = array( 'id' => 999008, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$anon  = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
+	$make  = static function ( string $operation, mixed $amount_cents, string $key, int $hold_id = 0, int $reference_id = 0 ) use ( $user ): array {
+		return array(
+			'operation'            => $operation,
+			'wallet_user_id'       => $user,
+			'amount_cents'         => $amount_cents,
+			'currency'             => 'USD',
+			'idempotency_key'      => $key,
+			'hold_id'              => $hold_id,
+			'reference_journal_id' => $reference_id,
+		);
+	};
+	$applied_states = array( 'applied', 'duplicate' );
+	$credit  = chilly_wallet_service_apply( $make( 'credit', 10000, 'story156-proof-credit' ), $admin );
+	$debit   = chilly_wallet_service_apply( $make( 'debit', 2500, 'story156-proof-debit' ), $owner );
+	$hold    = chilly_wallet_service_apply( $make( 'hold', 2000, 'story156-proof-hold' ), $owner );
+	$insufficient_result = chilly_wallet_service_apply( $make( 'debit', 6000, 'story156-proof-insufficient' ), $owner );
+	$release = chilly_wallet_service_apply( $make( 'release', 2000, 'story156-proof-release', $hold['hold_id'] ), $owner );
+	$refund  = chilly_wallet_service_apply( $make( 'refund', 1000, 'story156-proof-refund', 0, $debit['journal_id'] ), $admin );
+	$final   = chilly_wallet_service_apply( $make( 'debit', 8500, 'story156-proof-final-debit' ), $owner );
+	$applied = 0;
+	foreach ( array( $credit, $debit, $hold, $release, $refund, $final ) as $result ) {
+		if ( in_array( $result['state'], $applied_states, true ) && $result['journal_id'] > 0 ) {
+			$applied++;
+		}
+	}
+	$insufficient = 'insufficient' === $insufficient_result['state'] ? 1 : 0;
+	$replay       = chilly_wallet_service_apply( $make( 'credit', 10000, 'story156-proof-credit' ), $admin );
+	$duplicate    = 'duplicate' === $replay['state'] && $replay['journal_id'] === $credit['journal_id'] ? 1 : 0;
+	$mismatch_result = chilly_wallet_service_apply( $make( 'credit', 10001, 'story156-proof-credit' ), $admin );
+	$mismatch     = 'mismatch' === $mismatch_result['state'] ? 1 : 0;
+	$forbidden    = 0;
+	$forbidden_results = array(
+		chilly_wallet_service_apply( $make( 'debit', 100, 'story156-proof-forbidden-other' ), $other ),
+		chilly_wallet_service_apply( $make( 'credit', 100, 'story156-proof-forbidden-credit' ), $owner ),
+		chilly_wallet_service_apply( $make( 'debit', 100, 'story156-proof-forbidden-anon' ), $anon ),
+	);
+	foreach ( $forbidden_results as $result ) {
+		if ( 'forbidden' === $result['state'] ) {
+			$forbidden++;
+		}
+	}
+	$invalid = 0;
+	$invalid_results = array(
+		chilly_wallet_service_apply(
+			array(
+				'operation'            => 'credit',
+				'wallet_user_id'       => $user,
+				'amount_cents' => 10.5,
+				'currency'             => 'USD',
+				'idempotency_key'      => 'story156-proof-float',
+				'hold_id'              => 0,
+				'reference_journal_id' => 0,
+			),
+			$admin
+		),
+		chilly_wallet_service_apply(
+			array(
+				'operation'            => 'credit',
+				'wallet_user_id'       => $user,
+				'amount_cents' => '100',
+				'currency'             => 'USD',
+				'idempotency_key'      => 'story156-proof-string',
+				'hold_id'              => 0,
+				'reference_journal_id' => 0,
+			),
+			$admin
+		),
+		chilly_wallet_service_apply(
+			array(
+				'operation'            => 'credit',
+				'wallet_user_id'       => $user,
+				'amount_cents' => true,
+				'currency'             => 'USD',
+				'idempotency_key'      => 'story156-proof-bool',
+				'hold_id'              => 0,
+				'reference_journal_id' => 0,
+			),
+			$admin
+		),
+		chilly_wallet_service_apply( $make( 'release', 2000, 'story156-proof-release-again', $hold['hold_id'] ), $owner ),
+		chilly_wallet_service_apply( $make( 'refund', 2000, 'story156-proof-refund-over', 0, $debit['journal_id'] ), $admin ),
+	);
+	foreach ( $invalid_results as $result ) {
+		if ( 'invalid' === $result['state'] ) {
+			$invalid++;
+		}
+	}
+	$balance_now    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$overflow_amount = \ChillyLean\WalletService::MAX_CENTS - max( $balance_now, 0 ) + 1;
+	$overflow       = 0;
+	$overflow_results = array(
+		chilly_wallet_service_apply( $make( 'credit', \ChillyLean\WalletService::MAX_CENTS + 1, 'story156-proof-overflow-amount' ), $admin ),
+		chilly_wallet_service_apply( $make( 'credit', $overflow_amount, 'story156-proof-overflow-balance' ), $admin ),
+	);
+	foreach ( $overflow_results as $result ) {
+		if ( 'overflow' === $result['state'] ) {
+			$overflow++;
+		}
+	}
+	// Race proof (story156-proof-race): one connection holds the
+	// wallet row lock the service takes first, a second claiming
+	// the same row must wait and time out, then succeed after
+	// commit. Racing debits therefore serialise on this row.
+	$race_ok = 0;
+	try {
+		$conn_a = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		$conn_b = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		if ( ! $conn_a->connect_errno && ! $conn_b->connect_errno ) {
+			$wallets_table = $wpdb->prefix . 'chilly_wallets';
+			$claim         = "SELECT balance_cents FROM $wallets_table WHERE user_id = $user FOR UPDATE";
+			$conn_a->query( 'START TRANSACTION' );
+			$conn_a->query( $claim );
+			$conn_b->query( 'SET SESSION innodb_lock_wait_timeout = 2' );
+			$conn_b->query( 'START TRANSACTION' );
+			try {
+				$blocked = false === $conn_b->query( $claim );
+			} catch ( mysqli_sql_exception $blocked_error ) {
+				$blocked = true;
+			}
+			$conn_b->query( 'ROLLBACK' );
+			$conn_a->query( 'COMMIT' );
+			$conn_b->query( 'START TRANSACTION' );
+			$after   = $conn_b->query( $claim );
+			$race_ok = $blocked && false !== $after ? 1 : 0;
+			$conn_b->query( 'ROLLBACK' );
+		}
+		$conn_a->close();
+		$conn_b->close();
+	} catch ( mysqli_sql_exception $race_error ) {
+		$race_ok = 0;
+	}
+	// Migration repeat changes nothing.
+	$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_wallet_service_migrate();
+	chilly_wallet_service_migrate();
+	$after        = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $before === $after
+		&& \ChillyLean\WalletService::SCHEMA_VERSION === (int) get_option( 'chilly_wallet_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_holds = $wpdb->prefix . 'chilly_wallet_holds_shadow156';
+	$shadow_audit = $wpdb->prefix . 'chilly_wallet_audit_shadow156';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\WalletService::dropSql( $shadow_holds, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\WalletService::createSql( $shadow_holds, $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\WalletService::dropSql( $shadow_holds, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_holds ) ) );
+	$downgrade_ok = $shadow_gone ? 1 : 0;
+	$balance      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$held         = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(amount_cents),0) FROM $holds WHERE wallet_user_id = %d AND state = 'held'", $user ) );
+	$old_sum      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM {$wpdb->prefix}chilly_ledger WHERE user_id = %d", $user ) );
+	$journal_sum  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $legs_table WHERE account = %s AND user_id = %d", 'wallet:user', $user ) );
+	$audit_applied = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM $audit_table WHERE state = 'applied' AND idempotency_key IN (%s, %s, %s, %s, %s, %s)",
+			'story156-proof-credit',
+			'story156-proof-debit',
+			'story156-proof-hold',
+			'story156-proof-release',
+			'story156-proof-refund',
+			'story156-proof-final-debit'
+		)
+	);
+	if ( 6 !== $applied || 1 !== $duplicate || 1 !== $mismatch || 1 !== $insufficient
+		|| 3 !== $forbidden || 5 !== $invalid || 2 !== $overflow || 1 !== $race_ok
+		|| 1 !== $migration_ok || 1 !== $downgrade_ok || 0 !== $balance || 0 !== $held
+		|| 0 !== $old_sum || 0 !== $journal_sum || 6 !== $audit_applied ) {
+		return;
+	}
+	update_option(
+		'chilly_wallet_service_proof_v1',
+		array(
+			'applied'      => $applied,
+			'duplicate'    => $duplicate,
+			'mismatch'     => $mismatch,
+			'insufficient' => $insufficient,
+			'forbidden'  => $forbidden,
+			'invalid'    => $invalid,
+			'overflow'     => $overflow,
+			'race'         => $race_ok,
+			'audit'        => $audit_applied,
+			'migration'    => $migration_ok,
+			'downgrade'    => $downgrade_ok,
+			'balance'      => $balance,
+			'held'         => $held,
+			'schema'       => (int) get_option( 'chilly_wallet_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_wallet_service_proof', 26 );
+
+/** Story 156 proof marker for smoke; unknown renders fail values. */
+function chilly_wallet_service_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_wallet_service_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-wallet-service-proof="1" data-applied="' . esc_attr( $g( 'applied' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-mismatch="' . esc_attr( $g( 'mismatch' ) )
+		. '" data-insufficient="' . esc_attr( $g( 'insufficient' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
+		. '" data-overflow="' . esc_attr( $g( 'overflow' ) )
+		. '" data-race="' . esc_attr( $g( 'race' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-balance="' . esc_attr( $g( 'balance' ) )
+		. '" data-held="' . esc_attr( $g( 'held' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>wallet service proof</p>';
+}
+add_action( 'wp_footer', 'chilly_wallet_service_marker', 33 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
