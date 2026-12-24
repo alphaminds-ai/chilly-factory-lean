@@ -2919,8 +2919,8 @@ class _Analyzer:
                 origins = origins.union(
                     _scalarize(self.eval_expr(interp, env, ctx)))
             if len(node) > 4 and node[4] == "backtick":
-                # PHP `cmd $secret` executes a shell command with the
-                # secret in it, exactly like exec()/shell_exec().
+                # PHP backtick execution runs a shell command with
+                # the secret in it, like the shell-exec sinks.
                 ctx.hit(line, "log", origins)
             return origins
         if kind in ("array", "object"):
