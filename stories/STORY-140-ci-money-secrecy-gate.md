@@ -22,6 +22,18 @@ Contract:
   bareword array interpolation ($plan[wholesale_cost]) and an
   assignment hidden inside a comparison operand whose target is
   later sunk, same-file or cross-file, MUST fail.
+- Repair 10 (2026-12-24): container element origins are tracked by
+  exact element path at any depth, same-file and cross-file,
+  including array literals with generic keys, nested arrays and
+  object property chains, and the $GLOBALS element form. Safe
+  sibling fields and a clean element overwrite MUST pass. JS
+  textContent, wp_localize_script and wp_add_inline_script are
+  browser-exposure sinks; var_export, fwrite, fputs, syslog,
+  trigger_error and wp_die are log/screen sinks. access_token,
+  bearer_token, private_key, client_secret, vendor_cost,
+  vendor_key and purchase_price are sensitive sources, and LLM
+  tool naming (send_to_llm, call_llm_tool) is a language-model
+  sink. Each class has bad and safe fixtures through check().
 - Schema, payout, refund, supplier adapter, wallet, ledger,
   checkout, and provisioning changes are high risk and MUST NOT
   auto-merge without the policy-approved label, which is applied
