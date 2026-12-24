@@ -3893,22 +3893,24 @@ def _base_files(base, extra_names):
     import io
     import tarfile
     files = {}
-    try:
-        archive = subprocess.run(
-            ["git", "archive", base, "--", "wp-content/plugins",
-             "wp-content/themes"], capture_output=True, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            for member in tar.getmembers():
-                if not member.isfile() or Path(
-                        member.name).suffix.lower() in _BINARY_SUFFIXES:
-                    continue
-                handle = tar.extractfile(member)
-                if handle is not None:
-                    files[member.name] = handle.read().decode(
-                        "utf-8", errors="strict")
-    except (subprocess.CalledProcessError, tarfile.TarError,
-            UnicodeDecodeError):
-        files = {}
+    for root in ("wp-content/plugins", "wp-content/themes"):
+        try:
+            archive = subprocess.run(
+                ["git", "archive", base, "--", root],
+                capture_output=True, check=True).stdout
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                for member in tar.getmembers():
+                    if not member.isfile() or Path(
+                            member.name).suffix.lower() in \
+                            _BINARY_SUFFIXES:
+                        continue
+                    handle = tar.extractfile(member)
+                    if handle is not None:
+                        files[member.name] = handle.read().decode(
+                            "utf-8", errors="strict")
+        except (subprocess.CalledProcessError, tarfile.TarError,
+                UnicodeDecodeError):
+            continue  # root did not exist at base
     for name in extra_names:
         if name in files or Path(name).suffix.lower() in \
                 _BINARY_SUFFIXES:
