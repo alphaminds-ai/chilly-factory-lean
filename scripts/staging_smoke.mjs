@@ -119,6 +119,9 @@ try {
     const journal = await page.evaluate(() => document.querySelector("[data-ledger-journal-proof]")?.dataset || null);
     if (!journal || journal.balanced !== "1" || journal.replay !== "1" || journal.mismatches !== "4" || journal.unbalanced !== "1" || journal.rollback !== "1" || journal.correction !== "1" || journal.types !== "1" || journal.rejects !== "5" || journal.migration !== "1" || journal.downgrade !== "1" || journal.parallel !== "1" || journal.schema !== "1" || journal.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: ledgerJournalProof ${JSON.stringify(journal)}`);
+    const wallet = await page.evaluate(() => document.querySelector("[data-wallet-service-proof]")?.dataset || null);
+    if (!wallet || wallet.applied !== "6" || wallet.duplicate !== "1" || wallet.mismatch !== "1" || wallet.insufficient !== "1" || wallet.forbidden !== "3" || wallet.invalid !== "5" || wallet.overflow !== "2" || wallet.race !== "1" || wallet.audit !== "6" || wallet.migration !== "1" || wallet.downgrade !== "1" || wallet.balance !== "0" || wallet.held !== "0" || wallet.schema !== "1" || wallet.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: walletServiceProof ${JSON.stringify(wallet)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
