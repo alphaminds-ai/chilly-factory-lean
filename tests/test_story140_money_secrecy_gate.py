@@ -355,6 +355,141 @@ class Story140(unittest.TestCase):
             self.assertTrue(gate.scan_text(
                 "wp-content/plugins/x/rest.php", text), text)
 
+
+    def test_repair10_container_element_origins_any_depth(self):
+        # Array-literal generic key, nested containers and object
+        # chains: the exact element fails, same-file and cross-file,
+        # through check(). Safe sibling fields pass.
+        bad_same = [
+            "<?php $out=array('c'=>$supplier_cost); echo $out['c'];",
+            "<?php $out=array('c'=>$supplier_cost);"
+            " wp_send_json($out['c']);",
+            "<?php $out=array('a'=>array('b'=>$supplier_cost));"
+            " echo $out['a']['b'];",
+            "<?php $out=array('a'=>array('b'=>$supplier_cost));"
+            " wp_send_json($out['a']);",
+            "<?php $out['deep']['x']=$api_key; echo $out['deep']['x'];",
+            "<?php $out['a']['b']['c']=$supplier_cost;"
+            " echo $out['a']['b']['c'];",
+            "<?php $o->a->b=$supplier_cost; echo $o->a->b;",
+            "<?php $o->a->b=$supplier_cost; wp_send_json($o->a);",
+            "<?php $out=array('a'=>(object)array('b'=>$supplier_cost));"
+            " echo $out['a']->b;",
+            "<?php $GLOBALS['x']=$api_key; echo $GLOBALS['x'];",
+            "<?php $GLOBALS['x']=$api_key; echo $x;",
+            "<?php function f(){return array('c'=>$supplier_cost);}"
+            " $out=f(); echo $out['c'];",
+        ]
+        for text in bad_same:
+            files = {"wp-content/plugins/x/rest.php": text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, text); self.assertTrue(hits, text)
+        bad_cross = [
+            ("<?php $out['x']=$supplier_cost;",
+             "<?php echo $out['x'];"),
+            ("<?php $out['a']['b']=$supplier_cost;",
+             "<?php echo $out['a']['b'];"),
+            ("<?php $out=array('a'=>array('b'=>$supplier_cost));",
+             "<?php wp_send_json($out['a']);"),
+            ("<?php $o->a->b=$supplier_cost;",
+             "<?php echo $o->a->b;"),
+            ("<?php $GLOBALS['k']=$api_key;",
+             "<?php echo $GLOBALS['k'];"),
+            ("<?php $v=$supplier_cost;",
+             "<?php wp_localize_script('h','o',array('c'=>$v));"),
+        ]
+        for source, sink in bad_cross:
+            files = {"wp-content/plugins/x/a.php": source,
+                     "wp-content/plugins/x/rest.php": sink}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, (source, sink))
+            self.assertTrue(hits, (source, sink))
+        safe = [
+            "<?php $out=array('c'=>$supplier_cost,'name'=>'n');"
+            " echo $out['name'];",
+            "<?php $out=array('a'=>array('b'=>$supplier_cost,"
+            "'name'=>'n')); echo $out['a']['name'];",
+            "<?php $out['x']=$supplier_cost; $out['x']='redacted';"
+            " wp_send_json($out);",
+            "<?php $out['x']=$retail_price; echo $out['x'];",
+            "<?php function f(){return array('c'=>$supplier_cost,"
+            "'name'=>'x');} $out=f(); echo $out['name'];",
+        ]
+        for text in safe:
+            files = {"wp-content/plugins/x/rest.php": text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+
+    def test_repair10_sinks_and_source_synonyms(self):
+        bad = [
+            ("wp-content/plugins/x/app.js",
+             "el.textContent=plan.supplier_cost;"),
+            ("wp-content/plugins/x/app.js",
+             "el.textContent=`cost ${plan.supplier_cost}`;"),
+            ("wp-content/plugins/x/rest.php",
+             "<?php wp_localize_script('h','o',"
+             "array('c'=>$supplier_cost));"),
+            ("wp-content/plugins/x/rest.php",
+             "<?php wp_localize_script('h','o',$plan);"),
+            ("wp-content/plugins/x/rest.php",
+             "<?php wp_add_inline_script('h','var c='.$supplier_cost);"),
+            ("wp-content/plugins/x/a.php", "<?php var_export($api_key);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php fwrite($fh,$api_key);"),
+            ("wp-content/plugins/x/a.php", "<?php fputs($fh,$api_key);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php syslog(LOG_INFO,$api_key);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php trigger_error($api_key);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php wp_die($activation_code);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php send_to_llm($supplier_cost);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php call_llm_tool($supplier_cost);"),
+        ]
+        for name in ("access_token", "accessToken", "bearer_token",
+                     "private_key", "client_secret", "vendor_cost",
+                     "vendor_key", "purchase_price"):
+            bad.append(("wp-content/plugins/x/rest.php",
+                        f"<?php echo ${name};"))
+            bad.append(("wp-content/plugins/x/a.php",
+                        f"<?php error_log(${name});"))
+        for path, text in bad:
+            files = {path: text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, text); self.assertTrue(hits, text)
+        # Cross-file synonym source to a WordPress browser sink.
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php $v=$vendor_cost;",
+                 "wp-content/plugins/x/rest.php":
+                 "<?php wp_add_inline_script('h','var c='.$v);"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+        safe = [
+            ("wp-content/plugins/x/app.js",
+             "el.textContent=plan.name;"),
+            ("wp-content/plugins/x/rest.php",
+             "<?php wp_localize_script('h','o',"
+             "array('name'=>$plan['name']));"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $s=var_export($api_key,true); echo 'done';"),
+            ("wp-content/plugins/x/a.php",
+             "<?php wp_die('Not allowed.');"),
+            ("wp-content/plugins/x/rest.php",
+             "<?php echo $retail_price;"),
+        ]
+        for path, text in safe:
+            files = {path: text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})

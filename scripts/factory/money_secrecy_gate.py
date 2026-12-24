@@ -59,9 +59,12 @@ def classify(paths, diff_text=""):
 # Identifiers only (variable, array key, property, meta key, constant),
 # never prose: a warning sentence naming ICCID is not a leak.
 _SENSITIVE_NAME = (
-    r"(?:wholesale\w*|supplier[_\-]?(?:cost|price|key|secret|token)"
-    r"|cost[_\-]?price|buy[_\-]?price|raw[_\-]?cost|unit[_\-]?cost"
-    r"|api[_\-]?key|secret[_\-]?key|access[_\-]?code|auth[_\-]?token"
+    r"(?:wholesale\w*|(?:supplier|vendor|provider)[_\-]?"
+    r"(?:cost|price|key|secret|token)"
+    r"|cost[_\-]?price|buy[_\-]?price|purchase[_\-]?price"
+    r"|raw[_\-]?cost|unit[_\-]?cost"
+    r"|api[_\-]?key|secret[_\-]?key|private[_\-]?key|client[_\-]?secret"
+    r"|access[_\-]?(?:code|token)|auth[_\-]?token|bearer[_\-]?token"
     r"|activation[_\-]?(?:code|secret)|lpa(?:[_\-]?code|string)?"
     r"|iccid|qr[_\-]?(?:code|payload)|smdp\w*"
     r"|customer[_\-]?(?:email|phone|name|address)"
@@ -181,11 +184,15 @@ for _n in ("wp_send_json", "wp_send_json_success", "wp_send_json_error",
            "rest_ensure_response", "header", "register_rest_route"):
     _SINK_CALLS[_n] = "public-response"
 for _n in ("error_log", "wc_get_logger", "file_put_contents", "var_dump",
-           "print_r", "wp_mail", "setcookie", "update_option",
-           "set_transient", "wp_remote_post", "wp_remote_get",
-           "wp_remote_request", "curl_exec", "curl_setopt", "eval",
-           "printf", "vprintf"):
-    _SINK_CALLS[_n] = "log" if _n not in ("printf", "vprintf") else "screen"
+           "print_r", "var_export", "fwrite", "fputs", "syslog",
+           "trigger_error", "wp_die", "wp_mail", "setcookie",
+           "update_option", "set_transient", "wp_remote_post",
+           "wp_remote_get", "wp_remote_request", "curl_exec",
+           "curl_setopt", "eval", "printf", "vprintf",
+           "wp_localize_script", "wp_add_inline_script"):
+    _SINK_CALLS[_n] = "screen" if _n in (
+        "printf", "vprintf", "wp_die", "wp_localize_script",
+        "wp_add_inline_script") else "log"
 for _n in ("esc_html", "esc_attr", "esc_textarea", "add_shortcode"):
     _SINK_CALLS[_n] = "screen"
 _SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
@@ -257,13 +264,17 @@ def _is_proven(origins):
     return any(o.startswith("*") for o in origins)
 
 
-def _containerize(origins):
-    return Origins({o if o.endswith(":c") else o + ":c"
+def _containerize(origins, element=False):
+    """Container variant of origins.  ':c' is a whole payload (safe
+    fields pass); ':e' is a container proven to hold a secret in
+    some element (an unknown field access still fails)."""
+    suffix = ":e" if element else ":c"
+    return Origins({o if o.endswith((":c", ":e")) else o + suffix
                     for o in origins}, origins.line)
 
 
 def _scalarize(origins):
-    return Origins({o[:-2] if o.endswith(":c") else o
+    return Origins({o[:-2] if o.endswith((":c", ":e")) else o
                     for o in origins}, origins.line)
 
 
@@ -1319,7 +1330,7 @@ class _Parser:
         while self.at_op("::", "->", "?->"):
             op = self.next()
             name_tok = self.next()
-            node = ("access", op[2], node, None, name_tok[1])
+            node = ("access", op[2], node, None, name_tok[1], op[1])
         args = []
         if self.at_op("("):
             args = self._parse_args()
@@ -1358,7 +1369,7 @@ class _Parser:
                 if not self.at_op("]"):
                     key = self.parse_expr()
                 self.expect_op("]")
-                node = ("access", t[2], node, key, None)
+                node = ("access", t[2], node, key, None, "[")
             elif t[0] == "op" and t[1] in ("->", "?->", "::", ".", "?."):
                 if self.js and t[1] in ("->", "::"):
                     break
@@ -1370,30 +1381,32 @@ class _Parser:
                 if op[1] == "::" and self.peek()[0] == "var":
                     name_tok = self.next()
                     node = ("access", op[2], node, None,
-                            name_tok[1][1:])
+                            name_tok[1][1:], op[1])
                 elif self.peek()[0] == "var":
                     name_node = ("var", self.peek()[2], self.next()[1])
                     node = ("access", op[2], node, name_node,
                             "\0dynamic" if op[1] in ("->", "?->", ".",
-                                                     "?.") else None)
+                                                     "?.") else None,
+                            op[1])
                 elif self.at_op("{"):
                     self.next()
                     key = self.parse_expr()
                     self.expect_op("}")
                     node = ("access", op[2], node, key,
                             "\0dynamic" if op[1] in ("->", "?->", ".",
-                                                     "?.") else None)
+                                                     "?.") else None,
+                            op[1])
                 elif self.at_op("["):
                     self.next()
                     key = self.parse_expr()
                     self.expect_op("]")
-                    node = ("access", op[2], node, key, None)
+                    node = ("access", op[2], node, key, None, op[1])
                 else:
                     name_tok = self.next()
                     name = name_tok[1]
                     if self.js and name == "#" :
                         name = self.next()[1]
-                    node = ("access", op[2], node, None, name)
+                    node = ("access", op[2], node, None, name, op[1])
                 if self.at_op("("):
                     args = self._parse_args()
                     node = ("call", op[2], node, args)
@@ -1405,7 +1418,7 @@ class _Parser:
                 self.next()
                 key = self.parse_expr()
                 self.expect_op("}")
-                node = ("access", t[2], node, key, None)
+                node = ("access", t[2], node, key, None, "[")
             elif t[0] == "str" and self.js:
                 # Tagged template literal.
                 self.next()
@@ -1607,7 +1620,7 @@ class _Parser:
 class _Summary:
     __slots__ = ("params", "returns", "sink_params", "global_assign",
                  "prop_assign", "param_assign", "unconditional",
-                 "sink_props")
+                 "sink_props", "return_paths", "sink_key_params")
 
     def __init__(self, params):
         self.params = params
@@ -1617,7 +1630,9 @@ class _Summary:
         self.prop_assign = {}      # property name -> Origins
         self.param_assign = {}     # by-ref param name -> Origins
         self.unconditional = []    # (line, sink) proven '*' leaks
-        self.sink_props = {}       # property name -> sink class
+        self.sink_props = {}       # property path -> sink class
+        self.return_paths = {}     # element path tuple -> Origins
+        self.sink_key_params = {}  # key-selector param -> sink class
 
     def key(self):
         return (tuple(sorted(self.returns)),
@@ -1626,7 +1641,10 @@ class _Summary:
                       in sorted(self.global_assign.items())),
                 tuple((k, tuple(sorted(v))) for k, v
                       in sorted(self.prop_assign.items())),
-                tuple(sorted(self.sink_props.items())))
+                tuple(sorted(self.sink_props.items())),
+                tuple((k, tuple(sorted(v))) for k, v
+                      in sorted(self.return_paths.items())),
+                tuple(sorted(self.sink_key_params.items())))
 
 
 class _Ctx:
@@ -1638,8 +1656,11 @@ class _Ctx:
         self.summary = summary
         self.top_level = top_level
         self.return_origins = Origins()
-        self.assigned = {}         # top-level var -> Origins (seed)
+        self.return_paths = {}
+        self.assigned = {}         # top-level path -> Origins (seed)
         self.globals_declared = set()
+        self.array_item_origins = {}  # id(array node) -> item origins
+        self.call_paths = {}          # id(call node) -> element paths
 
     def child(self, summary=None, top_level=False):
         ctx = _Ctx(self.analyzer, self.path, self.record,
@@ -1647,6 +1668,8 @@ class _Ctx:
                    top_level)
         ctx.assigned = self.assigned
         ctx.globals_declared = self.globals_declared
+        ctx.array_item_origins = self.array_item_origins
+        ctx.call_paths = self.call_paths
         return ctx
 
     def hit(self, line, sink, origins):
@@ -1657,8 +1680,12 @@ class _Ctx:
             return
         if self.summary is not None:
             for origin in origins:
-                base = origin[:-2] if origin.endswith(":c") else origin
-                if base.startswith("param:"):
+                base = origin[:-2] if origin.endswith((":c", ":e")) \
+                    else origin
+                if base.startswith("keyparam:"):
+                    self.summary.sink_key_params.setdefault(
+                        base[9:], sink)
+                elif base.startswith("param:"):
                     self.summary.sink_params.setdefault(
                         base[6:], sink)
                 elif base.startswith("prop:"):
@@ -1837,9 +1864,11 @@ class _Analyzer:
                    top_level=False)
         if arrow is not None:
             ctx.return_origins = self.eval_expr(arrow, env, ctx)
+            ctx.return_paths = self._expr_paths(arrow, env, ctx)
         else:
             self.eval_stmts(body, env, ctx)
         summary.returns = ctx.return_origins
+        summary.return_paths = ctx.return_paths
         # By-ref params and captures assigned in the body.
         for param in params:
             pname = param["name"]
@@ -1862,6 +1891,7 @@ class _Analyzer:
                 self.seed[name] = _tainted(line)
         for _round in range(6):
             changed = False
+            collected = {}
             for path, (stmts, js, scripts) in self.programs.items():
                 for program, is_js in [(stmts, js)] + \
                         [(s, True) for s in scripts]:
@@ -1869,18 +1899,34 @@ class _Analyzer:
                     ctx = _Ctx(self, path, record=False, top_level=True)
                     self.eval_stmts(program, env, ctx)
                     for name, origins in ctx.assigned.items():
-                        if _is_proven(origins):
-                            old = self.seed.get(name)
-                            merged = origins if old is None \
-                                else old.union(origins)
-                            if old is None or set(merged) != set(old):
-                                self.seed[name] = merged
-                                changed = True
+                        prev = collected.get(name)
+                        collected[name] = origins if prev is None \
+                            else prev.union(origins)
+            for name, origins in collected.items():
+                if name.endswith("\0elemonly"):
+                    if name not in self.seed:
+                        self.seed[name] = Origins(line=1)
+                        changed = True
+                elif _is_proven(origins):
+                    old = self.seed.get(name)
+                    merged = origins if old is None \
+                        else old.union(origins)
+                    if old is None or set(merged) != set(old):
+                        self.seed[name] = merged
+                        changed = True
+                elif "\0" in name and name not in self.seed:
+                    # Clean element path: a safe sibling field of a
+                    # tainted container, proven clean cross-file.
+                    # A proven assignment to the same path in any
+                    # file wins because it is collected above first.
+                    self.seed[name] = Origins(line=origins.line or 1)
+                    changed = True
             if not changed:
                 break
 
     def _seed_env(self):
-        return {name: [origins.copy(), origins.line or 1, None, None]
+        return {name: [origins.copy(), origins.line or 1, None,
+                       True if name.endswith("\0elemonly") else None]
                 for name, origins in self.seed.items()}
 
     # -- scanning --
@@ -1928,13 +1974,26 @@ class _Analyzer:
             if stmt["expr"] is not None:
                 origins = self.eval_expr(stmt["expr"], env, ctx)
                 ctx.return_origins = ctx.return_origins.union(origins)
+                for rel, path_origins in self._expr_paths(
+                        stmt["expr"], env, ctx).items():
+                    prev = ctx.return_paths.get(rel)
+                    ctx.return_paths[rel] = path_origins \
+                        if prev is None else prev.union(path_origins)
                 sink = None
                 for name, pat in PATH_SINKS:
                     if pat.search(ctx.path):
                         sink = name
                         break
                 if sink:
-                    ctx.hit(line, sink, origins)
+                    # Inside a function, returning a container is
+                    # decided at the call site through the summary;
+                    # returning a proven secret scalar in a public
+                    # path is a leak at the definition.
+                    hit_origins = Origins(
+                        {"*"} if "*" in origins else set(),
+                        origins.line) if ctx.summary is not None \
+                        else origins
+                    ctx.hit(line, sink, hit_origins)
         elif kind == "throw":
             origins = self.eval_expr(stmt["expr"], env, ctx)
             ctx.hit(line, "log", origins)
@@ -2086,6 +2145,234 @@ class _Analyzer:
             pass
 
     # -- assignment targets --
+    # -- container element paths --
+    # Env keys for elements are root + "\0" + segment joined by "\0",
+    # at any depth, for array keys and property names alike.  The
+    # same keys flow into the cross-file seed, so an element tainted
+    # in one file fails when sunk in another.
+    def _access_path(self, node, env):
+        """(root, [segment, ...]) for a literal access chain, else
+        None.  Root is a variable name, $this, or Class::$prop."""
+        segments = []
+        cur = node
+        while cur[0] == "access":
+            _k, _l, base, key, prop = cur[:5]
+            if prop is not None:
+                if prop.startswith("\0"):
+                    return None
+                if base[0] == "ident" and not segments \
+                        and len(cur) > 5 and cur[5] == "::":
+                    return (base[2] + "::$" + prop, [])
+                segments.append(prop)
+            elif key is not None:
+                if key[0] in ("str", "num") and key[2] is not None:
+                    segments.append(str(key[2]))
+                elif key[0] == "ident":
+                    # PHP bareword key / JS shorthand name: a field
+                    # name unless a literal value is known.
+                    values = self._literal_values(key, env)
+                    segments.append(values[0] if values
+                                    and len(values) == 1 else key[2])
+                else:
+                    values = self._literal_values(key, env)
+                    if not values or len(values) != 1:
+                        return None
+                    segments.append(values[0])
+            else:
+                return None
+            cur = base
+        if cur[0] in ("var", "ident"):
+            return (cur[2], list(reversed(segments)))
+        return None
+
+    @staticmethod
+    def _path_key(root, segments):
+        return root + "".join("\0" + str(seg) for seg in segments)
+
+    def _record_assigned(self, ctx, key, origins):
+        root = key.split("\0", 1)[0]
+        if ctx.top_level or root in ctx.globals_declared \
+                or root == "$GLOBALS":
+            prev = ctx.assigned.get(key)
+            ctx.assigned[key] = origins if prev is None \
+                else prev.union(origins)
+
+    def _clear_subtree(self, env, path_key):
+        prefix = path_key + "\0"
+        for key in [k for k in env if k.startswith(prefix)]:
+            del env[key]
+
+    def _set_path(self, env, ctx, root, segments, origins, line,
+                  compound=False):
+        """Assign origins at root[segments...], tainting every
+        ancestor as an element-secret container and recording the
+        exact element path for same-file and cross-file reads."""
+        path_key = self._path_key(root, segments)
+        if not compound:
+            self._clear_subtree(env, path_key)
+        old = env.get(path_key)
+        new_origins = origins.union(old[0]) if compound and old \
+            else origins
+        env[path_key] = [new_origins.copy(), line, None,
+                         old[3] if old else None]
+        self._record_assigned(ctx, path_key, new_origins)
+        # Ancestors, root first.
+        for i in range(len(segments)):
+            ancestor = self._path_key(root, segments[:i])
+            if origins:
+                a_old = env.get(ancestor)
+                merged = _containerize(origins, element=True).union(
+                    a_old[0]) if a_old else _containerize(
+                        origins, element=True)
+                env[ancestor] = [merged.copy(),
+                                 a_old[1] if a_old else line,
+                                 a_old[2] if a_old else None,
+                                 a_old[3] if a_old else None]
+                self._record_assigned(ctx, ancestor, merged)
+                if i == 0 and a_old is None:
+                    env[root + "\0elemonly"] = [Origins(), line, None,
+                                                True]
+                    self._record_assigned(ctx, root + "\0elemonly",
+                                          Origins())
+        if not origins:
+            # Clean overwrite of the last tainted element clears the
+            # element-secret container taint (minor false positive
+            # in repair 9).  Whole-payload ':c' taint remains.
+            prefix = root + "\0"
+            still = any(
+                any(not o.endswith((":c", ":e")) for o in entry[0])
+                and not key.endswith(
+                    ("\0keys", "\0values", "\0elemonly"))
+                for key, entry in env.items()
+                if key.startswith(prefix))
+            if not still:
+                for i in range(len(segments)):
+                    ancestor = self._path_key(root, segments[:i])
+                    if ancestor in env:
+                        env[ancestor][0] = Origins(
+                            {o for o in env[ancestor][0]
+                             if not o.endswith(":e")},
+                            env[ancestor][0].line)
+        # $GLOBALS['x'] is $x.
+        if root == "$GLOBALS" and segments:
+            var_name = "$" + segments[0]
+            if len(segments) == 1:
+                env[var_name] = [new_origins.copy(), line, None, None]
+                self._record_assigned(ctx, var_name, new_origins)
+                if ctx.summary is not None:
+                    ctx.summary.global_assign[var_name] = new_origins
+            if ctx.summary is not None:
+                ctx.summary.global_assign[path_key] = new_origins
+        if root in ctx.globals_declared and ctx.summary is not None:
+            ctx.summary.global_assign[path_key] = new_origins
+        # $this property paths, for cross-method reads.
+        if root == "$this" and segments:
+            for i in range(1, len(segments) + 1):
+                prop_path = "\0".join(segments[:i])
+                path_origins = origins if i == len(segments) \
+                    else _containerize(origins, element=True)
+                if path_origins and _is_proven(path_origins):
+                    old_p = self.prop_taint.get(prop_path)
+                    self.prop_taint[prop_path] = path_origins.copy() \
+                        if old_p is None else old_p.union(path_origins)
+                if path_origins and ctx.summary is not None:
+                    prev = ctx.summary.prop_assign.get(prop_path)
+                    ctx.summary.prop_assign[prop_path] = path_origins \
+                        if prev is None else prev.union(path_origins)
+        return new_origins
+
+    def _set_structure(self, env, ctx, root, segments, rhs_node, line):
+        """Record element paths carried by an assigned value: array
+        literal structure, a copied container subtree, or a known
+        function return shape."""
+        if rhs_node is None:
+            return
+        if rhs_node[0] in ("array", "object"):
+            items = ctx.array_item_origins.get(id(rhs_node))
+            if items is None:
+                return
+            for idx, (key_literal, value_origins, value_node) \
+                    in enumerate(items):
+                segment = key_literal if key_literal is not None \
+                    else str(idx)
+                child = segments + [segment]
+                self._set_path(env, ctx, root, child, value_origins,
+                               line)
+                self._set_structure(env, ctx, root, child, value_node,
+                                    line)
+            return
+        if rhs_node[0] == "call":
+            paths = ctx.call_paths.get(id(rhs_node))
+            if paths:
+                for rel, path_origins in paths.items():
+                    self._set_path(env, ctx, root,
+                                   segments + list(rel), path_origins,
+                                   line)
+            return
+        if rhs_node[0] in ("var", "ident", "access"):
+            source = self._access_path(rhs_node, env)
+            if source is None:
+                return
+            source_key = self._path_key(*source)
+            target_key = self._path_key(root, segments)
+            prefix = source_key + "\0"
+            for key in list(env):
+                if key.startswith(prefix) and not key.endswith(
+                        "\0elemonly"):
+                    suffix = key[len(prefix):]
+                    entry = env[key]
+                    env[target_key + "\0" + suffix] = [
+                        entry[0].copy(), entry[1], entry[2], entry[3]]
+                    self._record_assigned(
+                        ctx, target_key + "\0" + suffix, entry[0])
+            return
+        if rhs_node[0] == "ternary":
+            for branch in rhs_node[3:]:
+                if branch is not None:
+                    self._set_structure(env, ctx, root, segments,
+                                        branch, line)
+
+    def _expr_paths(self, node, env, ctx):
+        """Element paths carried by a returned expression, relative
+        to the return value: {segment tuple: Origins}."""
+        paths = {}
+        if node is None:
+            return paths
+        if node[0] in ("array", "object"):
+            items = ctx.array_item_origins.get(id(node)) or []
+            for idx, (key_literal, value_origins, value_node) \
+                    in enumerate(items):
+                segment = key_literal if key_literal is not None \
+                    else str(idx)
+                paths[(segment,)] = value_origins
+                for rel, sub in self._expr_paths(value_node, env,
+                                                 ctx).items():
+                    paths[(segment,) + rel] = sub
+            return paths
+        if node[0] == "call":
+            return dict(ctx.call_paths.get(id(node)) or {})
+        if node[0] in ("var", "ident", "access"):
+            source = self._access_path(node, env)
+            if source is None:
+                return paths
+            source_key = self._path_key(*source)
+            prefix = source_key + "\0"
+            for key, entry in env.items():
+                if key.startswith(prefix) and not key.endswith(
+                        ("\0keys", "\0values", "\0elemonly")):
+                    rel = tuple(key[len(prefix):].split("\0"))
+                    paths[rel] = entry[0].copy()
+            return paths
+        if node[0] == "ternary":
+            for branch in node[3:]:
+                if branch is not None:
+                    for rel, sub in self._expr_paths(branch, env,
+                                                     ctx).items():
+                        prev = paths.get(rel)
+                        paths[rel] = sub if prev is None \
+                            else prev.union(sub)
+        return paths
+
     def _assign_target(self, target, origins, rhs_node, env, ctx, line,
                        compound=False):
         kind = target[0]
@@ -2105,7 +2392,11 @@ class _Analyzer:
             summary, literal = None, None
             if rhs_node is not None:
                 summary, literal = self._value_meta(rhs_node, env, ctx)
+            if not compound:
+                self._clear_subtree(env, name)
             env[name] = [new_origins.copy(), line, summary, literal]
+            if not compound:
+                self._set_structure(env, ctx, name, [], rhs_node, line)
             if rhs_node is not None and rhs_node[0] in ("array",
                                                        "object"):
                 for suffix, index in (("\0keys", 0), ("\0values", 1)):
@@ -2140,62 +2431,55 @@ class _Analyzer:
                 if alias != name:
                     env[alias] = [new_origins.copy(), line, summary,
                                   literal]
+                    if not compound:
+                        self._clear_subtree(env, alias)
+                        self._set_structure(env, ctx, alias, [],
+                                            rhs_node, line)
             return new_origins
         if kind == "access":
-            _k, _l, base, key, prop = target
+            _k, _l, base, key, prop = target[:5]
             if key is not None:
                 self.eval_expr(key, env, ctx)
-            if prop == "innerHTML":
-                ctx.hit(line, "log", origins)
-            # Taint the container / property.
-            root = base
-            while root[0] == "access":
-                root = root[2]
-            if root[0] in ("var", "ident"):
-                name = root[2]
-                # Element-level taint for a literal key/property on
-                # the immediate container, container taint for a
-                # bare dump of the root.
-                field = prop if prop and not prop.startswith("\0") \
-                    else key[2] if key is not None and key[0] in (
-                        "str", "ident", "num") else None
-                if field is not None and base[0] in ("var", "ident"):
-                    env[base[2] + "\0" + str(field)] = [
-                        origins.copy(), line, None, None]
-                if origins:
-                    old = env.get(name)
-                    merged = _containerize(origins).union(old[0]) \
-                        if old else _containerize(origins)
-                    env[name] = [merged.copy(),
-                                 old[1] if old else line,
-                                 old[2] if old else None,
-                                 old[3] if old else None]
-                    if ctx.top_level or name in ctx.globals_declared:
-                        prev = ctx.assigned.get(name)
-                        ctx.assigned[name] = merged if prev is None \
-                            else prev.union(merged)
-            elif root[0] == "ident":
-                pass
-            if prop and base[0] == "var" and base[2] == "$this":
-                if origins and _is_proven(origins):
-                    old = self.prop_taint.get(prop)
-                    self.prop_taint[prop] = _tainted(line) if old is None \
-                        else old.union(_tainted(line))
-                if origins and ctx.summary is not None:
-                    prev = ctx.summary.prop_assign.get(prop)
-                    ctx.summary.prop_assign[prop] = origins \
+            if prop in ("innerHTML", "textContent", "innerText",
+                        "outerHTML"):
+                ctx.hit(line, "screen", origins)
+            path = self._access_path(target, env)
+            if path is not None:
+                root, segments = path
+                self._set_path(env, ctx, root, segments, origins, line,
+                               compound)
+                if not compound:
+                    self._set_structure(env, ctx, root, segments,
+                                        rhs_node, line)
+                for alias in list(env.get(
+                        "\0alias:" + root,
+                        [None, None, None, None])[3] or []):
+                    if alias != root:
+                        self._set_path(env, ctx, alias, segments,
+                                       origins, line, compound)
+                        if not compound:
+                            self._set_structure(env, ctx, alias,
+                                                segments, rhs_node, line)
+                return origins
+            # Dynamic segment: the root container holds the secret in
+            # an unknown element.
+            root_node = base
+            while root_node[0] == "access":
+                root_node = root_node[2]
+            if root_node[0] in ("var", "ident") and origins:
+                name = root_node[2]
+                old = env.get(name)
+                merged = _containerize(origins, element=True).union(
+                    old[0]) if old else _containerize(origins,
+                                                      element=True)
+                env[name] = [merged.copy(), old[1] if old else line,
+                             old[2] if old else None,
+                             old[3] if old else None]
+                self._record_assigned(ctx, name, merged)
+                if name == "$this" and ctx.summary is not None:
+                    prev = ctx.summary.prop_assign.get("\0dynamic")
+                    ctx.summary.prop_assign["\0dynamic"] = origins \
                         if prev is None else prev.union(origins)
-            if prop and base[0] == "ident":
-                # Static property Foo::$x / Foo.x
-                key_name = base[2] + "::$" + prop
-                if origins:
-                    old = env.get(key_name)
-                    merged = origins.union(old[0]) if old else origins
-                    env[key_name] = [merged.copy(), line, None, None]
-                    if ctx.top_level:
-                        prev = ctx.assigned.get(key_name)
-                        ctx.assigned[key_name] = merged if prev is None \
-                            else prev.union(merged)
             return origins
         if kind in ("array", "object"):
             items = target[2]
@@ -2369,6 +2653,7 @@ class _Analyzer:
             return origins
         if kind in ("array", "object"):
             origins = Origins()
+            item_origins = []
             for key_node, value_node in node[2]:
                 value_origins = Origins()
                 if value_node is not None:
@@ -2390,7 +2675,17 @@ class _Analyzer:
                         ctx.hit(line, "language-model-tool",
                                 value_origins)
                 origins = origins.union(value_origins)
-            return _containerize(origins)
+                element_origins = value_origins
+                if key_literal is not None and (
+                        _literal_sensitive(key_literal, broad=True)
+                        or _is_sensitive_name(key_literal)):
+                    # A sensitive field name taints that element.
+                    element_origins = element_origins.union(
+                        _tainted(line))
+                item_origins.append((key_literal, element_origins,
+                                     value_node))
+            ctx.array_item_origins[id(node)] = item_origins
+            return _containerize(origins, element=True)
         if kind == "access":
             return self._eval_access(node, env, ctx)
         if kind == "call":
@@ -2507,77 +2802,70 @@ class _Analyzer:
         return self._eval_children(node, env, ctx)
 
     def _eval_access(self, node, env, ctx):
-        _k, line, base, key, prop = node
-        # Property / static / member access.
-        if prop is not None:
-            if prop == "\0dynamic":
-                self.eval_expr(key, env, ctx)
-                values = self._literal_values(key, env)
-                if values is not None and values and all(
-                        not _literal_sensitive(v, broad=True)
-                        and v not in ("email", "phone")
-                        for v in values):
-                    return self._safe_field_origins(base, values[0],
-                                                    env, ctx)
+        _k, line, base, key, prop = node[:5]
+        if prop == "class":
+            return Origins()
+        # Literal chain at any depth: exact element path first.
+        path = self._access_path(node, env)
+        if path is not None:
+            root, segments = path
+            if any(_is_sensitive_name(seg) or seg in ("email", "phone")
+                   for seg in segments) or (
+                    segments and segments[-1] in (
+                        "name", "display_name", "first_name",
+                        "last_name", "full_name")
+                    and re.search(r"customer|user|member",
+                                  _bare(root), re.I)):
                 self._eval_base_for_side_effects(base, env, ctx)
                 return _tainted(line)
-            if prop == "class":
-                return Origins()
-            if _is_sensitive_name(prop) or prop in ("email", "phone") \
-                    or (prop in ("name", "display_name", "first_name",
-                                 "last_name", "full_name")
-                        and base[0] in ("var", "ident")
-                        and re.search(r"customer|user|member",
-                                      _bare(base[2]), re.I)):
-                if base[0] in ("var", "ident", "access", "call"):
-                    self._eval_base_for_side_effects(base, env, ctx)
-                return _tainted(line)
-            if base[0] == "var" and base[2] == "$this":
-                origins = Origins({"prop:" + prop}, line)
-                proven = self.prop_taint.get(prop)
-                if proven and _is_proven(proven):
-                    origins = origins.union(_tainted(line))
-                if ctx.summary is not None:
-                    prev = ctx.summary.prop_assign.get(prop)
-                    if prev:
-                        origins = origins.union(prev)
+            if root == "$this":
+                return self._this_path_origins(segments, env, ctx, line)
+            path_key = self._path_key(root, segments)
+            entry = env.get(path_key)
+            if entry is not None:
+                origins = entry[0].copy()
+                if root == "$GLOBALS" and len(segments) == 1:
+                    var_entry = env.get("$" + segments[0])
+                    if var_entry:
+                        origins = origins.union(var_entry[0])
                 return origins
-            if base[0] == "ident":
-                # Static property / class constant.
-                entry = env.get(base[2] + "::$" + prop)
-                if entry:
+            if root == "$GLOBALS" and len(segments) == 1:
+                var_entry = env.get("$" + segments[0])
+                origins = var_entry[0].copy() if var_entry else Origins()
+                if _is_sensitive_name(segments[0]) \
+                        or _is_whole_name(segments[0]):
+                    origins = origins.union(_tainted(line))
+                return origins
+            if not segments:
+                # Static property / class constant root.
+                if "::" in root and _is_sensitive_name(
+                        root.rsplit("::", 1)[-1].lstrip("$")):
+                    return _tainted(line)
+                entry = env.get(root)
+                if entry is not None:
                     return entry[0].copy()
-                seed_entry = self.seed.get(base[2] + "::$" + prop)
-                if seed_entry:
-                    return seed_entry.copy()
-                return Origins()
-            return self._safe_field_origins(base, prop, env, ctx)
-        # Array / dynamic access.  A dynamic property name can select
-        # a secret field of any object.
-        if prop is None and key is not None and base[0] == "access":
-            pass
-        key_origins = Origins()
-        key_literal = None
-        if key is not None:
-            if key[0] == "str":
-                key_literal = key[2]
-            elif key[0] == "ident":
-                key_literal = key[2]
-            else:
-                key_origins = self.eval_expr(key, env, ctx)
-        if key_literal is not None and _literal_sensitive(
-                key_literal, broad=True):
+                seed_entry = self.seed.get(root)
+                return seed_entry.copy() if seed_entry else Origins()
+            return self._safe_field_origins(base, segments[-1], env, ctx)
+        # Dynamic property: ->$var / ->{expr} can select a secret field.
+        if prop == "\0dynamic":
+            self.eval_expr(key, env, ctx)
+            values = self._literal_values(key, env)
+            if values is not None and values and all(
+                    not _literal_sensitive(v, broad=True)
+                    and v not in ("email", "phone") for v in values):
+                return self._safe_field_origins(base, values[0], env,
+                                                ctx)
             self._eval_base_for_side_effects(base, env, ctx)
             return _tainted(line)
-        if base[0] == "var" and base[2] == "$GLOBALS" \
-                and key_literal is not None:
-            seed_entry = self.seed.get("$" + key_literal)
-            origins = seed_entry.copy() if seed_entry else Origins()
-            if _is_sensitive_name(key_literal) \
-                    or _is_whole_name(key_literal):
-                origins = origins.union(_tainted(line))
-            return origins
-        if key is not None and key_literal is None:
+        if prop is not None:
+            if _is_sensitive_name(prop) or prop in ("email", "phone"):
+                self._eval_base_for_side_effects(base, env, ctx)
+                return _tainted(line)
+            return self._safe_field_origins(base, prop, env, ctx)
+        # Array access with a non-literal key.
+        if key is not None:
+            self.eval_expr(key, env, ctx)
             values = self._literal_values(key, env)
             if values is not None and values:
                 if any(_literal_sensitive(v, broad=True)
@@ -2588,16 +2876,43 @@ class _Analyzer:
             # Dynamic key into a whole payload / tainted container
             # can select the secret field.
             base_origins = self._container_origins(base, env, ctx)
-            if base[0] in ("var", "ident") and (
-                    _is_whole_name(base[2])
-                    or _is_sensitive_name(base[2])
-                    or base[2] in _SUPERGLOBALS):
+            root_node = base
+            while root_node[0] == "access":
+                root_node = root_node[2]
+            if root_node[0] in ("var", "ident") and (
+                    _is_whole_name(root_node[2])
+                    or _is_sensitive_name(root_node[2])
+                    or root_node[2] in _SUPERGLOBALS):
                 return _scalarize(base_origins).union(_tainted(line))
             return _scalarize(base_origins)
-        if key_literal is not None:
-            return self._safe_field_origins(base, str(key_literal),
-                                            env, ctx)
         return self._container_origins(base, env, ctx)
+
+    def _this_path_origins(self, segments, env, ctx, line):
+        prop_path = "\0".join(segments)
+        origins = Origins({"prop:" + prop_path}, line)
+        entry = env.get(self._path_key("$this", segments))
+        if entry is not None:
+            origins = origins.union(entry[0])
+        for i in range(1, len(segments) + 1):
+            prefix = "\0".join(segments[:i])
+            proven = self.prop_taint.get(prefix)
+            if proven and _is_proven(proven):
+                origins = origins.union(
+                    proven if i == len(segments)
+                    else _scalarize(proven))
+            if ctx.summary is not None:
+                assigned = ctx.summary.prop_assign.get(prefix)
+                if assigned:
+                    origins = origins.union(
+                        assigned if i == len(segments)
+                        else _scalarize(assigned)
+                        if any(o.endswith(":e") for o in assigned)
+                        else Origins())
+            if ctx.summary is not None:
+                dynamic = ctx.summary.prop_assign.get("\0dynamic")
+                if dynamic:
+                    origins = origins.union(_scalarize(dynamic))
+        return origins
 
     def _eval_base_for_side_effects(self, base, env, ctx):
         if base[0] in ("call", "assign", "ternary", "binary"):
@@ -2627,35 +2942,72 @@ class _Analyzer:
 
     def _safe_field_origins(self, base, field, env, ctx):
         """A safe-named field of a payload/container/parameter is
-        clean unless that exact element was assigned a secret, or
-        the base itself is a proven secret scalar."""
-        if base[0] in ("var", "ident"):
-            element = env.get(base[2] + "\0" + str(field))
+        clean unless that exact element was assigned a secret, the
+        container is proven to hold a secret in some element
+        (':e' origin), or the base is a proven secret scalar."""
+        # Array/object literal base: read the named element directly.
+        if base[0] in ("array", "object"):
+            self.eval_expr(base, env, ctx)
+            items = ctx.array_item_origins.get(id(base)) or []
+            for idx, (key_literal, value_origins, _value_node) \
+                    in enumerate(items):
+                segment = key_literal if key_literal is not None \
+                    else str(idx)
+                if segment == str(field):
+                    return value_origins.copy()
+            return Origins()
+        # Exact element path at any depth.
+        base_path = self._access_path(base, env) \
+            if base[0] in ("var", "ident", "access") else None
+        if base_path is not None:
+            root, segments = base_path
+            if root == "$this":
+                return self._this_path_origins(segments + [str(field)],
+                                               env, ctx, base[1])
+            element = env.get(self._path_key(root,
+                                             segments + [str(field)]))
             if element is not None:
                 return element[0].copy()
         origins = self._container_origins(base, env, ctx)
-        return Origins({o for o in origins if o == "*"}, origins.line)
+        kept = set()
+        for origin in origins:
+            if origin == "*":
+                kept.add("*")
+            elif origin.endswith(":e"):
+                kept.add(origin[:-2])  # unknown field may hold it
+        return Origins(kept, origins.line)
 
     def _map_origins(self, origins, arg_by_param, line):
         mapped = Origins(line=origins.line or line)
         for origin in origins:
-            container = origin.endswith(":c")
+            container = origin.endswith((":c", ":e"))
             base = origin[:-2] if container else origin
             if base == "*":
-                mapped = mapped.union(_tainted(line, container))
+                mapped = mapped.union(
+                    Origins({origin}, line) if container
+                    else _tainted(line))
+            elif base.startswith("keyparam:"):
+                key_origins = arg_by_param.get("key:" + base[9:])
+                mapped = mapped.union(
+                    key_origins if key_origins is not None
+                    else _tainted(line))
             elif base.startswith("param:"):
                 arg_origins = arg_by_param.get(base[6:])
                 if arg_origins:
                     mapped = mapped.union(
-                        _containerize(arg_origins) if container
-                        else arg_origins)
+                        _containerize(arg_origins,
+                                      element=origin.endswith(":e"))
+                        if container else arg_origins)
             elif base.startswith("prop:"):
                 prop_origins = self.prop_taint.get(base[5:])
                 if prop_origins and _is_proven(prop_origins):
-                    mapped = mapped.union(_tainted(line, container))
+                    mapped = mapped.union(
+                        Origins({origin}, line) if container
+                        else _tainted(line))
         return mapped
 
-    def _apply_summary(self, summary, args, arg_origins, env, ctx, line):
+    def _apply_summary(self, summary, args, arg_origins, env, ctx, line,
+                       node=None):
         """args: [(name, node, spread)]; arg_origins parallel list."""
         arg_by_param = {}
         positional = [(node, origins) for (name, node, _s), origins
@@ -2666,6 +3018,27 @@ class _Analyzer:
             pname = param["name"]
             if not isinstance(pname, str):
                 continue
+            arg_node = None
+            for (arg_name, node_arg, _s), _o in zip(args, arg_origins):
+                if arg_name == pname:
+                    arg_node = node_arg
+            if arg_node is None and idx < len(positional):
+                arg_node = positional[idx][0]
+            literal_values = self._literal_values(arg_node, env) \
+                if arg_node is not None else None
+            sensitive_literal = bool(literal_values) and any(
+                _literal_sensitive(v, broad=True)
+                for v in literal_values)
+            if sensitive_literal:
+                arg_by_param["key:" + pname] = _tainted(line)
+            elif literal_values:
+                arg_by_param["key:" + pname] = Origins()
+            elif idx < len(positional) and positional[idx][1]:
+                arg_by_param["key:" + pname] = positional[idx][1]
+            elif pname in named and named[pname]:
+                arg_by_param["key:" + pname] = named[pname]
+            else:
+                arg_by_param["key:" + pname] = _tainted(line)
             if pname in named:
                 arg_by_param[pname] = named[pname]
             elif param.get("variadic"):
@@ -2679,6 +3052,10 @@ class _Analyzer:
                 arg_by_param[pname] = Origins()
         for pname, sink in summary.sink_params.items():
             origins = arg_by_param.get(pname, Origins())
+            if origins:
+                ctx.hit(line, sink, origins)
+        for pname, sink in summary.sink_key_params.items():
+            origins = arg_by_param.get("key:" + pname, Origins())
             if origins:
                 ctx.hit(line, sink, origins)
         for prop, sink in summary.sink_props.items():
@@ -2716,6 +3093,17 @@ class _Analyzer:
                     prev = ctx.assigned.get(target_name)
                     ctx.assigned[target_name] = mapped if prev is None \
                         else prev.union(mapped)
+        if node is not None and summary.return_paths:
+            mapped_paths = {}
+            for rel, path_origins in summary.return_paths.items():
+                mapped_paths[rel] = self._map_origins(
+                    path_origins, arg_by_param, line)
+            existing = ctx.call_paths.get(id(node)) or {}
+            for rel, path_origins in mapped_paths.items():
+                prev = existing.get(rel)
+                existing[rel] = path_origins if prev is None \
+                    else prev.union(path_origins)
+            ctx.call_paths[id(node)] = existing
         return self._map_origins(summary.returns, arg_by_param, line)
 
     def _eval_call(self, node, env, ctx):
@@ -2763,13 +3151,19 @@ class _Analyzer:
                 chain_names.append(walk[4].lower())
             walk = walk[2]
         if any(any(word in name for word in
-                   ("openai", "anthropic", "gemini", "completions"))
+                   ("openai", "anthropic", "gemini", "completions",
+                    "llm", "chat_completion"))
                for name in chain_names):
             sink = "language-model-tool"
         if func_name == "json_encode" and args and args[0][1] is not None \
                 and args[0][1][0] in ("var", "ident", "access", "array",
                                       "object", "call"):
             sink = "public-response"
+        if sink and func_name in ("var_export", "print_r") \
+                and len(args) >= 2 and args[1][1] is not None \
+                and args[1][1][0] == "ident" \
+                and args[1][1][2].lower() == "true":
+            sink = None  # returning form; taint flows to the result
         if sink:
             ctx.hit(line, sink, all_arg_origins)
 
@@ -2781,6 +3175,14 @@ class _Analyzer:
             return Origins()
         if func_name in ("exit", "die"):
             ctx.hit(line, "log", all_arg_origins)
+            return Origins()
+        if sink and func_name not in (
+                "esc_html", "esc_attr", "esc_textarea", "json_encode",
+                "print_r", "var_export"):
+            # A sink call's return value (response, boolean, count)
+            # does not carry the secret that was sent to the sink.
+            return Origins()
+        if method_name in _SINK_METHODS:
             return Origins()
 
         # Keyed meta / option getters.
@@ -2795,6 +3197,13 @@ class _Analyzer:
                        for v in values):
                     return _tainted(line)
                 return Origins()
+            key_origins = self.eval_expr(key_node, env, ctx) \
+                if key_node is not None else Origins()
+            param_origins = Origins(
+                {"keyparam:" + o[6:] for o in key_origins
+                 if o.startswith("param:")}, line)
+            if param_origins:
+                return param_origins
             return _tainted(line)  # dynamic key can select the secret
 
         if func_name in ("constant", "getenv"):
@@ -2849,13 +3258,15 @@ class _Analyzer:
         # Known user function summary.
         if func_name and func_name in self.functions:
             return self._apply_summary(self.functions[func_name], args,
-                                       arg_origins, env, ctx, line)
+                                       arg_origins, env, ctx, line,
+                                       node=node)
         # Known method summary (any class; conservative by name).
         if method_name and method_name in self.methods:
             origins = Origins()
             for summary in self.methods[method_name]:
                 origins = origins.union(self._apply_summary(
-                    summary, args, arg_origins, env, ctx, line))
+                    summary, args, arg_origins, env, ctx, line,
+                    node=node))
             if method_name in _SAFE_METHODS:
                 return Origins()
             return origins.union(all_arg_origins) \
@@ -2868,7 +3279,7 @@ class _Analyzer:
                 meta = entry[2]
                 if isinstance(meta, _Summary):
                     return self._apply_summary(meta, args, arg_origins,
-                                               env, ctx, line)
+                                               env, ctx, line, node=node)
                 if isinstance(meta, tuple) and meta[0] == "func":
                     return self._call_named(meta[1], args, arg_origins,
                                             env, ctx, line)
@@ -2884,7 +3295,7 @@ class _Analyzer:
         if func[0] == "closure":
             summary = self.closure_summary(ctx.path, func, env)
             return self._apply_summary(summary, args, arg_origins, env,
-                                       ctx, line)
+                                       ctx, line, node=node)
         if func[0] == "access":
             # Method / static call without a known summary.
             if method_name in _SAFE_METHODS:
