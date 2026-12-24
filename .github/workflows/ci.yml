@@ -47,7 +47,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS"
+        run: python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --changed-dependents --labels "$PR_LABELS"
       - name: Money secrecy gate on main push (Story 140)
         if: github.event_name == 'push'
         env:
@@ -55,7 +55,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "::error::no base sha, unknown is not PASS"; exit 1;; esac
-          python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --secrecy-only
+          python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --changed-dependents --secrecy-only
       - name: Secret scan (gitleaks binary pinned; action needs org license)
         run: |
           V=8.30.1

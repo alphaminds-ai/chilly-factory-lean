@@ -28,8 +28,18 @@ from pathlib import Path
 HIGH_RISK_WORDS = (
     "schema", "migration", "payout", "refund", "supplier", "wallet",
     "ledger", "checkout", "provisioning", "payment", "pricing",
-    "credential", "secret", "activation",
+    "credential", "secret", "activation", "billing", "money",
+    "balance", "topup", "top-up", "invoice", "coupon", "api-keys",
+    "api_keys", "transactions", "credits",
 )
+# Whole path segments (so author.php is not auth, prices.php is price).
+HIGH_RISK_SEGMENTS = {
+    "billing", "money", "balance", "credit", "credits", "topup",
+    "invoice", "invoices", "coupon", "coupons", "price", "prices",
+    "rate", "rates", "auth", "order", "orders", "transaction",
+    "transactions", "charge", "charges", "debit", "payout", "refund",
+    "wallet", "ledger", "payment", "payments", "checkout",
+}
 HIGH_RISK_PATHS = (".github/workflows/", "scripts/factory/", "policy/",
                    "AGENTS.md")
 # Content that makes any file high risk even if its path looks tame.
@@ -37,6 +47,9 @@ HIGH_RISK_CONTENT = re.compile(
     r"CREATE\s+TABLE|ALTER\s+TABLE|dbDelta|register_rest_route|wp_ajax_"
     r"|->\s*(charges|payouts|refunds)\b|\bprovision\w*\s*\("
     r"|\b(wallet|ledger|refund|payout|pay_out|process_refund|supplier|provision)\w*\s*\("
+    r"|\b\w*(?:debit|credit|charge|refund|payout|pay_out|top_?up|invoice"
+    r"|billing|balance|wallet|ledger|payment|checkout|provision|supplier"
+    r"|api_?key|auth)\w*\s*\("
     r"|update_(user|post)_meta\s*\([^)]*"
     r"(balance|wallet|ledger|supplier|cost)", re.I)
 
@@ -48,7 +61,8 @@ def classify(paths, diff_text=""):
         low = p.lower()
         if any(p == h or p.startswith(h) for h in HIGH_RISK_PATHS):
             reasons.append(f"high-path:{p}")
-        elif any(w in low for w in HIGH_RISK_WORDS):
+        elif any(w in low for w in HIGH_RISK_WORDS) or (
+                set(re.split(r"[^a-z0-9]+", low)) & HIGH_RISK_SEGMENTS):
             reasons.append(f"high-path-word:{p}")
     if diff_text and HIGH_RISK_CONTENT.search(diff_text):
         reasons.append("high-content")
@@ -69,7 +83,14 @@ _SENSITIVE_NAME = (
     r"|iccid|qr[_\-]?(?:code|payload)|smdp\w*"
     r"|customer[_\-]?(?:email|phone|name|address)"
     r"|user[_\-]?(?:email|phone)|billing[_\-]?(?:email|phone|address)"
-    r"|passport\w*|date[_\-]?of[_\-]?birth|personal[_\-]?data)"
+    r"|passport\w*|date[_\-]?of[_\-]?birth|personal[_\-]?data"
+    r"|secret|token|password|credential\w*|margin|activation[_\-]?link"
+    r"|(?:supplier|vendor|provider|partner|reseller|net|trade|buy|unit)"
+    r"[_\-]?(?:cost|price|rate|margin)|webhook[_\-]?secret|api[_\-]?secret"
+    r"|refresh[_\-]?token|session[_\-]?token|auth[_\-]?key|signing[_\-]?key"
+    r"|encryption[_\-]?key|esim[_\-]?code|full[_\-]?name|card[_\-]?number"
+    r"|bank[_\-]?account|national[_\-]?id|email|phone|address"
+    r"|(?:^|[_\-])(?:eid|imsi|msisdn|dob|iban)(?:$|[_\-]))"
 )
 SENSITIVE_IDENT = re.compile(
     r"(?:\$" + _SENSITIVE_NAME + r"\b"
@@ -167,8 +188,10 @@ _CONST_SENSITIVE = re.compile(
     r"(?:ESIMACCESS|SUPPLIER|PROVIDER)_\w*(?:KEY|SECRET|TOKEN)", re.I)
 _SUPERGLOBALS = {"$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_FILES",
                  "$_SERVER", "$_SESSION", "$_ENV", "$GLOBALS"}
+# Numeric conversion is NOT safe: intval($supplier_cost) still
+# discloses the cost.  Only boolean/hash/redaction/count forms are.
 _SAFE_CALLS = {"hash", "hash_hmac", "wp_hash", "redact", "mask", "count",
-               "strlen", "boolval", "intval", "absint", "empty", "isset",
+               "strlen", "boolval", "empty", "isset",
                "get_the_title", "get_the_id"}
 _SAFE_METHODS = {"get_id", "get_name", "get_title", "get_price",
                  "get_regular_price", "get_sale_price", "get_total",
@@ -185,19 +208,39 @@ for _n in ("wp_send_json", "wp_send_json_success", "wp_send_json_error",
     _SINK_CALLS[_n] = "public-response"
 for _n in ("error_log", "wc_get_logger", "file_put_contents", "var_dump",
            "print_r", "var_export", "fwrite", "fputs", "syslog",
-           "trigger_error", "wp_die", "wp_mail", "setcookie",
-           "update_option", "set_transient", "wp_remote_post",
+           "trigger_error", "wp_die", "wp_mail", "mail", "send_email",
+           "setcookie", "update_option", "add_option", "add_site_option",
+           "update_site_option", "update_post_meta", "add_post_meta",
+           "update_user_meta", "add_user_meta", "update_term_meta",
+           "add_term_meta", "set_transient", "wp_remote_post",
            "wp_remote_get", "wp_remote_request", "curl_exec",
-           "curl_setopt", "eval", "printf", "vprintf",
-           "wp_localize_script", "wp_add_inline_script"):
+           "curl_setopt", "eval", "printf", "vprintf", "exec",
+           "shell_exec", "system", "passthru", "proc_open", "popen",
+           "alert", "wp_localize_script", "wp_add_inline_script"):
     _SINK_CALLS[_n] = "screen" if _n in (
         "printf", "vprintf", "wp_die", "wp_localize_script",
         "wp_add_inline_script") else "log"
-for _n in ("esc_html", "esc_attr", "esc_textarea", "add_shortcode"):
+for _n in ("esc_html", "esc_attr", "esc_textarea", "add_shortcode",
+           "_e", "_ex", "esc_html_e", "esc_attr_e", "esc_html__",
+           "esc_attr__"):
     _SINK_CALLS[_n] = "screen"
+# First-argument sinks: the secret in the URL/target is the leak;
+# a secret in a later header/context argument to its own service
+# is the legitimate call pattern already covered by other sinks.
+_FIRST_ARG_SINKS = {"file_get_contents": "log", "fopen": "log",
+                    "wp_redirect": "log", "wp_safe_redirect": "log",
+                    "readfile": "log", "file": "log"}
 _SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
                  "error": "log", "debug": "log", "critical": "log",
-                 "alert": "log", "emergency": "log", "notice": "log"}
+                 "alert": "log", "emergency": "log", "notice": "log",
+                 "insertadjacenthtml": "screen", "send": "log",
+                 "sendbeacon": "log", "setitem": "log",
+                 "postmessage": "log", "setattribute": "screen",
+                 "open": "log", "post": "log", "put": "log",
+                 "patch": "log", "ajax": "log", "insert": "log",
+                 "query": "log", "update": "log", "delete": "log",
+                 "replace": "log", "addaddress": "log",
+                 "addcc": "log", "addbcc": "log"}
 _TOOL_KEY = re.compile(
     r"^(?:tool[_\-]?(?:definition|schema|result|call)|function[_\-]?call"
     r"|system[_\-]?prompt|tool_choice)$", re.I)
@@ -207,10 +250,71 @@ def _bare(name):
     return name[1:] if name.startswith("$") else name
 
 
+_SENSITIVE_PARTS = {
+    "secret", "secrets", "token", "password", "passwd", "credential",
+    "credentials", "wholesale", "iccid", "eid", "imsi", "msisdn",
+    "iban", "dob", "margin", "passport", "email", "phone", "address",
+    "cost",
+}
+_SENSITIVE_PAIRS = {
+    (a, b) for a in ("supplier", "vendor", "provider", "partner",
+                      "reseller", "net", "trade", "buy", "unit", "raw",
+                      "purchase", "cost")
+    for b in ("cost", "price", "rate", "key", "secret", "token",
+              "margin")
+} | {
+    (a, b) for a in ("api", "secret", "private", "auth", "signing",
+                      "encryption", "access", "session", "refresh",
+                      "bearer", "client", "webhook")
+    for b in ("key", "secret", "token", "code")
+} | {
+    ("activation", "code"), ("activation", "secret"),
+    ("activation", "link"), ("esim", "code"), ("qr", "code"),
+    ("qr", "payload"), ("full", "name"), ("card", "number"),
+    ("bank", "account"), ("national", "id"), ("personal", "data"),
+    ("lpa", "code"), ("lpa", "string"),
+} | {
+    (a, b) for a in ("customer", "user", "billing", "shipping")
+    for b in ("email", "phone", "name", "address")
+}
+_SENSITIVE_JOINED = (
+    "suppliercost", "supplierprice", "supplierrate", "vendorcost",
+    "providercost", "partnercost", "resellercost", "netcost",
+    "netprice", "tradeprice", "buyrate", "buyprice", "unitprice",
+    "unitcost", "rawcost", "costprice", "purchaseprice", "apikey",
+    "apisecret", "secretkey", "privatekey", "clientsecret",
+    "webhooksecret", "accesstoken", "accesscode", "authtoken",
+    "authkey", "bearertoken", "refreshtoken", "sessiontoken",
+    "signingkey", "encryptionkey", "activationcode",
+    "activationsecret", "activationlink", "esimcode", "fullname",
+    "cardnumber", "bankaccount", "nationalid", "dateofbirth",
+    "customeremail", "customerphone", "useremail", "userphone",
+    "billingemail", "billingaddress", "shippingaddress", "qrcode",
+    "qrpayload", "wholesale",
+)
+
+
+def _name_parts(name):
+    name = _bare(str(name))
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    name = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", name)
+    return [w.lower() for w in re.split(r"[^A-Za-z0-9]+", name) if w]
+
+
 def _is_sensitive_name(name):
     name = _bare(str(name))
-    return bool(_SENSITIVE_FULL.fullmatch(name)
-                or _CONST_SENSITIVE.fullmatch(name))
+    if _CONST_SENSITIVE.fullmatch(name):
+        return True
+    parts = _name_parts(name)
+    if any(w in _SENSITIVE_PARTS for w in parts):
+        return True
+    if any(pair in _SENSITIVE_PAIRS
+           for pair in zip(parts, parts[1:])):
+        return True
+    if parts[:3] == ["date", "of", "birth"] or "smdp" in parts:
+        return True
+    joined = "".join(parts)
+    return any(j in joined for j in _SENSITIVE_JOINED)
 
 
 def _is_whole_name(name):
@@ -227,29 +331,40 @@ def _literal_sensitive(literal, broad=False):
     if broad:
         return bool(_is_sensitive_name(lit)
                     or _CONST_SENSITIVE.search(lit))
-    return bool(re.fullmatch(r"_?(?:" + _SENSITIVE_NAME + r")", lit, re.I)
+    return bool(_is_sensitive_name(lit)
                 or _CONST_SENSITIVE.fullmatch(lit))
 
 
 class Origins(set):
     """Taint origins: '*' is a proven sensitive source; 'param:<name>'
     is a function parameter whose taint is decided at the call site."""
-    __slots__ = ("line",)
+    __slots__ = ("line", "path")
 
-    def __init__(self, items=(), line=None):
+    def __init__(self, items=(), line=None, path=None):
         super().__init__(items)
         self.line = line
+        self.path = path
 
     def union(self, other):
-        lines = [x for x in (self.line, getattr(other, "line", None))
-                 if x]
-        return Origins(set(self) | set(other),
-                       min(lines) if lines else None)
+        # Keep the (path, line) of a proven origin so a hit can be
+        # attributed to the file/line that introduced the secret,
+        # even when the sink is in an unchanged dependent file.
+        candidates = [(o.path, o.line) for o in (self, other)
+                      if getattr(o, "path", None) and o.line
+                      and any(x.startswith("*") for x in o)]
+        if candidates:
+            path, line = min(candidates, key=lambda c: c[1])
+        else:
+            lines = [x for x in (self.line,
+                                 getattr(other, "line", None)) if x]
+            line = min(lines) if lines else None
+            path = self.path or getattr(other, "path", None)
+        return Origins(set(self) | set(other), line, path)
 
     __or__ = union
 
     def copy(self):
-        return Origins(self, self.line)
+        return Origins(self, self.line, self.path)
 
 
 def _clean():
@@ -270,12 +385,12 @@ def _containerize(origins, element=False):
     some element (an unknown field access still fails)."""
     suffix = ":e" if element else ":c"
     return Origins({o if o.endswith((":c", ":e")) else o + suffix
-                    for o in origins}, origins.line)
+                    for o in origins}, origins.line, origins.path)
 
 
 def _scalarize(origins):
     return Origins({o[:-2] if o.endswith((":c", ":e")) else o
-                    for o in origins}, origins.line)
+                    for o in origins}, origins.line, origins.path)
 
 
 # --- Tokeniser ---------------------------------------------------------
@@ -1620,7 +1735,7 @@ class _Parser:
 class _Summary:
     __slots__ = ("params", "returns", "sink_params", "global_assign",
                  "prop_assign", "param_assign", "unconditional",
-                 "sink_props", "return_paths", "sink_key_params")
+                 "sink_props", "return_paths", "sink_key_params", "path")
 
     def __init__(self, params):
         self.params = params
@@ -1633,6 +1748,7 @@ class _Summary:
         self.sink_props = {}       # property path -> sink class
         self.return_paths = {}     # element path tuple -> Origins
         self.sink_key_params = {}  # key-selector param -> sink class
+        self.path = None
 
     def key(self):
         return (tuple(sorted(self.returns)),
@@ -1735,6 +1851,8 @@ class _Analyzer:
         self._summary_cache = {}
         self.seed = {}             # var name -> Origins
         self.prop_taint = {}       # property name -> Origins
+        self.const_taint = {}      # define() name -> Origins
+        self._call_prop_origins = {}
         self.programs = {}         # path -> (stmts, js, script_stmts)
         self.legacy = {}
         for path, text in files.items():
@@ -1769,15 +1887,20 @@ class _Analyzer:
     def add_hit(self, path, line, sink, origins):
         added = self.added.get(path)
         source_line = origins.line or line
-        if added is not None and line not in added \
-                and source_line not in added:
+        source_path = getattr(origins, "path", None) or path
+        source_added = self.added.get(source_path)
+        if added is not None and line not in added and not (
+                source_added is not None
+                and source_line in source_added) and not (
+                source_path == path and source_line in added):
             return
         key = (path, line, sink)
         if key in self._hit_keys:
             return
         self._hit_keys.add(key)
         self.hits.append({"path": path, "line": line, "sink": sink,
-                          "source_line": source_line})
+                          "source_line": source_line,
+                          "source_path": source_path})
 
     # -- summaries --
     def _collect_decls(self, stmts, path, in_class=False):
@@ -1847,6 +1970,7 @@ class _Analyzer:
     def _compute_summary(self, path, node, capture_env):
         _kind, _line, params, body, _name, use_vars, arrow = node
         summary = _Summary(params)
+        summary.path = path
         env = {}
         for param in params:
             pname = param["name"]
@@ -2265,8 +2389,11 @@ class _Analyzer:
                 ctx.summary.global_assign[path_key] = new_origins
         if root in ctx.globals_declared and ctx.summary is not None:
             ctx.summary.global_assign[path_key] = new_origins
+        if segments and segments[-1] in ("Body", "AltBody", "Subject") \
+                and origins and _is_proven(origins):
+            self.prop_taint["mail:" + segments[-1]] = origins.copy()
         # $this property paths, for cross-method reads.
-        if root == "$this" and segments:
+        if root in ("$this", "this") and segments:
             for i in range(1, len(segments) + 1):
                 prop_path = "\0".join(segments[:i])
                 path_origins = origins if i == len(segments) \
@@ -2378,6 +2505,8 @@ class _Analyzer:
         kind = target[0]
         if kind in ("var", "ident"):
             name = target[2]
+            if name in ("location", "cookie"):
+                ctx.hit(line, "screen", origins)
             old = env.get(name)
             new_origins = origins.union(old[0]) if compound and old \
                 else origins
@@ -2440,9 +2569,22 @@ class _Analyzer:
             _k, _l, base, key, prop = target[:5]
             if key is not None:
                 self.eval_expr(key, env, ctx)
+            key_literal = key[2] if key is not None \
+                and key[0] == "str" else None
             if prop in ("innerHTML", "textContent", "innerText",
-                        "outerHTML"):
+                        "outerHTML", "value", "cookie") or \
+                    key_literal in ("innerHTML", "textContent",
+                                    "innerText", "outerHTML",
+                                    "value", "cookie"):
                 ctx.hit(line, "screen", origins)
+            _path = self._access_path(target, env)
+            if _path is not None:
+                _root, _segs = _path
+                if "dataset" in _segs or (
+                        _segs and _segs[-1] == "href" and _root in
+                        ("location", "window")) or (
+                        _root == "document" and _segs[:1] == ["cookie"]):
+                    ctx.hit(line, "screen", origins)
             path = self._access_path(target, env)
             if path is not None:
                 root, segments = path
@@ -2488,7 +2630,38 @@ class _Analyzer:
             for idx, (key_node, value_target) in enumerate(items):
                 if value_target is None:
                     continue
-                if rhs_items is not None and idx < len(rhs_items):
+                # Destructuring from a container variable: the exact
+                # element origin recorded for that key/index (same
+                # file, cross-file seed, or nested) decides; a safe
+                # sibling element stays clean.
+                seg = None
+                if key_node is not None and key_node[0] in ("str", "ident", "num"):
+                    seg = str(key_node[2])
+                elif key_node is None:
+                    seg = str(idx)
+                    if kind == "object" and value_target[0] in (
+                            "var", "ident"):
+                        seg = value_target[2]
+                elem_node = None
+                exact = None
+                if seg is not None and rhs_node is not None and \
+                        rhs_node[0] in ("var", "ident", "access"):
+                    src = self._access_path(rhs_node, env)
+                    if src is not None:
+                        entry = env.get(self._path_key(
+                            src[0], src[1] + [seg]))
+                        if entry is not None:
+                            exact = entry[0].copy()
+                        elem_node = ("access", line, rhs_node,
+                                     ("str", line, seg, []), None)
+                    if exact is None and rhs_node[0] in ("var", "ident"):
+                        seed_entry = self.seed.get(self._path_key(
+                            rhs_node[2], [seg]))
+                        if seed_entry is not None:
+                            exact = seed_entry.copy()
+                if exact is not None:
+                    elem_origins = exact
+                elif rhs_items is not None and idx < len(rhs_items):
                     elem_origins = self.eval_expr(rhs_items[idx][1], env,
                                                   ctx)
                 elif key_node is not None and key_node[0] == "str" \
@@ -2511,7 +2684,11 @@ class _Analyzer:
                     elem_origins = Origins()
                 else:
                     elem_origins = origins
-                self._assign_target(value_target, elem_origins, None,
+                nested = elem_node
+                if nested is None and rhs_items is not None \
+                        and idx < len(rhs_items):
+                    nested = rhs_items[idx][1]
+                self._assign_target(value_target, elem_origins, nested,
                                     env, ctx, line, compound)
             return origins
         if kind == "ref":
@@ -2633,6 +2810,12 @@ class _Analyzer:
         return origins
 
     def eval_expr(self, node, env, ctx):
+        origins = self._eval_expr(node, env, ctx)
+        if origins and origins.path is None and _is_proven(origins):
+            origins = Origins(origins, origins.line, ctx.path)
+        return origins
+
+    def _eval_expr(self, node, env, ctx):
         if node is None:
             return Origins()
         kind, line = node[0], node[1]
@@ -2644,7 +2827,11 @@ class _Analyzer:
                     "true", "false", "null", "undefined", "nan",
                     "infinity", "this", "self", "parent", "static"):
                 return Origins()
-            return self._var_origins(name, env, ctx, line)
+            origins = self._var_origins(name, env, ctx, line)
+            const = self.const_taint.get(name)
+            if const:
+                origins = origins.union(const)
+            return origins
         if kind == "str":
             origins = Origins()
             for interp in node[3]:
@@ -2736,8 +2923,8 @@ class _Analyzer:
             return then_origins.union(else_origins)
         if kind == "cast":
             origins = self.eval_expr(node[3], env, ctx)
-            if node[2] in ("int", "integer", "bool", "boolean", "unset"):
-                return Origins()
+            if node[2] in ("bool", "boolean", "unset"):
+                return Origins()  # (int) still discloses a numeric cost
             if node[2] in ("array", "object"):
                 return _containerize(origins)
             return _scalarize(origins)
@@ -2783,6 +2970,13 @@ class _Analyzer:
                     for hit_line, sink in summary.unconditional:
                         self.add_hit(ctx.path, hit_line, sink,
                                      _tainted(hit_line))
+            for ctor_name in ("constructor", "__construct"):
+                for summary in self.methods.get(ctor_name, []):
+                    self._apply_summary(summary, args,
+                                        [self.eval_expr(arg, env, ctx)
+                                         if arg is not None else Origins()
+                                         for _n, arg, _sp in args],
+                                        env, ctx, line)
             if class_name.rsplit("\\", 1)[-1] == "WP_REST_Response":
                 ctx.hit(line, "public-response", origins)
             if _is_sensitive_name(class_name):
@@ -2818,7 +3012,7 @@ class _Analyzer:
                                   _bare(root), re.I)):
                 self._eval_base_for_side_effects(base, env, ctx)
                 return _tainted(line)
-            if root == "$this":
+            if root in ("$this", "this"):
                 return self._this_path_origins(segments, env, ctx, line)
             path_key = self._path_key(root, segments)
             entry = env.get(path_key)
@@ -2890,7 +3084,8 @@ class _Analyzer:
     def _this_path_origins(self, segments, env, ctx, line):
         prop_path = "\0".join(segments)
         origins = Origins({"prop:" + prop_path}, line)
-        entry = env.get(self._path_key("$this", segments))
+        entry = env.get(self._path_key("$this", segments)) \
+            or env.get(self._path_key("this", segments))
         if entry is not None:
             origins = origins.union(entry[0])
         for i in range(1, len(segments) + 1):
@@ -2961,7 +3156,7 @@ class _Analyzer:
             if base[0] in ("var", "ident", "access") else None
         if base_path is not None:
             root, segments = base_path
-            if root == "$this":
+            if root in ("$this", "this"):
                 return self._this_path_origins(segments + [str(field)],
                                                env, ctx, base[1])
             element = env.get(self._path_key(root,
@@ -2969,6 +3164,9 @@ class _Analyzer:
             if element is not None:
                 return element[0].copy()
         origins = self._container_origins(base, env, ctx)
+        proven_prop = self.prop_taint.get(str(field))
+        if proven_prop and _is_proven(proven_prop) and origins:
+            return _tainted(base[1])
         kept = set()
         for origin in origins:
             if origin == "*":
@@ -2999,7 +3197,8 @@ class _Analyzer:
                                       element=origin.endswith(":e"))
                         if container else arg_origins)
             elif base.startswith("prop:"):
-                prop_origins = self.prop_taint.get(base[5:])
+                prop_origins = self.prop_taint.get(base[5:]) \
+                    or self._call_prop_origins.get(base[5:])
                 if prop_origins and _is_proven(prop_origins):
                     mapped = mapped.union(
                         Origins({origin}, line) if container
@@ -3050,6 +3249,8 @@ class _Analyzer:
                 arg_by_param[pname] = positional[idx][1]
             else:
                 arg_by_param[pname] = Origins()
+        for _hit_line, sink in summary.unconditional:
+            ctx.hit(line, sink, _tainted(_hit_line))
         for pname, sink in summary.sink_params.items():
             origins = arg_by_param.get(pname, Origins())
             if origins:
@@ -3059,7 +3260,8 @@ class _Analyzer:
             if origins:
                 ctx.hit(line, sink, origins)
         for prop, sink in summary.sink_props.items():
-            prop_origins = self.prop_taint.get(prop)
+            prop_origins = self.prop_taint.get(prop) \
+                or self._call_prop_origins.get(prop)
             if prop_origins and _is_proven(prop_origins):
                 ctx.hit(line, sink, _tainted(line))
         for var_name, origins in summary.global_assign.items():
@@ -3144,12 +3346,25 @@ class _Analyzer:
             sink = "log"
         if func_name == "fetch":
             sink = "log"
+        if func_name in _FIRST_ARG_SINKS and arg_origins:
+            ctx.hit(line, _FIRST_ARG_SINKS[func_name], arg_origins[0])
+        _ai_name = func_name or method_name or ""
         chain_names = [func_name or "", method_name or ""]
         walk = base_node
         while walk is not None and walk[0] == "access":
             if walk[4]:
                 chain_names.append(walk[4].lower())
             walk = walk[2]
+        if walk is not None and walk[0] in ("var", "ident"):
+            chain_names.append(walk[2].lower())
+        if any(w in chain_names for w in ("axios", "jquery", "$")) \
+                and method_name in ("get", "post", "put", "patch",
+                                    "delete", "request", "ajax"):
+            sink = "log"
+        if re.search(r"(^|_)(ai|llm)(_|$)|embedding|embed_text"
+                     r"|tool_(call|result|definition|schema)"
+                     r"|ask_\w*ai|send_to_\w+", _ai_name):
+            sink = "language-model-tool"
         if any(any(word in name for word in
                    ("openai", "anthropic", "gemini", "completions",
                     "llm", "chat_completion"))
@@ -3166,7 +3381,69 @@ class _Analyzer:
             sink = None  # returning form; taint flows to the result
         if sink:
             ctx.hit(line, sink, all_arg_origins)
+        if method_name in ("send", "sendmail") and base_node is not None \
+                and base_node[0] in ("var", "ident"):
+            prefix = base_node[2] + "\0"
+            for key, entry in env.items():
+                if key.startswith(prefix) and _is_proven(entry[0]):
+                    ctx.hit(line, "log", entry[0])
+            for prop in ("Body", "AltBody", "Subject"):
+                proven = self.prop_taint.get("mail:" + prop)
+                if proven and _is_proven(proven):
+                    ctx.hit(line, "log", proven)
 
+        if func_name in ("array_push", "array_unshift") and args:
+            target_node = args[0][1]
+            pushed = Origins()
+            for origins in arg_origins[1:]:
+                pushed = pushed.union(origins)
+            if target_node is not None and target_node[0] in (
+                    "var", "ident", "access"):
+                path = self._access_path(target_node, env)
+                if path is not None:
+                    self._set_path(env, ctx, path[0],
+                                   path[1] + ["\0push"], pushed, line)
+                    # Numeric reads of a pushed element must fail:
+                    # record the first free numeric slots too.
+                    for _i in range(4):
+                        _k = self._path_key(path[0],
+                                            path[1] + [str(_i)])
+                        if _k not in env:
+                            self._set_path(env, ctx, path[0],
+                                           path[1] + [str(_i)],
+                                           pushed, line)
+                            break
+            return Origins()
+        if func_name == "define" and len(args) >= 2:
+            name_node = args[0][1]
+            if name_node is not None and name_node[0] == "str" \
+                    and name_node[2]:
+                if arg_origins[1]:
+                    self.const_taint[name_node[2]] = arg_origins[1].copy()
+                elif name_node[2] in self.const_taint and \
+                        not _is_proven(arg_origins[1]):
+                    pass  # keep earlier proven definition
+            return Origins()
+        # JS iteration / promise chains: closure receives element.
+        if method_name in ("map", "foreach", "filter", "find", "some",
+                           "every", "then", "catch", "finally",
+                           "reduce") and args and args[0][1] is not None \
+                and args[0][1][0] == "closure":
+            if base_node is not None and base_node[0] in ("array",
+                                                          "object"):
+                self.eval_expr(base_node, env, ctx)
+                items = ctx.array_item_origins.get(id(base_node)) or []
+                elem = Origins()
+                for _k2, value_origins, _v in items:
+                    elem = elem.union(_scalarize(value_origins))
+            elif base_node is not None:
+                elem = _scalarize(self.eval_expr(base_node, env, ctx))
+            else:
+                elem = Origins()
+            summary = self.closure_summary(ctx.path, args[0][1], env)
+            result = self._apply_summary(
+                summary, [(None, None, False)], [elem], env, ctx, line)
+            return result.union(elem)
         # Proven-safe wrappers: result is clean, arguments visited.
         if func_name and (func_name in _SAFE_CALLS
                           or func_name.startswith(("redact", "mask"))):
@@ -3261,12 +3538,33 @@ class _Analyzer:
                                        arg_origins, env, ctx, line,
                                        node=node)
         # Known method summary (any class; conservative by name).
+        if method_name in ("send", "sendmail") and base_node is not None \
+                and base_node[0] in ("var", "ident"):
+            prefix = base_node[2] + "\0"
+            for key, entry in env.items():
+                if key.startswith(prefix) and _is_proven(entry[0]):
+                    ctx.hit(line, "log", entry[0])
+            for prop in ("Body", "AltBody", "Subject"):
+                proven = self.prop_taint.get("mail:" + prop)
+                if proven and _is_proven(proven):
+                    ctx.hit(line, "log", proven)
         if method_name and method_name in self.methods:
+            if base_node is not None and base_node[0] in (
+                    "new", "call", "access"):
+                self.eval_expr(base_node, env, ctx)
+            saved_props = self._call_prop_origins
+            if base_node is not None and base_node[0] in ("var", "ident"):
+                prefix = base_node[2] + "\0"
+                self._call_prop_origins = {
+                    key[len(prefix):]: entry[0]
+                    for key, entry in env.items()
+                    if key.startswith(prefix)}
             origins = Origins()
             for summary in self.methods[method_name]:
                 origins = origins.union(self._apply_summary(
                     summary, args, arg_origins, env, ctx, line,
                     node=node))
+            self._call_prop_origins = saved_props
             if method_name in _SAFE_METHODS:
                 return Origins()
             return origins.union(all_arg_origins) \
@@ -3565,6 +3863,82 @@ def _git(*args):
                           check=True).stdout
 
 
+_BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
+                    ".woff", ".woff2", ".zip", ".gz", ".pdf")
+
+
+def _deployable_names():
+    roots = [Path("wp-content/plugins"), Path("wp-content/themes")]
+    return sorted(str(p) for r in roots if r.exists()
+                  for p in r.rglob("*") if p.is_file()
+                  and "tests" not in p.parts)
+
+
+def _read_files(names):
+    files = {}
+    for name in names:
+        p = Path(name)
+        if not p.exists():
+            continue  # deleted in this change
+        if not p.is_file():
+            raise OSError(f"unscannable {name}")
+        if p.suffix.lower() in _BINARY_SUFFIXES:
+            continue
+        files[name] = p.read_text(errors="strict")
+    return files
+
+
+def _base_files(base, extra_names):
+    """Deployable tree plus changed paths as they were at base."""
+    names = [n for n in _git("ls-tree", "-r", "--name-only", "-z",
+                             base, "--", "wp-content/plugins",
+                             "wp-content/themes").split("\0") if n]
+    for name in extra_names:
+        if name not in names:
+            names.append(name)
+    files = {}
+    for name in names:
+        if Path(name).suffix.lower() in _BINARY_SUFFIXES:
+            continue
+        try:
+            files[name] = _git("show", f"{base}:{name}")
+        except subprocess.CalledProcessError:
+            continue  # did not exist at base (new file)
+    return files
+
+
+def _scan(files, added):
+    scan_files = {p: t for p, t in files.items()
+                  if not p.startswith(("tests/", "stories/"))}
+    analyzer = _Analyzer(scan_files, added)
+    return analyzer, analyzer.run()
+
+
+def _enabling_hits(analyzer, files, added):
+    """Adding only the call/hook that enables a pre-existing leak
+    (leak(); or add_action('init', 'leak')) touches that leak."""
+    called = set()
+    for path, lines in added.items():
+        text = files.get(path, "").splitlines()
+        for n in lines:
+            if 1 <= n <= len(text):
+                called.update(w.lower() for w in
+                              re.findall(r"[A-Za-z_]\w*", text[n - 1]))
+                called.update(w.lower() for w in re.findall(
+                    r"['\"]([A-Za-z_]\\w*)['\"]", text[n - 1]))
+    hits = []
+    summaries = list(analyzer.functions.items())
+    for name, methods in analyzer.methods.items():
+        summaries.extend((name, m) for m in methods)
+    for name, summary in summaries:
+        if name.rsplit("\\", 1)[-1] in called and summary.unconditional:
+            for hit_line, sink in summary.unconditional:
+                hits.append({"path": summary.path or "?", "line": hit_line,
+                             "sink": sink, "source_line": hit_line,
+                             "source_path": summary.path or "?"})
+    return hits
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True)
@@ -3573,7 +3947,11 @@ def main(argv=None):
     ap.add_argument("--secrecy-only", action="store_true",
                     help="deploy gate: scan leaks, skip label rule")
     ap.add_argument("--full-tree", action="store_true",
-                    help="scan whole deployable tree, not only diff")
+                    help="scan whole deployable tree, report every hit")
+    ap.add_argument("--changed-dependents", action="store_true",
+                    help="changed files plus dependents (the default): "
+                         "scan the whole deployable tree as context, "
+                         "report hits the change touches or creates")
     a = ap.parse_args(argv)
     try:
         names = [n for n in _git("diff", "--name-only", "-z",
@@ -3592,45 +3970,69 @@ def main(argv=None):
             if m:
                 first, count = int(m.group(1)), int(m.group(2) or 1)
                 added[current].update(range(first, first + count))
+    try:
+        changed_files = _read_files(names)
+        context_names = sorted(set(names) | set(_deployable_names()))
+        files = _read_files(context_names)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"money-secrecy-gate: FAIL unreadable {exc}")
+        return 1
+    tier, reasons = classify(names, "\n".join(changed_files.values()))
     if a.full_tree:
-        roots = [Path("wp-content/plugins"), Path("wp-content/themes")]
-        names = sorted(str(p) for r in roots if r.exists()
-                       for p in r.rglob("*") if p.is_file()
-                       and "tests" not in p.parts)
-        added = {}
-    files = {}
-    for name in names:
-        p = Path(name)
-        if not p.exists():
-            continue  # deleted in this change
-        if not p.is_file():
-            print(f"money-secrecy-gate: FAIL unscannable {name}")
-            return 1
-        if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif",
-                                ".ico", ".woff", ".woff2", ".zip"):
-            continue
+        _analyzer, hits = _scan(files, {})
+    else:
+        # Changed + dependents: unchanged files are scanned as
+        # context so a source added in one file fails at a sink in
+        # another (and the reverse).  A hit is reported when the
+        # change touches its sink or source line, when it is new
+        # against the base tree, or when the change adds the call
+        # or hook that enables it.  Pre-existing untouched hits in
+        # unchanged files do not block an unrelated change; the
+        # strict every-hit mode is --full-tree.
+        analyzer, head_hits = _scan(files, {})
+        hits = [h for h in head_hits
+                if h["line"] in added.get(h["path"], set())
+                or h["source_line"] in added.get(
+                    h.get("source_path", h["path"]), set())]
         try:
-            files[name] = p.read_text(errors="strict")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"money-secrecy-gate: FAIL unreadable {name}: {exc}")
+            base_files = _base_files(a.base, names)
+        except subprocess.CalledProcessError as exc:
+            print(f"money-secrecy-gate: FAIL unknown base tree: {exc}")
             return 1
+        _base_analyzer, base_hits = _scan(base_files, {})
+        from collections import Counter
+        base_counts = Counter((h["path"], h["sink"]) for h in base_hits)
+        head_counts = Counter((h["path"], h["sink"]) for h in head_hits)
+        seen = {(h["path"], h["line"], h["sink"]) for h in hits}
+        for key, count in head_counts.items():
+            excess = count - base_counts.get(key, 0)
+            for hit in head_hits:
+                if excess <= 0:
+                    break
+                if (hit["path"], hit["sink"]) == key and (
+                        hit["path"], hit["line"], hit["sink"]) not in seen:
+                    hits.append(hit)
+                    seen.add((hit["path"], hit["line"], hit["sink"]))
+                    excess -= 1
+        for hit in _enabling_hits(analyzer, files, added):
+            key = (hit["path"], hit["line"], hit["sink"])
+            if key not in seen:
+                hits.append(hit)
+                seen.add(key)
+    ok = not hits
     labels = () if a.secrecy_only else tuple(
         x for x in a.labels.split(",") if x)
-    if a.secrecy_only:
-        # Label rule does not apply after merge; leaks still fail.
-        tier, reasons = classify(names, "\n".join(files.values()))
-        scan_files = {p: t for p, t in files.items()
-                      if not p.startswith(("tests/", "stories/"))}
-        analyzer = _Analyzer(scan_files,
-                             {} if a.full_tree else added)
-        hits = analyzer.run()
-        ok = not hits
-    else:
-        ok, tier, reasons, hits = check(names, files, labels, added)
+    if not a.secrecy_only and tier == "high" \
+            and "policy-approved" not in labels:
+        ok = False
+        reasons.append("high-risk-without-policy-approved:"
+                       "independent review and security PASS on exact "
+                       "head required before auto-merge")
     print(f"money-secrecy-gate: tier={tier} reasons={reasons}")
     for h in hits:
         print(f"::error::sensitive value reaches {h['sink']} at "
-              f"{h['path']}:{h['line']} (source line {h['source_line']})")
+              f"{h['path']}:{h['line']} (source "
+              f"{h.get('source_path', h['path'])}:{h['source_line']})")
     print("money-secrecy-gate:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

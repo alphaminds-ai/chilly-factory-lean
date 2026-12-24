@@ -490,6 +490,220 @@ class Story140(unittest.TestCase):
                                         labels=("policy-approved",))
             self.assertTrue(ok, (text, hits))
 
+
+    def test_repair11_container_push_destructure_and_synonyms(self):
+        bad = [
+            "<?php $out=[]; array_push($out,$supplier_cost); echo $out[0];",
+            "<?php $out=[]; array_push($out,$supplier_cost);"
+            " wp_send_json($out);",
+            "<?php $out=['c'=>$supplier_cost]; ['c'=>$v]=$out; echo $v;",
+            "<?php $out=['a'=>['b'=>$supplier_cost]];"
+            " ['a'=>$w]=$out; echo $w['b'];",
+            "<?php $out=['a'=>['b'=>$supplier_cost]];"
+            " ['a'=>['b'=>$v]]=$out; echo $v;",
+            "<?php echo $refresh_token;",
+            "<?php echo $refreshToken;",
+            "<?php echo $row['refresh_token'];",
+        ]
+        for name in ("secret", "token", "password", "credential",
+                     "webhook_secret", "api_secret", "supplier_rate",
+                     "partner_cost", "net_cost", "trade_price",
+                     "buy_rate", "margin", "activation_link", "eid",
+                     "imsi", "msisdn", "email", "phone", "full_name",
+                     "dob", "iban", "card_number"):
+            bad.append(f"<?php echo ${name};")
+            bad.append(f"<?php error_log($row['{name}']);")
+        for text in bad:
+            files = {"wp-content/plugins/x/a.php": text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, text); self.assertTrue(hits, text)
+        cross_bad = [
+            ("<?php $out=[]; array_push($out,$supplier_cost);",
+             "<?php echo $out[0];"),
+            ("<?php $out=['c'=>$supplier_cost];",
+             "<?php ['c'=>$v]=$out; echo $v;"),
+            ("<?php $v=$refresh_token;", "<?php echo $v;"),
+        ]
+        for source, sink in cross_bad:
+            files = {"wp-content/plugins/x/a.php": source,
+                     "wp-content/plugins/x/rest.php": sink}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, (source, sink))
+            self.assertTrue(hits, (source, sink))
+        safe = [
+            "<?php $out=[]; array_push($out,$retail_price); echo $out[0];",
+            "<?php $out=['c'=>$supplier_cost,'name'=>'n'];"
+            " ['name'=>$v]=$out; echo $v;",
+            "<?php $out=['a'=>['b'=>$supplier_cost,'name'=>'n']];"
+            " ['a'=>['name'=>$v]]=$out; echo $v;",
+            "<?php echo $retail_price;",
+        ]
+        for text in safe:
+            files = {"wp-content/plugins/x/a.php": text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php $out=['c'=>$supplier_cost,'name'=>'n'];",
+                 "wp-content/plugins/x/rest.php":
+                 "<?php ['name'=>$v]=$out; echo $v;"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+
+    def test_repair11_sinks_and_flows(self):
+        php_bad = [
+            "<?php mail($to,'x',$api_key);",
+            "<?php $m->Body=$api_key; $m->send();",
+            "<?php file_get_contents('https://x/?k='.$api_key);",
+            "<?php exec('curl x?k='.$api_key);",
+            "<?php shell_exec($api_key);",
+            "<?php update_post_meta($id,'k',$api_key);",
+            "<?php update_user_meta($id,'k',$supplier_cost);",
+            "<?php add_option('k',$api_key);",
+            "<?php $wpdb->insert('t',array('k'=>$api_key));",
+            "<?php $wpdb->query($api_key);",
+            "<?php wp_redirect('https://x/?k='.$api_key);",
+            "<?php _e($api_key);",
+            "<?php ask_ai($customer_email);",
+            "<?php ai_tool_call($api_key);",
+            "<?php create_embedding($customer_email);",
+            "<?php define('MYK',$api_key); echo MYK;",
+            "<?php class C{public $x; function get(){return $this->x;}}"
+            " $o=new C; $o->x=$api_key; echo $o->get();",
+            "<?php (fn() => error_log($api_key))();",
+            "<?php echo intval($supplier_cost);",
+        ]
+        js_bad = [
+            "el['textContent']=plan.supplier_cost;",
+            'el["textContent"]=plan.supplier_cost;',
+            "el.insertAdjacentHTML('beforeend',plan.supplier_cost);",
+            "alert(plan.supplier_cost);",
+            "axios.post('/x',plan.supplier_cost);",
+            "xhr.send(plan.supplier_cost);",
+            "navigator.sendBeacon('/x',plan.supplier_cost);",
+            "ws.send(plan.supplier_cost);",
+            "localStorage.setItem('k',plan.supplier_cost);",
+            "document.cookie='k='+plan.supplier_cost;",
+            "location.href='/x?c='+plan.supplier_cost;",
+            "window.postMessage(plan.supplier_cost,'*');",
+            "el.setAttribute('data-c',plan.supplier_cost);",
+            "el.dataset.c=plan.supplier_cost;",
+            "input.value=plan.supplier_cost;",
+            "el.textContent=user.password;",
+            "[plan.supplier_cost].map(x => el.textContent = x);",
+            "Promise.resolve(plan.supplier_cost)"
+            ".then(x => el.textContent = x);",
+            "class C{constructor(v){this.v=v;}"
+            " render(){el.textContent=this.v;}}"
+            " new C(plan.supplier_cost).render();",
+        ]
+        for path, texts in (("wp-content/plugins/x/a.php", php_bad),
+                            ("wp-content/plugins/x/app.js", js_bad)):
+            for text in texts:
+                files = {path: text}
+                ok, _, _, hits = gate.check(list(files), files,
+                                            labels=("policy-approved",))
+                self.assertFalse(ok, text); self.assertTrue(hits, text)
+        # Cross-file sink and define flows.
+        for source, sink in (
+                ("<?php define('MYK',$api_key);", "<?php echo MYK;"),
+                ("<?php $v=$api_key;", "<?php mail($to,'x',$v);"),
+                ("<?php $v=$supplier_cost;",
+                 "<?php update_post_meta($id,'k',$v);")):
+            files = {"wp-content/plugins/x/a.php": source,
+                     "wp-content/plugins/x/rest.php": sink}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, (source, sink))
+            self.assertTrue(hits, (source, sink))
+        safe = [("wp-content/plugins/x/a.php", t) for t in (
+            "<?php mail($to,'x',$retail_price);",
+            "<?php $m->Body=$retail_price; $m->send();",
+            "<?php file_get_contents('https://x/?p='.$retail_price);",
+            "<?php update_post_meta($id,'k',$retail_price);",
+            "<?php define('MYK',$retail_price); echo MYK;",
+            "<?php echo intval($retail_price);",
+            "<?php echo (bool)$api_key;",
+        )] + [("wp-content/plugins/x/app.js", t) for t in (
+            "el['textContent']=plan.name;",
+            "el.insertAdjacentHTML('beforeend',plan.name);",
+            "alert(plan.name);",
+            "localStorage.setItem('k',plan.name);",
+            "input.value=plan.name;",
+            "[plan.name].map(x => el.textContent = x);",
+            "Promise.resolve(plan.name).then(x => el.textContent = x);",
+        )]
+        for path, text in safe:
+            files = {path: text}
+            ok, _, _, hits = gate.check(list(files), files,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+
+    def test_repair11_high_risk_synonyms(self):
+        for name in ("billing", "money", "balance", "credits",
+                     "topup", "invoice", "coupon", "price", "rates",
+                     "api-keys", "auth", "orders", "transactions"):
+            tier, _ = gate.classify(
+                [f"wp-content/plugins/x/{name}.php"])
+            self.assertEqual("high", tier, name)
+        for call in ("debit_wallet()", "issue_refund()",
+                     "process_payout()", "charge_card()",
+                     "create_charge()"):
+            tier, _ = gate.classify(
+                ["wp-content/plugins/x/helper.php"], f"<?php {call};")
+            self.assertEqual("high", tier, call)
+
+    def test_repair11_main_changed_dependents(self):
+        # Diff-only blind spot: source-only, sink-only and
+        # enabling-call changes must fail through main(); a safe
+        # change and an empty-diff rollback dispatch must pass.
+        import os, subprocess, tempfile
+        gate_py = str(R / "scripts/factory/money_secrecy_gate.py")
+
+        def run(change):
+            with tempfile.TemporaryDirectory() as d:
+                def sh(*args):
+                    subprocess.run(args, cwd=d, check=True,
+                                   capture_output=True)
+                sh("git", "init", "-q")
+                sh("git", "config", "user.email", "t@t")
+                sh("git", "config", "user.name", "t")
+                x = pathlib.Path(d, "wp-content/plugins/x")
+                x.mkdir(parents=True)
+                (x / "a.php").write_text("<?php $v = $retail_price;\n")
+                (x / "rest.php").write_text(
+                    "<?php wp_send_json(array('p' => $v));\n")
+                (x / "leak.php").write_text(
+                    "<?php function leak() { echo $api_key; }\n")
+                sh("git", "add", "-A"); sh("git", "commit", "-qm", "base")
+                base = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                    capture_output=True, text=True).stdout.strip()
+                change(x, sh)
+                sh("git", "add", "-A"); sh("git", "commit", "-qm", "head", "--allow-empty")
+                head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                    capture_output=True, text=True).stdout.strip()
+                return subprocess.run(
+                    ["python3", gate_py, "--base", base, "--head", head,
+                     "--changed-dependents", "--labels",
+                     "policy-approved"], cwd=d,
+                    capture_output=True, text=True).returncode
+
+        self.assertEqual(1, run(lambda x, sh: (x / "a.php").write_text(
+            "<?php $v = $supplier_cost;\n")))
+        self.assertEqual(1, run(lambda x, sh: (x / "call.php").write_text(
+            "<?php leak();\n")))
+        self.assertEqual(1, run(lambda x, sh: (x / "call.php").write_text(
+            "<?php add_action('init', 'leak');\n")))
+        self.assertEqual(0, run(lambda x, sh: (x / "a.php").write_text(
+            "<?php $v = $retail_price + 1;\n")))
+        # Empty diff (rollback dispatch) passes.
+        self.assertEqual(0, run(lambda x, sh: None))
+
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})
@@ -524,6 +738,9 @@ class Story140(unittest.TestCase):
         self.assertIn("money_secrecy_gate.py", ci)
         deploy = (R / ".github/workflows/staging-deploy.yml").read_text()
         self.assertIn("money_secrecy_gate.py", deploy)
+        self.assertIn("--changed-dependents", ci)
+        self.assertIn("--changed-dependents", deploy)
+        self.assertIn("workflow_dispatch rollback", deploy)
         for wf in (ci, deploy):
             for line in wf.splitlines():
                 if "uses:" in line:

@@ -34,6 +34,29 @@ Contract:
   vendor_key and purchase_price are sensitive sources, and LLM
   tool naming (send_to_llm, call_llm_tool) is a language-model
   sink. Each class has bad and safe fixtures through check().
+- Repair 11 (2026-12-24): array_push container origins,
+  destructuring from a container variable at any depth, bracket
+  textContent, insertAdjacentHTML and refresh_token MUST fail
+  same-file and cross-file, with safe siblings passing. CI and
+  deploy scan changed files plus dependents: the whole deployable
+  tree is context, and a hit is reported when the change touches
+  its source or sink, creates it against the base tree, or adds
+  the enabling call/hook; rollback workflow_dispatch with an
+  empty before sha scans with an empty diff instead of failing.
+  Source synonyms include secret, token, password, credential,
+  webhook_secret, api_secret, supplier_rate, partner_cost,
+  net_cost, trade_price, buy_rate, margin, activation_link, eid,
+  imsi, msisdn, email, phone, full_name, dob, iban and
+  card_number. Sinks include mail, PHPMailer send, URL
+  file_get_contents, shell exec, meta/option writes, wpdb writes,
+  wp_redirect, _e, AI tool/embedding calls, and JS alert, axios,
+  XHR, sendBeacon, WebSocket, storage, cookie, location,
+  postMessage, setAttribute, dataset and input.value. Flows
+  include define(), getter methods, immediately-invoked closures,
+  numeric intval disclosure, JS map/Promise/class property.
+  Billing, money, balance, credits, topup, invoice, api-keys,
+  auth and transactions paths and debit_wallet, issue_refund,
+  process_payout and charge_card content are high risk.
 - Schema, payout, refund, supplier adapter, wallet, ledger,
   checkout, and provisioning changes are high risk and MUST NOT
   auto-merge without the policy-approved label, which is applied

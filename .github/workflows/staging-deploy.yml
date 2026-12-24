@@ -32,8 +32,8 @@ jobs:
           BASE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "::error::no base sha, unknown is not PASS"; exit 1;; esac
-          python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --secrecy-only
+          case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "::notice::workflow_dispatch rollback: no before sha, scanning changed+dependents with empty diff at head"; BASE_SHA="$HEAD_SHA";; esac
+          python3 scripts/factory/money_secrecy_gate.py --base "$BASE_SHA" --head "$HEAD_SHA" --changed-dependents --secrecy-only
       - id: gate
         name: Check test2 secrets by name (values never printed)
         env:
