@@ -701,8 +701,312 @@ class Story140(unittest.TestCase):
             "<?php add_action('init', 'leak');\n")))
         self.assertEqual(0, run(lambda x, sh: (x / "a.php").write_text(
             "<?php $v = $retail_price + 1;\n")))
-        # Empty diff (rollback dispatch) passes.
-        self.assertEqual(0, run(lambda x, sh: None))
+        # Empty diff is rollback dispatch (repair 12): a full-tree
+        # scan, so this tree with a pre-existing leak function fails
+        # instead of passing on an empty diff.  A clean tree passes
+        # in test_repair12_main_dependents_enabling_dispatch.
+        self.assertEqual(1, run(lambda x, sh: None))
+
+    def test_repair12_sinks_sources_and_callbacks(self):
+        php_bad = [
+            "<?php $r = `curl x?k=$api_key`;",
+            "<?php define('MYK', $api_key); echo constant('MYK');",
+            "<?php echo $_SERVER['HTTP_AUTHORIZATION'];",
+            "<?php $h = getallheaders(); echo $h['Authorization'];",
+            "<?php echo getallheaders()['Authorization'];",
+            "<?php $v = $wpdb->get_var("
+            "'SELECT supplier_cost FROM t'); echo $v;",
+            "<?php $v = $wpdb->get_var($wpdb->prepare("
+            "'SELECT supplier_cost FROM t WHERE id=%d', $id));"
+            " echo $v;",
+            "<?php echo $otp;",
+            "<?php echo $ssn;",
+            "<?php echo $row['otp'];",
+            "<?php add_filter('the_content',"
+            " function($c) { return $c . $supplier_cost; });",
+            "<?php function cb($c) { return $c . $supplier_cost; }"
+            " add_filter('the_content', 'cb');",
+            "<?php class C { function cb($c) {"
+            " return $c . $supplier_cost; } }"
+            " add_filter('the_content', array($o, 'cb'));",
+            "<?php function cb() { return array('v' => $supplier_cost); }"
+            " register_rest_route('x', '/y',"
+            " array('callback' => 'cb'));",
+            "<?php register_rest_route('x', '/y', array('callback' =>"
+            " function() { return array('v' => $supplier_cost); }));",
+            "<?php function cb() { return array('v' => $supplier_cost); }"
+            " $args = array('callback' => 'cb');"
+            " register_rest_route('x', '/y', $args);",
+            "<?php $o = []; array_push($o, $retail_price,"
+            " $supplier_cost); echo $o[1];",
+            "<?php $o = [$retail_price];"
+            " array_unshift($o, $supplier_cost); echo $o[0];",
+            "<?php $o = array_merge([$retail_price],"
+            " [$supplier_cost]); echo $o[1];",
+        ]
+        js_bad = [
+            "el.insertAdjacentText('beforeend', plan.supplier_cost);",
+            "el.append(plan.supplier_cost);",
+            "el.replaceChildren(plan.supplier_cost);",
+            "document.writeln(plan.supplier_cost);",
+            "location.assign('/x?c=' + plan.supplier_cost);",
+            "window.location.assign('/x?c=' + plan.supplier_cost);",
+            "navigator.clipboard.writeText(plan.supplier_cost);",
+            "console.warn(supplierCost);",
+            "console.error(supplierCost);",
+            "console.info(supplierCost);",
+            "document.title = supplierCost;",
+            "document['title'] = supplierCost;",
+            "class A { v = supplierCost; }"
+            " const a = new A(); el.textContent = a.v;",
+            "class A { constructor() { this.v = supplierCost; } }"
+            " const a = new A(); el.textContent = a.v;",
+            "class A { constructor(v) { this.v = v; } }"
+            " const a = new A(supplierCost); el.textContent = a.v;",
+        ]
+        for path, texts in (("wp-content/plugins/x/a.php", php_bad),
+                            ("wp-content/plugins/x/app.js", js_bad)):
+            for text in texts:
+                files = {path: text}
+                ok, _, _, hits = gate.check(
+                    list(files), files, labels=("policy-approved",))
+                self.assertFalse(ok, text)
+                self.assertTrue(hits, text)
+        cross_bad = [
+            ("<?php define('MYK', $api_key);",
+             "<?php echo constant('MYK');"),
+            ("<?php function cb($c) { return $c . $supplier_cost; }",
+             "<?php add_filter('the_content', 'cb');"),
+            ("<?php function cb() {"
+             " return array('v' => $supplier_cost); }",
+             "<?php register_rest_route('x', '/y',"
+             " array('callback' => 'cb'));"),
+            ("<?php $v = $wpdb->get_var("
+             "'SELECT supplier_cost FROM t');",
+             "<?php echo $v;"),
+            ("<?php $o = []; array_push($o, $retail_price,"
+             " $supplier_cost);",
+             "<?php echo $o[1];"),
+            ("class A { v = supplierCost; }",
+             "const a = new A(); el.textContent = a.v;"),
+        ]
+        for source, sink in cross_bad:
+            ext = "js" if source.startswith("class") else "php"
+            files = {f"wp-content/plugins/x/a.{ext}": source,
+                     f"wp-content/plugins/x/b.{ext}": sink}
+            ok, _, _, hits = gate.check(
+                list(files), files, labels=("policy-approved",))
+            self.assertFalse(ok, (source, sink))
+            self.assertTrue(hits, (source, sink))
+        safe = [
+            ("wp-content/plugins/x/a.php",
+             "<?php $r = `ls $retail_price`;"),
+            ("wp-content/plugins/x/a.php",
+             "<?php define('MYK', $retail_price);"
+             " echo constant('MYK');"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $h = getallheaders(); echo $h['Accept'];"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $v = $wpdb->get_var("
+             "'SELECT retail_price FROM t'); echo $v;"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $o = []; array_push($o, $retail_price,"
+             " $supplier_cost); echo $o[0];"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $o = [$supplier_cost];"
+             " array_unshift($o, $retail_price); echo $o[0];"),
+            ("wp-content/plugins/x/a.php",
+             "<?php $o = array_merge([$retail_price],"
+             " [$supplier_cost]); echo $o[0];"),
+            ("wp-content/plugins/x/a.php",
+             "<?php add_filter('the_content',"
+             " function($c) { return $c . $retail_price; });"),
+            ("wp-content/plugins/x/a.php",
+             "<?php add_filter('the_content',"
+             " function($c) { return $c; });"),
+            ("wp-content/plugins/x/a.php",
+             "<?php function cb() {"
+             " return array('v' => $retail_price); }"
+             " register_rest_route('x', '/y',"
+             " array('callback' => 'cb',"
+             " 'permission_callback' => '__return_true'));"),
+            ("wp-content/plugins/x/app.js", "el.append(plan.name);"),
+            ("wp-content/plugins/x/app.js",
+             "el.insertAdjacentText('beforeend', plan.name);"),
+            ("wp-content/plugins/x/app.js", "console.warn(plan.name);"),
+            ("wp-content/plugins/x/app.js",
+             "document.title = plan.name;"),
+            ("wp-content/plugins/x/app.js",
+             "location.assign('/x?p=' + plan.name);"),
+            ("wp-content/plugins/x/app.js",
+             "navigator.clipboard.writeText(plan.name);"),
+            ("wp-content/plugins/x/app.js",
+             "class A { v = plan.name; }"
+             " const a = new A(); el.textContent = a.v;"),
+            ("wp-content/plugins/x/app.js",
+             "class A { constructor() { this.v = plan.name; } }"
+             " const a = new A(); el.textContent = a.v;"),
+        ]
+        for path, text in safe:
+            files = {path: text}
+            ok, _, _, hits = gate.check(
+                list(files), files, labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php $o = []; array_push($o, $retail_price,"
+                 " $supplier_cost);",
+                 "wp-content/plugins/x/b.php": "<?php echo $o[0];"}
+        ok, _, _, hits = gate.check(list(files), files,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        tier, _ = gate.classify(["wp-content/plugins/x/api_key.php"])
+        self.assertEqual("high", tier)
+        tier, _ = gate.classify(
+            ["wp-content/plugins/x/helper.php"],
+            "<?php $wpdb->query(\"UPDATE wp_usermeta"
+            " SET meta_value = 1 WHERE meta_key = 'balance'\");")
+        self.assertEqual("high", tier)
+
+    def test_repair12_main_dependents_enabling_dispatch(self):
+        import subprocess, tempfile
+        gate_py = str(R / "scripts/factory/money_secrecy_gate.py")
+
+        def run(base_files, change=None, dispatch=False):
+            with tempfile.TemporaryDirectory() as d:
+                def sh(*args):
+                    subprocess.run(args, cwd=d, check=True,
+                                   capture_output=True)
+                sh("git", "init", "-q")
+                sh("git", "config", "user.email", "t@t")
+                sh("git", "config", "user.name", "t")
+
+                def write(files):
+                    for rel, text in files.items():
+                        p = pathlib.Path(d, rel)
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text(text)
+                write(base_files)
+                sh("git", "add", "-A")
+                sh("git", "commit", "-qm", "base")
+                base = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                    capture_output=True, text=True).stdout.strip()
+                if dispatch:
+                    head = base
+                else:
+                    write(change or {})
+                    sh("git", "add", "-A")
+                    sh("git", "commit", "-qm", "head", "--allow-empty")
+                    head = subprocess.run(
+                        ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                        capture_output=True, text=True).stdout.strip()
+                return subprocess.run(
+                    ["python3", gate_py, "--base", base, "--head", head,
+                     "--changed-dependents", "--secrecy-only"],
+                    cwd=d, capture_output=True, text=True).returncode
+
+        plugin = "wp-content/plugins/x/a.php"
+        mu_sink = {"wp-content/mu-plugins/sink.php":
+                   "<?php wp_send_json(array('p' => $v));\n",
+                   plugin: "<?php $v = $retail_price;\n"}
+        self.assertEqual(1, run(mu_sink, {
+            plugin: "<?php $v = $supplier_cost;\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/mu-plugins/src.php":
+             "<?php $x = $supplier_cost;\n",
+             plugin: "<?php $v = $retail_price;\n",
+             "wp-content/plugins/x/rest.php":
+             "<?php wp_send_json(array('p' => $v));\n"},
+            {plugin: "<?php $v = $x;\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/custom/sink.php":
+             "<?php wp_send_json(array('p' => $v));\n",
+             plugin: "<?php $v = $retail_price;\n"},
+            {plugin: "<?php $v = $supplier_cost;\n"}))
+        self.assertEqual(0, run(mu_sink, {
+            plugin: "<?php $v = $retail_price + 1;\n"}))
+        guard = {"wp-content/plugins/x/flag.php":
+                 "<?php $enabled = false;\n",
+                 "wp-content/plugins/x/leak.php":
+                 "<?php function leak() { echo $api_key; }\n"
+                 "if ($enabled) { leak(); }\n"}
+        self.assertEqual(1, run(guard, {
+            "wp-content/plugins/x/flag.php":
+            "<?php $enabled = true;\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/plugins/x/flag.php":
+             "<?php define('LEAK_ENABLED', false);\n",
+             "wp-content/plugins/x/leak.php":
+             "<?php if (LEAK_ENABLED) { echo $api_key; }\n"},
+            {"wp-content/plugins/x/flag.php":
+             "<?php define('LEAK_ENABLED', true);\n"}))
+        self.assertEqual(0, run(
+            {"wp-content/plugins/x/flag.php":
+             "<?php $enabled = false;\n",
+             "wp-content/plugins/x/show.php":
+             "<?php if ($enabled) { echo $retail_price; }\n"},
+            {"wp-content/plugins/x/flag.php":
+             "<?php $enabled = true;\n"}))
+        self.assertEqual(0, run(guard, {
+            "wp-content/plugins/x/flag.php":
+            "<?php $show_banner = true;\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/plugins/x/leak.php":
+             "<?php echo $api_key;\n",
+             plugin: "<?php $v = 1;\n"},
+            {plugin: "<?php include 'leak.php';\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/plugins/x/leak.php":
+             "<?php echo $api_key;\n",
+             plugin: "<?php $v = 1;\n"},
+            {plugin: "<?php $f = 'leak.php'; include $f;\n"}))
+        self.assertEqual(0, run(
+            {"wp-content/plugins/x/safe.php":
+             "<?php echo $retail_price;\n",
+             plugin: "<?php $v = 1;\n"},
+            {plugin: "<?php include 'safe.php';\n"}))
+        self.assertEqual(0, run(
+            {"wp-content/plugins/x/leak.php":
+             "<?php function leak() { echo $api_key; }\n",
+             plugin: "<?php $v = 1;\n"},
+            {plugin: "<?php include 'leak.php';\n"}))
+        self.assertEqual(1, run(
+            {"wp-content/plugins/x/flag.php":
+             "<?php function is_on() { return false; }\n",
+             "wp-content/plugins/x/leak.php":
+             "<?php if (is_on()) { echo $api_key; }\n"},
+            {"wp-content/plugins/x/flag.php":
+             "<?php function is_on() { return true; }\n"}))
+        self.assertEqual(0, run(
+            {plugin: "<?php echo $retail_price;\n"}, dispatch=True))
+        self.assertEqual(1, run(
+            {plugin: "<?php echo $api_key;\n"}, dispatch=True))
+
+    def test_repair12_full_tree_allowlist_is_narrow(self):
+        files = {"wp-content/plugins/x/a.php":
+                 "<?php wp_remote_post($url, $api_key);\n"}
+        hits = [{"path": "wp-content/plugins/x/a.php", "line": 1,
+                 "sink": "log", "source_line": 1}]
+        digest = gate._sink_line_hash(files, hits[0])
+        allow = (("wp-content/plugins/x/a.php", "log", digest, 1,
+                  "own-service credential"),)
+        kept, allowed = gate._apply_full_tree_allowlist(
+            files, hits, allow)
+        self.assertEqual(([], hits), (kept, allowed))
+        kept, allowed = gate._apply_full_tree_allowlist(
+            files, hits + hits, allow)
+        self.assertEqual(1, len(kept))
+        edited = {"wp-content/plugins/x/a.php":
+                  "<?php wp_remote_post($url, $api_key . $otp);\n"}
+        kept, allowed = gate._apply_full_tree_allowlist(
+            edited, hits, allow)
+        self.assertEqual((hits, []), (kept, allowed))
+        import subprocess
+        result = subprocess.run(
+            ["python3", str(R / "scripts/factory/money_secrecy_gate.py"),
+             "--base", "HEAD", "--head", "HEAD", "--full-tree",
+             "--secrecy-only"], cwd=R, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout)
 
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
@@ -740,6 +1044,7 @@ class Story140(unittest.TestCase):
         self.assertIn("money_secrecy_gate.py", deploy)
         self.assertIn("--changed-dependents", ci)
         self.assertIn("--changed-dependents", deploy)
+        self.assertIn("--full-tree", deploy)
         self.assertIn("workflow_dispatch rollback", deploy)
         for wf in (ci, deploy):
             for line in wf.splitlines():
@@ -750,6 +1055,7 @@ class Story140(unittest.TestCase):
         story = (R / "stories/STORY-140-ci-money-secrecy-gate.md").read_text()
         self.assertIn("Story 140", story)
         self.assertIn("Ask Check Decide Save Pick", story)
+        self.assertIn("Neutral-name residual", story)
 
 
 if __name__ == "__main__":

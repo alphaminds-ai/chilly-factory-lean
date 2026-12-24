@@ -14,6 +14,22 @@ policy-approved label, which the factory only applies after green
 checks plus independent reviewer and security PASS on the exact
 head, so high-risk work cannot auto-merge without those verdicts.
 
+Neutral-name residual (repair 12): this gate keys on named signals.
+A secret renamed to a neutral field carries no signal and can pass,
+for example $r['amount'] decoded from JSON, and a money operation
+named settle(), transfer_funds() or grant_points() can classify
+standard.  PASS is therefore not proof against renamed fields or
+operations; independent reviewer and security review on the exact
+head remain the control for that residual.  The same honesty applies
+to fully dynamic dispatch/include targets with no literal name.
+
+Rollback dispatch (base == head, or --full-tree) scans the whole
+deployable wp-content tree.  Legitimate pre-existing uses are
+allowlisted only there, by exact path, sink, normalised sink-line
+hash and occurrence count, each with a documented reason below; a
+new, duplicated or edited leaking line is not allowlisted and
+fails.  The allowlist never applies to a pull-request diff.
+
 Unknown is never PASS: an unreadable diff or file fails closed.
 """
 from __future__ import annotations
@@ -30,7 +46,8 @@ HIGH_RISK_WORDS = (
     "ledger", "checkout", "provisioning", "payment", "pricing",
     "credential", "secret", "activation", "billing", "money",
     "balance", "topup", "top-up", "invoice", "coupon", "api-keys",
-    "api_keys", "transactions", "credits",
+    "api_keys", "api-key", "api_key", "apikey", "transactions",
+    "credits",
 )
 # Whole path segments (so author.php is not auth, prices.php is price).
 HIGH_RISK_SEGMENTS = {
@@ -51,7 +68,16 @@ HIGH_RISK_CONTENT = re.compile(
     r"|billing|balance|wallet|ledger|payment|checkout|provision|supplier"
     r"|api_?key|auth)\w*\s*\("
     r"|update_(user|post)_meta\s*\([^)]*"
-    r"(balance|wallet|ledger|supplier|cost)", re.I)
+    r"(balance|wallet|ledger|supplier|cost)"
+    # Direct SQL that mutates a balance/wallet/ledger, including the
+    # usermeta form meta_key='balance', is money movement even in a
+    # tame path with no money-named function.
+    r"|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\b"
+    r"[^;]{0,300}?\b(?:balance|wallet|ledger)\w*\b"
+    r"|meta_key\s*=\s*['\"][^'\"]*(?:balance|wallet|ledger)"
+    r"|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM)\b[^;]{0,200}?"
+    r"(?:usermeta|postmeta)[^;]{0,200}?"
+    r"(?:balance|wallet|ledger|supplier_cost)", re.I)
 
 
 def classify(paths, diff_text=""):
@@ -90,7 +116,8 @@ _SENSITIVE_NAME = (
     r"|refresh[_\-]?token|session[_\-]?token|auth[_\-]?key|signing[_\-]?key"
     r"|encryption[_\-]?key|esim[_\-]?code|full[_\-]?name|card[_\-]?number"
     r"|bank[_\-]?account|national[_\-]?id|email|phone|address"
-    r"|(?:^|[_\-])(?:eid|imsi|msisdn|dob|iban)(?:$|[_\-]))"
+    r"|authorization|http[_\-]?authorization"
+    r"|(?:^|[_\-])(?:eid|imsi|msisdn|dob|iban|otp|ssn)(?:$|[_\-]))"
 )
 SENSITIVE_IDENT = re.compile(
     r"(?:\$" + _SENSITIVE_NAME + r"\b"
@@ -117,7 +144,9 @@ SINKS = (
         r"|wc_get_logger|file_put_contents\s*\(|var_dump\s*\(|print_r\s*\("
         r"|\bdie\s*\(|\bexit\s*\(|throw\s+new|wp_mail\s*\(|setcookie\s*\("
         r"|update_option\s*\(|set_transient\s*\(|wp_remote_(?:post|get|request)\s*\("
-        r"|curl_exec\s*\(|console\.(?:log|error)\s*\(|innerHTML|document\.write"
+        r"|curl_exec\s*\(|console\.(?:log|error|warn|info|debug)\s*\("
+        r"|innerHTML|document\.(?:write|writeln)|insertAdjacentText"
+        r"|replaceChildren|clipboard\.writeText|location\.assign"
         r"|fetch\s*\(", re.I)),
     ("screen", re.compile(
         r"\becho\b|\bprint\b|printf\s*\(|add_shortcode|<\?="
@@ -231,9 +260,17 @@ _FIRST_ARG_SINKS = {"file_get_contents": "log", "fopen": "log",
                     "wp_redirect": "log", "wp_safe_redirect": "log",
                     "readfile": "log", "file": "log"}
 _SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
+                 "warn": "log",
                  "error": "log", "debug": "log", "critical": "log",
                  "alert": "log", "emergency": "log", "notice": "log",
-                 "insertadjacenthtml": "screen", "send": "log",
+                 "insertadjacenthtml": "screen",
+                 "insertadjacenttext": "screen",
+                 "append": "screen", "appendchild": "screen",
+                 "prepend": "screen", "replacechildren": "screen",
+                 "writeln": "screen", "writetext": "log",
+                 "trace": "log", "pushstate": "log",
+                 "replacestate": "log",
+                 "send": "log",
                  "sendbeacon": "log", "setitem": "log",
                  "postmessage": "log", "setattribute": "screen",
                  "open": "log", "post": "log", "put": "log",
@@ -254,7 +291,7 @@ _SENSITIVE_PARTS = {
     "secret", "secrets", "token", "password", "passwd", "credential",
     "credentials", "wholesale", "iccid", "eid", "imsi", "msisdn",
     "iban", "dob", "margin", "passport", "email", "phone", "address",
-    "cost",
+    "cost", "otp", "ssn", "authorization",
 }
 _SENSITIVE_PAIRS = {
     (a, b) for a in ("supplier", "vendor", "provider", "partner",
@@ -606,7 +643,11 @@ def _tokenize(text, js=False, base_line=1):
                 continue
         # Strings.
         if c in ("'", '"') or (js and c == "`") or (not js and c == "`"):
-            quote = c if not (not js and c == "`") else '"'
+            # PHP backticks are shell execution, not a plain string:
+            # keep the marker so evaluation can sink interpolated
+            # secrets.  A JS template literal keeps the same marker
+            # and the parser distinguishes it by language.
+            quote = c
             lit, interps, end, line2 = _scan_interp_string(
                 text, i, c, line, js=js)
             toks.append(("str", lit, tok_line, start, end,
@@ -1544,12 +1585,13 @@ class _Parser:
         return node
 
     def _string_node(self, tok):
-        literal, interps, _quote = tok[5]
+        literal, interps, quote = tok[5]
         nodes = []
         for frag in interps:
             sub = _Parser(frag, js=self.js)
             nodes.append(sub.parse_expr())
-        return ("str", tok[2], literal, nodes)
+        marker = "backtick" if quote == "`" and not self.js else quote
+        return ("str", tok[2], literal, nodes, marker)
 
     def _parse_array_items(self, closer):
         items = []
@@ -1864,8 +1906,13 @@ class _Analyzer:
         if low.endswith((".js", ".mjs", ".ts", ".tsx", ".jsx")):
             parser = _Parser(_tokenize(text, js=True), js=True)
             self.programs[path] = (parser.parse_program(), True, [])
-        elif low.endswith((".php", ".inc")) or "<?php" in text \
-                or "<?=" in text:
+        elif low.endswith((".php", ".inc")) or (
+                not low.endswith((".py", ".md", ".yml", ".yaml",
+                                  ".sh", ".json", ".txt", ".css",
+                                  ".csv", ".toml"))
+                and ("<?php" in text or "<?=" in text)):
+            # A Python/markdown file quoting PHP fixtures is not PHP;
+            # parsing it as PHP is slow and invents hits.
             php_text, scripts = _extract_php(text)
             parser = _Parser(_tokenize(php_text, js=False), js=False)
             script_programs = []
@@ -2239,7 +2286,27 @@ class _Analyzer:
                     self.functions[name] = summary
         elif kind == "classdecl":
             for prop in stmt["props"]:
-                self.eval_stmt(prop, _env_copy(env), ctx.child())
+                prop_env = _env_copy(env)
+                if prop.get("kind") == "decl":
+                    # JS class field / PHP property default:
+                    # class A { v = supplierCost; } then a.v must
+                    # carry the field taint to any later sink.
+                    for target, init in prop.get("decls", []):
+                        if init is None:
+                            continue
+                        origins = self.eval_expr(init, prop_env,
+                                                 ctx.child())
+                        self._assign_target(target, origins, init,
+                                            prop_env, ctx.child(),
+                                            prop["line"])
+                        if origins and _is_proven(origins) \
+                                and target[0] in ("var", "ident"):
+                            field = _bare(target[2])
+                            old = self.prop_taint.get(field)
+                            self.prop_taint[field] = origins.copy() \
+                                if old is None else old.union(origins)
+                else:
+                    self.eval_stmt(prop, prop_env, ctx.child())
             for method in stmt["methods"]:
                 node = method["node"]
                 summary = self._compute_summary(ctx.path, node, env)
@@ -2327,7 +2394,7 @@ class _Analyzer:
             del env[key]
 
     def _set_path(self, env, ctx, root, segments, origins, line,
-                  compound=False):
+                  compound=False, literal=None):
         """Assign origins at root[segments...], tainting every
         ancestor as an element-secret container and recording the
         exact element path for same-file and cross-file reads."""
@@ -2338,7 +2405,8 @@ class _Analyzer:
         new_origins = origins.union(old[0]) if compound and old \
             else origins
         env[path_key] = [new_origins.copy(), line, None,
-                         old[3] if old else None]
+                         literal if literal is not None
+                         else old[3] if old and compound else None]
         self._record_assigned(ctx, path_key, new_origins)
         # Ancestors, root first.
         for i in range(len(segments)):
@@ -2423,8 +2491,11 @@ class _Analyzer:
                 segment = key_literal if key_literal is not None \
                     else str(idx)
                 child = segments + [segment]
-                self._set_path(env, ctx, root, child, value_origins,
-                               line)
+                self._set_path(
+                    env, ctx, root, child, value_origins, line,
+                    literal=value_node[2] if value_node is not None
+                    and value_node[0] == "str" and not value_node[3]
+                    else None)
                 self._set_structure(env, ctx, root, child, value_node,
                                     line)
             return
@@ -2526,6 +2597,11 @@ class _Analyzer:
             env[name] = [new_origins.copy(), line, summary, literal]
             if not compound:
                 self._set_structure(env, ctx, name, [], rhs_node, line)
+                if rhs_node is not None and rhs_node[0] in (
+                        "array", "object"):
+                    # Known structure: array_push slots are exact.
+                    env[name + "\0arraylit"] = [Origins(), line, None,
+                                                True]
             if rhs_node is not None and rhs_node[0] in ("array",
                                                        "object"):
                 for suffix, index in (("\0keys", 0), ("\0values", 1)):
@@ -2572,10 +2648,12 @@ class _Analyzer:
             key_literal = key[2] if key is not None \
                 and key[0] == "str" else None
             if prop in ("innerHTML", "textContent", "innerText",
-                        "outerHTML", "value", "cookie") or \
+                        "outerHTML", "value", "cookie", "title") or \
                     key_literal in ("innerHTML", "textContent",
                                     "innerText", "outerHTML",
-                                    "value", "cookie"):
+                                    "value", "cookie", "title"):
+                # Includes document.title = <secret> (browser chrome
+                # and history) and element title tooltips.
                 ctx.hit(line, "screen", origins)
             _path = self._access_path(target, env)
             if _path is not None:
@@ -2588,8 +2666,11 @@ class _Analyzer:
             path = self._access_path(target, env)
             if path is not None:
                 root, segments = path
-                self._set_path(env, ctx, root, segments, origins, line,
-                               compound)
+                self._set_path(
+                    env, ctx, root, segments, origins, line, compound,
+                    literal=rhs_node[2] if rhs_node is not None
+                    and rhs_node[0] == "str" and not rhs_node[3]
+                    else None)
                 if not compound:
                     self._set_structure(env, ctx, root, segments,
                                         rhs_node, line)
@@ -2837,6 +2918,10 @@ class _Analyzer:
             for interp in node[3]:
                 origins = origins.union(
                     _scalarize(self.eval_expr(interp, env, ctx)))
+            if len(node) > 4 and node[4] == "backtick":
+                # PHP `cmd $secret` executes a shell command with the
+                # secret in it, exactly like exec()/shell_exec().
+                ctx.hit(line, "log", origins)
             return origins
         if kind in ("array", "object"):
             origins = Origins()
@@ -3165,7 +3250,15 @@ class _Analyzer:
                 return element[0].copy()
         origins = self._container_origins(base, env, ctx)
         proven_prop = self.prop_taint.get(str(field))
-        if proven_prop and _is_proven(proven_prop) and origins:
+        if proven_prop and _is_proven(proven_prop):
+            # A class field or constructor this.<field> proven to
+            # hold a secret taints <object>.<field> even when the
+            # object variable itself carries no container taint
+            # (const a = new A(); el.textContent = a.v).  An exact
+            # clean element assignment was already returned above,
+            # so a proven-clean sibling/overwrite still passes.
+            # Property taint is keyed by field name across classes,
+            # conservative by name like method summaries.
             return _tainted(base[1])
         kept = set()
         for origin in origins:
@@ -3308,6 +3401,95 @@ class _Analyzer:
             ctx.call_paths[id(node)] = existing
         return self._map_origins(summary.returns, arg_by_param, line)
 
+    def _callback_summaries(self, node, env, ctx):
+        """Summaries for a callback argument in any named form:
+        closure, 'function_name', [$obj, 'method'],
+        ['Class', 'method'], a variable holding any of those, or a
+        first-class callable.  Cross-file names resolve through the
+        summaries built for every file."""
+        if node is None:
+            return []
+        if node[0] == "closure":
+            return [self.closure_summary(ctx.path, node, env)]
+        if node[0] == "str" and node[2]:
+            summary = self.functions.get(node[2].lower())
+            if summary is None:
+                summary = self.functions.get(
+                    node[2].lower().rsplit("\\", 1)[-1])
+            return [summary] if summary is not None else []
+        if node[0] == "array" and len(node[2]) == 2:
+            second = node[2][1][1]
+            if second is not None and second[0] == "str" and second[2]:
+                return list(self.methods.get(second[2].lower(), []))
+            return []
+        if node[0] in ("var", "ident"):
+            entry = env.get(node[2])
+            if entry is not None:
+                if isinstance(entry[2], _Summary):
+                    return [entry[2]]
+                if isinstance(entry[2], tuple) and entry[2][0] == "func":
+                    summary = self.functions.get(entry[2][1])
+                    return [summary] if summary is not None else []
+                if isinstance(entry[2], tuple) \
+                        and entry[2][0] == "method":
+                    return list(self.methods.get(entry[2][1], []))
+                if entry[3] and isinstance(entry[3], str):
+                    return self._callback_summaries(
+                        ("str", node[1], entry[3], []), env, ctx)
+            return []
+        if node[0] == "call" and node[3] and node[3][0][0] == "...":
+            func = node[2]
+            if func[0] == "ident":
+                summary = self.functions.get(
+                    func[2].lower().rsplit("\\", 1)[-1])
+                return [summary] if summary is not None else []
+            if func[0] == "access" and func[4]:
+                return list(self.methods.get(func[4].lower(), []))
+        return []
+
+    def _callback_return_hit(self, node, env, ctx, line, sink):
+        """A registered callback's return value is exposed by the
+        framework: add_filter content is rendered, a REST callback
+        return is the public response, a shortcode return is screen
+        HTML.  A proven secret in that return is a leak at the
+        registration, for closure, named and cross-file callbacks.
+        Returning only the filtered parameter or a retail value is
+        clean; permission_callback returns are never passed here."""
+        for summary in self._callback_summaries(node, env, ctx):
+            origins = summary.returns
+            for path_origins in summary.return_paths.values():
+                origins = origins.union(path_origins)
+            if _is_proven(origins):
+                ctx.hit(line, sink, _tainted(line))
+
+    def _rest_callback_nodes(self, node, env):
+        """Callback nodes from register_rest_route args: a direct
+        'callback' => ... entry, a list of route arrays, or a
+        variable holding such an array (literal element tracked)."""
+        nodes = []
+        if node is None:
+            return nodes
+        if node[0] in ("array", "object"):
+            for key_node, value_node in node[2]:
+                key = key_node[2] if key_node is not None \
+                    and key_node[0] in ("str", "ident") else None
+                if key == "callback":
+                    nodes.append(value_node)
+                elif value_node is not None and value_node[0] in (
+                        "array", "object"):
+                    nodes.extend(self._rest_callback_nodes(
+                        value_node, env))
+            return nodes
+        if node[0] in ("var", "ident", "access"):
+            path = self._access_path(node, env)
+            if path is not None:
+                entry = env.get(self._path_key(
+                    path[0], path[1] + ["callback"]))
+                if entry is not None and entry[3] \
+                        and isinstance(entry[3], str):
+                    nodes.append(("str", node[1], entry[3], []))
+        return nodes
+
     def _eval_call(self, node, env, ctx):
         _k, line, func, args = node
         # First-class callable creation: foo(...) / $obj->m(...)
@@ -3344,6 +3526,29 @@ class _Analyzer:
                 and base_node[0] == "ident" \
                 and base_node[2].lower() == "document":
             sink = "log"
+        if method_name in ("assign", "replace") and base_node is not None:
+            # location.assign(url) / window.location.assign(url):
+            # the secret leaves in the URL.  Object.assign and
+            # $wpdb->replace keep their existing treatment.
+            chain = []
+            walk0 = base_node
+            while walk0 is not None and walk0[0] == "access":
+                if walk0[4]:
+                    chain.append(walk0[4].lower())
+                walk0 = walk0[2]
+            if walk0 is not None and walk0[0] in ("var", "ident"):
+                chain.append(walk0[2].lower())
+            if "location" in chain:
+                sink = "log"
+        if method_name == "write" and base_node is not None:
+            chain = []
+            walk0 = base_node
+            while walk0 is not None and walk0[0] == "access":
+                if walk0[4]:
+                    chain.append(walk0[4].lower())
+                walk0 = walk0[2]
+            if "clipboard" in chain:
+                sink = "log"
         if func_name == "fetch":
             sink = "log"
         if func_name in _FIRST_ARG_SINKS and arg_origins:
@@ -3381,6 +3586,18 @@ class _Analyzer:
             sink = None  # returning form; taint flows to the result
         if sink:
             ctx.hit(line, sink, all_arg_origins)
+        # Registered callback returns are framework-exposed sinks.
+        if func_name == "add_filter" and len(args) >= 2:
+            self._callback_return_hit(args[1][1], env, ctx, line,
+                                      "screen")
+        elif func_name == "add_shortcode" and len(args) >= 2:
+            self._callback_return_hit(args[1][1], env, ctx, line,
+                                      "screen")
+        elif func_name == "register_rest_route" and len(args) >= 3:
+            for callback_node in self._rest_callback_nodes(
+                    args[2][1], env):
+                self._callback_return_hit(callback_node, env, ctx,
+                                          line, "public-response")
         if method_name in ("send", "sendmail") and base_node is not None \
                 and base_node[0] in ("var", "ident"):
             prefix = base_node[2] + "\0"
@@ -3401,19 +3618,113 @@ class _Analyzer:
                     "var", "ident", "access"):
                 path = self._access_path(target_node, env)
                 if path is not None:
-                    self._set_path(env, ctx, path[0],
-                                   path[1] + ["\0push"], pushed, line)
-                    # Numeric reads of a pushed element must fail:
-                    # record the first free numeric slots too.
-                    for _i in range(4):
-                        _k = self._path_key(path[0],
-                                            path[1] + [str(_i)])
-                        if _k not in env:
-                            self._set_path(env, ctx, path[0],
-                                           path[1] + [str(_i)],
-                                           pushed, line)
-                            break
+                    root, segments = path
+                    self._set_path(env, ctx, root,
+                                   segments + ["\0push"], pushed, line)
+                    # Exact numeric slots when the starting index is
+                    # known, so a safe pushed element stays safe:
+                    # $o=[]; array_push($o,$retail,$supplier_cost);
+                    # echo $o[0] passes, echo $o[1] fails.  When the
+                    # existing length is unknown the union stays on
+                    # the container as an element-secret, so any
+                    # numeric/dynamic read still fails.
+                    base_key = self._path_key(root, segments)
+                    prefix = base_key + "\0"
+                    numeric = []
+                    for key in list(env):
+                        if key.startswith(prefix):
+                            seg = key[len(prefix):].split("\0")[0]
+                            if seg.isdigit():
+                                numeric.append(int(seg))
+                    root_entry = env.get(base_key)
+                    known = root_entry is not None and (
+                        numeric or not root_entry[0]
+                        or base_key + "\0arraylit" in env)
+                    values = list(zip(
+                        [arg for _n, arg, _s in args[1:]],
+                        arg_origins[1:]))
+                    if known and func_name == "array_unshift":
+                        shift = len(values)
+                        moved = {}
+                        for key in list(env):
+                            if key.startswith(prefix):
+                                rest = key[len(prefix):]
+                                seg, _sep, tail = rest.partition("\0")
+                                if seg.isdigit():
+                                    moved[prefix + str(int(seg) + shift)
+                                          + (_sep + tail if _sep
+                                             else "")] = env.pop(key)
+                        env.update(moved)
+                        numeric = [n + shift for n in numeric]
+                        start = 0
+                    elif known:
+                        start = max(numeric) + 1 if numeric else 0
+                    else:
+                        start = None
+                    if start is not None:
+                        for offset, (arg_node, origins) in enumerate(
+                                values):
+                            slot = segments + [str(start + offset)]
+                            self._set_path(env, ctx, root, slot,
+                                           origins, line)
+                            self._set_structure(env, ctx, root, slot,
+                                                arg_node, line)
+                    elif pushed:
+                        old = env.get(base_key)
+                        merged = _containerize(
+                            pushed, element=True).union(
+                                old[0]) if old else _containerize(
+                                    pushed, element=True)
+                        env[base_key] = [merged.copy(), line, None,
+                                         old[3] if old else None]
+                        self._record_assigned(ctx, base_key, merged)
             return Origins()
+        if func_name in ("array_merge", "array_merge_recursive") \
+                and args:
+            # Exact element slots, like array_push: merging retail
+            # then supplier cost, index 0 is safe and index 1 leaks.
+            paths, merged, next_index, unknown = {}, Origins(), 0, False
+            for (_name, arg, _spread), origins in zip(args,
+                                                      arg_origins):
+                merged = merged.union(origins)
+                items = None
+                if arg is not None and arg[0] in ("array", "object"):
+                    items = [(key, value_origins)
+                             for key, value_origins, _node in
+                             ctx.array_item_origins.get(id(arg), [])]
+                elif arg is not None and arg[0] in (
+                        "var", "ident", "access"):
+                    src = self._access_path(arg, env)
+                    if src is not None:
+                        prefix = self._path_key(*src) + "\0"
+                        found = {}
+                        for key, entry in env.items():
+                            if key.startswith(prefix):
+                                seg = key[len(prefix):].split("\0")[0]
+                                if seg and seg not in (
+                                        "keys", "values", "elemonly",
+                                        "arraylit", "push"):
+                                    found[seg] = entry[0]
+                        if found:
+                            items = [(None if seg.isdigit() else seg,
+                                      found[seg])
+                                     for seg in sorted(
+                                         found,
+                                         key=lambda s: (not s.isdigit(),
+                                                        int(s) if s.isdigit()
+                                                        else s))]
+                if items is None:
+                    if origins:
+                        unknown = True
+                    continue
+                for key, value_origins in items:
+                    segment = str(next_index) if key is None else key
+                    if key is None:
+                        next_index += 1
+                    paths[(segment,)] = value_origins
+            if paths and not unknown:
+                ctx.call_paths[id(node)] = paths
+            return _containerize(merged, element=True)
         if func_name == "define" and len(args) >= 2:
             name_node = args[0][1]
             if name_node is not None and name_node[0] == "str" \
@@ -3483,11 +3794,25 @@ class _Analyzer:
                 return param_origins
             return _tainted(line)  # dynamic key can select the secret
 
+        if func_name in ("getallheaders", "apache_request_headers"):
+            # Whole request-header payload: Authorization and any
+            # API-key header are credentials.  A named safe header
+            # read stays clean through the safe-field path, while
+            # ['Authorization'] is a sensitive field name.
+            return _tainted(line, container=True)
         if func_name in ("constant", "getenv"):
             if args and args[0][1] is not None \
-                    and args[0][1][0] == "str" \
-                    and _literal_sensitive(args[0][1][2], broad=True):
-                return _tainted(line)
+                    and args[0][1][0] == "str" and args[0][1][2]:
+                name = args[0][1][2]
+                defined = self.const_taint.get(name)
+                if defined:
+                    # define('MYK', $api_key); echo constant('MYK');
+                    # same-file and cross-file (seed evaluates the
+                    # define before scan).
+                    return defined.copy()
+                if _literal_sensitive(name, broad=True):
+                    return _tainted(line)
+                return Origins()
             return all_arg_origins
         # extract / parse_str taint the local scope.
         if func_name in ("extract", "parse_str", "mb_parse_str"):
@@ -3537,6 +3862,37 @@ class _Analyzer:
             return self._apply_summary(self.functions[func_name], args,
                                        arg_origins, env, ctx, line,
                                        node=node)
+        # Direct SQL reads: $wpdb->get_var('SELECT supplier_cost ..')
+        # is a sensitive source even though no sensitive variable
+        # name appears.  Retail/balance columns stay clean here;
+        # balance mutation is high-risk classification, above.
+        if method_name in ("get_var", "get_row", "get_results",
+                           "get_col", "get_results_by_id") and args:
+            sql_literals = []
+
+            def collect_sql(node):
+                if isinstance(node, tuple):
+                    if node and node[0] == "str" and len(node) > 2 \
+                            and isinstance(node[2], str):
+                        sql_literals.append(node[2])
+                        return
+                    for part in node:
+                        if isinstance(part, (tuple, list)):
+                            collect_sql(part)
+                elif isinstance(node, list):
+                    for part in node:
+                        collect_sql(part)
+
+            collect_sql(args[0][1])
+            sql = " ".join(sql_literals)
+            if sql and re.search(
+                    r"\bselect\b", sql, re.I) and any(
+                        _is_sensitive_name(word)
+                        for word in re.findall(
+                            r"[A-Za-z_][A-Za-z0-9_]*", sql)):
+                if method_name in ("get_row", "get_results"):
+                    return _tainted(line, container=True)
+                return _tainted(line)
         # Known method summary (any class; conservative by name).
         if method_name in ("send", "sendmail") and base_node is not None \
                 and base_node[0] in ("var", "ident"):
@@ -3868,9 +4224,15 @@ _BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
 
 
 def _deployable_names():
-    roots = [Path("wp-content/plugins"), Path("wp-content/themes")]
-    return sorted(str(p) for r in roots if r.exists()
-                  for p in r.rglob("*") if p.is_file()
+    # All deployable wp-content, not only plugins/themes:
+    # mu-plugins are auto-loaded by WordPress, and any other
+    # wp-content root can be deployed or included.  A source in
+    # plugins with an unchanged sink in mu-plugins (or the reverse)
+    # is a changed-dependent leak, not an invisible one.
+    root = Path("wp-content")
+    if not root.exists():
+        return []
+    return sorted(str(p) for p in root.rglob("*") if p.is_file()
                   and "tests" not in p.parts)
 
 
@@ -3893,14 +4255,15 @@ def _base_files(base, extra_names):
     import io
     import tarfile
     files = {}
-    for root in ("wp-content/plugins", "wp-content/themes"):
+    for root in ("wp-content",):
         try:
             archive = subprocess.run(
                 ["git", "archive", base, "--", root],
                 capture_output=True, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 for member in tar.getmembers():
-                    if not member.isfile() or Path(
+                    if not member.isfile() or "tests" in Path(
+                            member.name).parts or Path(
                             member.name).suffix.lower() in \
                             _BINARY_SUFFIXES:
                         continue
@@ -3929,29 +4292,383 @@ def _scan(files, added):
     return analyzer, analyzer.run()
 
 
-def _enabling_hits(analyzer, files, added):
-    """Adding only the call/hook that enables a pre-existing leak
-    (leak(); or add_action('init', 'leak')) touches that leak."""
-    called = set()
+_TRUTHY = r"(?:true|1|yes|on|enabled)"
+def _enabling_hits(analyzer, files, added, head_hits=()):
+    """Enabling a pre-existing leak touches that leak, even when the
+    added line does not name the leak function:
+
+    - adding the call/hook: leak(); add_action('init', 'leak');
+    - flipping a guard: $enabled = false -> true (also define(),
+      $config['enabled'] = true, return true in a guard function,
+      or an added if (true) condition) where the guard name is used
+      in a condition in a file holding a hit or calling a leak;
+    - adding include/require of a file whose top level leaks
+      (transitively through literal includes).
+
+    A safe flip/include, or a flip whose name guards no hit, passes.
+    Fully dynamic include targets with no literal name are the
+    documented neutral-name residual."""
+    added_text = {}
     for path, lines in added.items():
+        # Only deployable code can enable a leak.  Fixture strings
+        # in tests/stories and examples in this gate's own comments
+        # are not enabling changes.
+        if not path.startswith("wp-content/"):
+            continue
         text = files.get(path, "").splitlines()
-        for n in lines:
-            if 1 <= n <= len(text):
-                called.update(w.lower() for w in
-                              re.findall(r"[A-Za-z_]\w*", text[n - 1]))
-                called.update(w.lower() for w in re.findall(
-                    r"['\"]([A-Za-z_]\\w*)['\"]", text[n - 1]))
-    hits = []
+        added_text[path] = [text[n - 1] for n in sorted(lines)
+                            if 1 <= n <= len(text)]
+    called = set()
+    for lines in added_text.values():
+        for line in lines:
+            # Call/hook forms only: leak(); $o->leak();
+            # add_action('init', 'leak'); $cb = 'leak';
+            # Including a file named leak.php is not calling leak().
+            called.update(w.lower() for w in re.findall(
+                r"([A-Za-z_]\w*)\s*\(", line))
+            called.update(w.lower() for w in re.findall(
+                r"['\"]([A-Za-z_][A-Za-z0-9_\\]*)['\"]", line))
+    hits, seen = [], set()
+
+    def report(path, line, sink):
+        key = (path, line, sink)
+        if key not in seen:
+            seen.add(key)
+            hits.append({"path": path, "line": line, "sink": sink,
+                         "source_line": line, "source_path": path})
+
     summaries = list(analyzer.functions.items())
     for name, methods in analyzer.methods.items():
         summaries.extend((name, m) for m in methods)
-    for name, summary in summaries:
-        if name.rsplit("\\", 1)[-1] in called and summary.unconditional:
+    leak_summaries = [(name.rsplit("\\", 1)[-1], summary)
+                      for name, summary in summaries
+                      if summary.unconditional]
+    for name, summary in leak_summaries:
+        if name in called:
             for hit_line, sink in summary.unconditional:
-                hits.append({"path": summary.path or "?", "line": hit_line,
-                             "sink": sink, "source_line": hit_line,
-                             "source_path": summary.path or "?"})
+                report(summary.path or "?", hit_line, sink)
+
+    # --- guard flips -------------------------------------------------
+    guard_names = set()
+    literal_true_condition_files = set()
+    for path, lines in added_text.items():
+        for line in lines:
+            for m in re.finditer(
+                    r"\$?([A-Za-z_]\w*)\s*(?:\]|->\s*([A-Za-z_]\w*))?"
+                    r"\s*=(?![=>])\s*['\"]?" + _TRUTHY + r"['\"]?\s*;",
+                    line, re.I):
+                guard_names.add((m.group(2) or m.group(1)).lower())
+            for m in re.finditer(
+                    r"define\s*\(\s*['\"]([A-Za-z_]\w*)['\"]\s*,\s*"
+                    r"['\"]?" + _TRUTHY + r"\b", line, re.I):
+                guard_names.add(m.group(1).lower())
+            for m in re.finditer(
+                    r"['\"]([A-Za-z_]\w*)['\"]\s*(?:=>|:)\s*['\"]?"
+                    + _TRUTHY + r"\b", line, re.I):
+                guard_names.add(m.group(1).lower())
+            for m in re.finditer(
+                    r"(?:\[\s*['\"]([A-Za-z_]\w*)['\"]\s*\]"
+                    r"|->\s*([A-Za-z_]\w*))\s*=(?![=>])\s*['\"]?"
+                    + _TRUTHY + r"\b", line, re.I):
+                guard_names.add((m.group(1) or m.group(2)).lower())
+            for m in re.finditer(
+                    r"(?:update_option|add_option|set_transient)"
+                    r"\s*\(\s*['\"]([A-Za-z_]\w*)['\"]\s*,\s*['\"]?"
+                    + _TRUTHY + r"\b", line, re.I):
+                guard_names.add(m.group(1).lower())
+            if re.search(r"\breturn\s+true\s*;", line):
+                before = files.get(path, "").splitlines()
+                added_line_no = None
+                for n in sorted(added.get(path, ())):
+                    if 1 <= n <= len(before) and before[n - 1] == line:
+                        added_line_no = n
+                if added_line_no:
+                    for prev in range(added_line_no, 0, -1):
+                        fm = re.search(
+                            r"function\s+([A-Za-z_]\w*)\s*\(",
+                            before[prev - 1])
+                        if fm:
+                            guard_names.add(fm.group(1).lower())
+                            break
+            if re.search(r"\b(?:if|elseif|while)\s*\(\s*"
+                         r"(?:true|1)\s*\)", line):
+                literal_true_condition_files.add(path)
+    if guard_names or literal_true_condition_files:
+        def guards_hit(path):
+            if path in literal_true_condition_files:
+                return True
+            for raw in files.get(path, "").splitlines():
+                if not re.search(r"\b(?:if|elseif|while)\b|\?|&&|\|\|",
+                                 raw):
+                    continue
+                words = {w.lower() for w in
+                         re.findall(r"[A-Za-z_]\w*", raw)}
+                if words & guard_names:
+                    return True
+            return False
+
+        for hit in head_hits:
+            if guards_hit(hit["path"]):
+                report(hit["path"], hit["line"], hit["sink"])
+        for name, summary in leak_summaries:
+            for path, text in files.items():
+                if path == summary.path:
+                    continue
+                if re.search(r"\b" + re.escape(name) + r"\b", text) \
+                        and guards_hit(path):
+                    for hit_line, sink in summary.unconditional:
+                        report(summary.path or "?", hit_line, sink)
+                    break
+
+    # --- include / require -------------------------------------------
+    def include_targets(text):
+        targets = []
+        for m in re.finditer(
+                r"\b(?:include|include_once|require|require_once)\b"
+                r"[^;]*?['\"]([^'\"]+)['\"]", text):
+            targets.append(m.group(1))
+        return targets
+
+    def resolve(target):
+        base = target.replace("\\", "/").rstrip("/").split("/")[-1]
+        return [p for p in files
+                if p == target or p.endswith("/" + target.lstrip("/"))
+                or p.rsplit("/", 1)[-1] == base]
+
+    included = []
+    for path, lines in added_text.items():
+        joined = "\n".join(lines)
+        if not re.search(
+                r"\b(?:include|include_once|require|require_once)\b",
+                joined):
+            continue
+        targets = include_targets(joined)
+        if not targets:
+            targets = re.findall(r"['\"]([^'\"]+\.(?:php|inc|js))['\"]",
+                                 joined)
+        for target in targets:
+            included.extend(resolve(target))
+    queue, visited = list(included), set()
+    while queue:
+        path = queue.pop()
+        if path in visited:
+            continue
+        visited.add(path)
+        for target in include_targets(files.get(path, "")):
+            queue.extend(resolve(target))
+    if visited:
+        definition_lines = {
+            (summary.path, hit_line)
+            for _name, summary in leak_summaries
+            for hit_line, _sink in summary.unconditional}
+        for hit in head_hits:
+            # Only top-level leaks in the included file are enabled
+            # by including it; an unused function definition is not.
+            if hit["path"] in visited and (
+                    hit["path"], hit["line"]) not in definition_lines:
+                report(hit["path"], hit["line"], hit["sink"])
     return hits
+
+
+# Full-tree (rollback dispatch) allowlist.  Each entry is
+# (path, sink, sha256 of the normalised sink line, occurrence count,
+# reason).  It applies only to --full-tree / base==head dispatch
+# scans, never to a pull-request diff: touching, duplicating or
+# editing an allowlisted line changes its hash or count and fails.
+# Every entry is a legitimate pre-existing use reviewed in repair 12:
+# a credential sent only to its own service, a secret stored
+# server-side, a hashed/one-time value, or an internal call whose
+# argument is an idempotency/rate-limit key, not an exposure.
+_FULL_TREE_ALLOWLIST = (
+    ('wp-content/plugins/chilly-chatbot/chilly-chatbot.php', 'log',
+     '3f14e93d0bc7c50bbedc753091a981d74a897628a56971f798c2e3b7b68e85e7', 1,
+     'internal chatbot rate-limit check'),  # line 464 at repair 12
+    ('wp-content/plugins/chilly-chatbot/chilly-chatbot.php', 'log',
+     '997d097c38781c1f3d76902c6dbdf0afbb127059bfee0a6d14f4dc980369fab4', 1,
+     'chatbot rate-limit counter stored as transient'),  # line 444 at repair 12
+    ('wp-content/plugins/chilly-chatbot/chilly-chatbot.php', 'log',
+     'cd78f3c89a13a5dd810353f529643445887aa559f94ef4783511c2c327cf9963', 1,
+     'configured LLM endpoint: own Authorization header plus consented question and website sources'),  # line 348 at repair 12
+    ('wp-content/plugins/chilly-chatbot/chilly-chatbot.php', 'log',
+     'f079eb024a15ba5a559f68f6831f112d53ca03db2aa74400f76d4157251ec912', 1,
+     'internal support-ticket creation with submitter email'),  # line 484 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '00a9025cb519fbe979dfb83e26e391c0b065bcf1da3df8ed109d59e56b02ec40', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 967 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '0371b4ba91895748a9a95b392ec6e78cc761c20caa05869f09570175bac87d5f', 1,
+     'owner marketing-email opt-in preference meta'),  # line 3726 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '17795434b2e348056a7461cb5855ef1a8bebe4a934bdb4c09da53f923ab8eec8', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 893 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '25309dfb1bbbfd64e4284aad30ca696b83261b75ae581d07cceb664b633ccb72', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 892 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '256b93a53b7ec57cda8dee5d09ee531c40f509e907741532887ce50f2925dc23', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 904 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '2b17af8fbdfc517ad06f364983fe97b8b73b28c54394af0d582bf2c401d4e4dc', 1,
+     'server-side catalogue sync storing private supplier/retail meta'),  # line 1885 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3112cd8cf4ede3318f4ca5e95ff05efb48c1621eb169d74cc03403a8a8af4eae', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 2414 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3392d9f2285005ebd0a3028b475e4c2b05cbf8b41fa69b05e59225bbaa709c42', 1,
+     'login rate-limit/atomic claim keyed by md5 of email'),  # line 2964 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '35fddd3a2b659e43d6d96e14c93b03558b74fa56492ef54db0de1d2aeb3bc17e', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 909 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3bae86882ae64789696fa081125d450a086a4f65377f847b38718bd41cd47618', 1,
+     'server-side catalogue sync storing private supplier/retail meta'),  # line 2073 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3c47a7fdf7d2d5ab0e7231dc0dc26f0a61946802235911c3b1b657f7d71cafcc', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 3687 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3ca5c6afa5535eb85ae2f4bca0c68ac527574c199ad885c80e16eb3f9ef30c5d', 1,
+     'signed httponly login-email cookie for code verification'),  # line 2936 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '3e62e53666b8b8b166c6c56b3f6f316e8efec6f0ee3dee1dc2d81d1715568c83', 1,
+     'server-side catalogue sync storing private supplier/retail meta'),  # line 1579 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '4334d56e6c0e844f19856cf5d63013ef1f93a5d2f2c72fe519116dc7e255cf66', 1,
+     'login code stored only as wp_hash in transient'),  # line 2933 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '566db93fbb614bac8a770b6697a353de44c254d5cf7fdd8ba39fd849f5fff5c6', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 851 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '56e262524d1d41fbb8fdaf579b3682a50d2aca824f6eb662fec5e60685de6d7b', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 955 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '5dfe2a6ba7ef23b982eb9f9eb1b89e362b7b896a89fef088ba2b075c5f1dba91', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 910 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '62d30534805c77342fd886ea3fb6d46a8d1429c16d9fb4f6a657b3faea895d5b', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 908 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '73883ca07c466581f281555683a874a95a240a7feb7676c56df77c2b6966d91e', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 894 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '752815402ec737e400c79c9b30d955207e7ee0772f13ac01e50a2e7902d5fc76', 2,
+     'signed eSIMAccess catalogue request to supplier API with own credentials'),  # line 1808 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '90427ad4ff1578140a7c82d404bd4d79a7a2ff92894af2e186a78f85bd8da8b1', 1,
+     'one-time login code mailed to its owner'),  # line 2934 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     '9daa092c8d4e46d0a401d754e2eb9fb8de9b13eff1072532e4f410303e6767a7', 1,
+     'login rate-limit/atomic claim keyed by md5 of email'),  # line 2929 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'b0101fa8bafa0591d25b96afce874ba0b53c7009067a1d0b62d19a3dfcee5e28', 1,
+     'login rate-limit/atomic claim keyed by md5 of email'),  # line 2959 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'b2d7fd68a6c7cb26855e91d68b2727172d0cd4ab7db6089e5c33fb4e69772a4c', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 890 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'bf68e65e0a6280741f76fc8b64991c6375bc1f3542b7b2439de49dc0afb39da8', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 889 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'c0505041ca314041f5d5773ccd37f75c61072d02fc71e5e546f99103e779e4bd', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 2415 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'c6a79c47f8072efdee3585b7ee22ec0e0a0ec4e1b49babdb223d7205433b80fd', 3,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 919 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'cb0b80e510643bea67de643ddd0cb94382dfb8a4af4f3a95a66f279aa7a50872', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 902 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'd3ff45a97696e9052aa62af03d33c5c800451c99394796f58def9954389dceeb', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 888 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'd4bc9173064352e14fce55cd51dd0592bd7a52688501ce0ab615c8fa560675c8', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 956 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'd8207de12b5ec56c60e9a6d704c7c13aefa482fed35b210b204d38a94d0bf07d', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 3684 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'dac92068eb0fdd87d7222fba6f5525a1565ac34f6a8f043e759f8da22da0ff54', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 3686 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'dbc46f7d58c5136eccd7f31c51aaf34e6a35c487eeb1c836f37e5469a72af854', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 968 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'e341eb457d1a4cfce1c6005f8365d3f48f9063338df16aa584882d0674603e56', 1,
+     'signed eSIMAccess catalogue request to supplier API with own credentials'),  # line 1393 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'e344898204ab1e504a7f8b83f9a20e1f9dc17257f530e9d0d2b785808b25a4f1', 1,
+     'login rate-limit/atomic claim keyed by md5 of email'),  # line 2969 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'ed7a6cdd70e5ebeafc5577759ac75dd45006d2759483bcc8a256a967b3bb5246', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 3685 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'ef004f49fc1f2a15ea99387c53ec42b3e5a04f9ba50b2d9389cf94ea234f1355', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 891 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'f7c404bb9da5e24a4c916518eaa1f85bea18bf67f758c4439c64cc16e1b308e2', 1,
+     'internal wallet ledger/audit call; idempotency key and cents stored server-side'),  # line 689 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'log',
+     'fb2da953c11a05ef86b66301b4d54172907eee298ec5a55dc9d2c0dc439b757a', 1,
+     'support-ticket status/category metadata and signed redirect'),  # line 2418 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     '0811b17a8ad9e919d1cfbe47024db3e5a41bbf85d91c497d7cd0211f72ab62a7', 1,
+     'dry-run store simulation form token/shortcode HTML'),  # line 3310 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     '20768476550a869945cf1a14c9987ae82d9917cd0cc1019c141c53061394f17f', 1,
+     'destination shortcode retail plan HTML'),  # line 4498 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     '3a78f6e004029ea22899847b97f0dedc6df12d9992c5d46bfc6e05a2837bddd4', 1,
+     'login shortcode form; owner email field only'),  # line 2905 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     '660378a89274643cc5258cfc1fa76c1eacadc2a8aff2e813e4a3987d27c303ff', 1,
+     'dry-run store simulation form token/shortcode HTML'),  # line 3316 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     'c748ec1fa3f39514b3992d9cb12c49869dda40e059d65847dc814194f01212f8', 1,
+     'login shortcode form; owner email field only'),  # line 2920 at repair 12
+    ('wp-content/plugins/example-hello-v2/example-hello-v2.php', 'screen',
+     'fb1620d214576adaf8485dc8d239aaac944543964f0f0e063e4d514655f95358', 1,
+     'destination shortcode retail plan HTML'),  # line 4497 at repair 12
+    ('wp-content/plugins/example-hello-v2/src/FactoryDashboard.php', 'log',
+     '01778f4c6e229a7761c9a6fbdd90ec62f33e884761fb68e3b09fd866b55f31e7', 1,
+     'deploy-ensure one-time token file read/hook, compared server-side, never output'),  # line 493 at repair 12
+    ('wp-content/plugins/example-hello-v2/src/FactoryDashboard.php', 'log',
+     'f54d28690dc78348eab77d5520ee2e6352c2bb6070e6d2cb46b7b407d4d8565d', 1,
+     'deploy-ensure one-time token file read/hook, compared server-side, never output'),  # line 525 at repair 12
+    ('wp-content/themes/chilly-lean/functions.php', 'screen',
+     'd13430dba797d7748a50da003cbb6114f47ef3b937a4690233d4421e8a96ba28', 1,
+     'retail plan shortcode HTML from published products'),  # line 368 at repair 12
+    ('wp-content/themes/chilly-lean/patterns/destination-picker.php', 'screen',
+     '50ce2e2b4fbd572e704b1b55484b879276faf75202ffd4855aa1bcaa697e76d6', 1,
+     'retail plan shortcode HTML from published products'),  # line 8 at repair 12
+)
+
+
+def _sink_line_hash(files, hit):
+    import hashlib
+    lines = files.get(hit["path"], "").splitlines()
+    if not 1 <= hit["line"] <= len(lines):
+        return ""
+    normalised = " ".join(lines[hit["line"] - 1].split())
+    return hashlib.sha256(normalised.encode()).hexdigest()
+
+
+def _apply_full_tree_allowlist(files, hits,
+                               allowlist=_FULL_TREE_ALLOWLIST):
+    """Return (kept_hits, allowed_hits).  Count-aware: an entry
+    allows exactly its recorded number of identical sink lines."""
+    from collections import Counter
+    remaining = Counter((path, sink, digest)
+                          for path, sink, digest, count, _reason
+                          in allowlist
+                          for _ in range(count))
+    kept, allowed = [], []
+    for hit in hits:
+        key = (hit["path"], hit["sink"], _sink_line_hash(files, hit))
+        if remaining.get(key, 0) > 0:
+            remaining[key] -= 1
+            allowed.append(hit)
+        else:
+            kept.append(hit)
+    return kept, allowed
 
 
 def main(argv=None):
@@ -3993,8 +4710,25 @@ def main(argv=None):
         print(f"money-secrecy-gate: FAIL unreadable {exc}")
         return 1
     tier, reasons = classify(names, "\n".join(changed_files.values()))
-    if a.full_tree:
-        _analyzer, hits = _scan(files, {})
+    # Rollback dispatch has no before sha, so the workflow passes
+    # base == head.  That must never be an empty-diff PASS on a
+    # leaking tree: it is a full-tree secrecy scan of the exact ref
+    # being redeployed, with only the narrow documented allowlist
+    # for legitimate pre-existing uses.  A clean rollback passes; a
+    # leaking ref fails.
+    try:
+        same_commit = _git("rev-parse", a.base).strip() == \
+            _git("rev-parse", a.head).strip()
+    except subprocess.CalledProcessError:
+        same_commit = a.base == a.head
+    allowed = []
+    if a.full_tree or same_commit or not names:
+        _analyzer, all_hits = _scan(files, {})
+        hits, allowed = _apply_full_tree_allowlist(files, all_hits)
+        if allowed:
+            print(f"money-secrecy-gate: full-tree allowlist applied "
+                  f"to {len(allowed)} legitimate pre-existing "
+                  f"use(s); see _FULL_TREE_ALLOWLIST reasons")
     else:
         # Changed + dependents: unchanged files are scanned as
         # context so a source added in one file fails at a sink in
@@ -4029,7 +4763,7 @@ def main(argv=None):
                     hits.append(hit)
                     seen.add((hit["path"], hit["line"], hit["sink"]))
                     excess -= 1
-        for hit in _enabling_hits(analyzer, files, added):
+        for hit in _enabling_hits(analyzer, files, added, head_hits):
             key = (hit["path"], hit["line"], hit["sink"])
             if key not in seen:
                 hits.append(hit)

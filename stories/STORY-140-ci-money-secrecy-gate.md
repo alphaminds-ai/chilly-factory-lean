@@ -42,7 +42,8 @@ Contract:
   tree is context, and a hit is reported when the change touches
   its source or sink, creates it against the base tree, or adds
   the enabling call/hook; rollback workflow_dispatch with an
-  empty before sha scans with an empty diff instead of failing.
+  empty before sha scans with an empty diff instead of failing
+  (superseded by repair 12 full-tree dispatch scan below).
   Source synonyms include secret, token, password, credential,
   webhook_secret, api_secret, supplier_rate, partner_cost,
   net_cost, trade_price, buy_rate, margin, activation_link, eid,
@@ -57,6 +58,51 @@ Contract:
   Billing, money, balance, credits, topup, invoice, api-keys,
   auth and transactions paths and debit_wallet, issue_refund,
   process_payout and charge_card content are high risk.
+- Repair 12 (2026-12-24): changed-dependents context is all
+  deployable wp-content, including mu-plugins and every other
+  wp-content root, at head and at base. Enabling changes fail even
+  when they do not name the leak: flipping a guard
+  ($enabled false to true, define(), config element, guard-function
+  return true, added if (true)) that guards a hit or a leak call,
+  and adding include/require of a file whose top level leaks
+  (transitively through literal includes). Rollback
+  workflow_dispatch is a full-tree secrecy scan of the exact ref
+  (base == head in the gate, --full-tree in staging-deploy.yml),
+  never an empty-diff pass: a clean rollback passes and a leaking
+  ref fails. Legitimate pre-existing uses are allowlisted only for
+  that full-tree scan, by exact path, sink, normalised sink-line
+  hash and occurrence count, each with a documented reason in
+  _FULL_TREE_ALLOWLIST; a new, duplicated or edited leaking line
+  fails, and the allowlist never applies to a pull-request diff.
+  Sinks include PHP backtick execution, constant() of a define()
+  secret, insertAdjacentText, append, replaceChildren,
+  document.writeln, location.assign, clipboard.writeText,
+  console.warn/error/info and document.title. Registered callback
+  returns are sinks: add_filter and add_shortcode returns are
+  screen, register_rest_route callback returns are public
+  response, for closure, named, method, variable-args and
+  cross-file callbacks; permission_callback and returning only the
+  filtered parameter or a retail value pass. JS class fields and
+  constructor this.<field> carry taint to <object>.<field> sinks.
+  Credential sources include HTTP_AUTHORIZATION and
+  getallheaders()/apache_request_headers() Authorization;
+  $wpdb->get_var() and friends selecting a sensitive column are
+  sources, direct SQL mutating a balance (including
+  meta_key='balance') is high risk, otp and ssn are sensitive, and
+  api_key.php is high risk. A safe array_push/array_unshift element
+  keeps its exact index: pushing retail then supplier cost, index
+  0 passes and index 1 fails, same-file and cross-file. Each class
+  has bad and safe fixtures through check(), and dependents,
+  enabling and dispatch fixtures through main().
+- Neutral-name residual: the gate keys on named signals. A secret
+  renamed to a neutral field carries no signal and can pass, for
+  example $r['amount'] decoded from JSON, and a money operation
+  named settle(), transfer_funds() or grant_points() can classify
+  standard. PASS is not proof against renamed fields or
+  operations; independent reviewer and security review on the
+  exact head remain the control for that residual. Fully dynamic
+  dispatch/include targets with no literal name are the same
+  residual.
 - Schema, payout, refund, supplier adapter, wallet, ledger,
   checkout, and provisioning changes are high risk and MUST NOT
   auto-merge without the policy-approved label, which is applied
