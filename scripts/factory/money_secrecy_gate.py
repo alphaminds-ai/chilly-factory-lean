@@ -3806,9 +3806,9 @@ class _Analyzer:
                 name = args[0][1][2]
                 defined = self.const_taint.get(name)
                 if defined:
-                    # define('MYK', $api_key); echo constant('MYK');
-                    # same-file and cross-file (seed evaluates the
-                    # define before scan).
+                    # A constant defined from a secret, read back
+                    # through constant(), same-file and cross-file
+                    # (seed evaluates the define before scan).
                     return defined.copy()
                 if _literal_sensitive(name, broad=True):
                     return _tainted(line)
