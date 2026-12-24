@@ -223,6 +223,138 @@ class Story140(unittest.TestCase):
         ok, _, _, hits = gate.check(list(same), same,
                                     labels=("policy-approved",))
         self.assertTrue(ok, hits)
+
+    def test_repair9_doubly_parenthesised_comparison_operands(self):
+        # Balanced parser: any parenthesis depth, calls inside the
+        # operand, result is only a boolean. Same-file and cross-file.
+        for rhs in ("(($order->get_total() - $supplier_cost)) > 0",
+                    "((floatval($supplier_cost) * 1.2)) < $retail_price",
+                    "(foo(bar($supplier_cost)) - $x) > 0",
+                    "((($order->get_total()))) > $supplier_cost",
+                    "((count($items)) > $supplier_cost)"):
+            same = {"wp-content/plugins/x/rest.php":
+                    f"<?php $v = {rhs}; wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(same), same,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (rhs, hits))
+            cross = {"wp-content/plugins/x/a.php": f"<?php $v = {rhs};",
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(cross), cross,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (rhs, hits))
+        # Boolean beside the raw value still fails.
+        bad = {"wp-content/plugins/x/rest.php":
+               "<?php wp_send_json(array('ok' => "
+               "(($order->get_total() - $supplier_cost)) > 0,"
+               " 'c' => $supplier_cost));"}
+        ok, _, _, hits = gate.check(list(bad), bad,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+
+    def test_repair9_double_quoted_literal_is_safe_operand(self):
+        # A non-sensitive, non-interpolated double-quoted literal is
+        # a safe operand exactly like the single-quoted form.
+        for rhs in ('$api_key === "expected"', '"expected" === $api_key',
+                    '$supplier_cost > "10"', '$api_key !== ""',
+                    '$api_key === "expected" ? "y" : "n"'):
+            cross = {"wp-content/plugins/x/a.php": f"<?php $v = {rhs};",
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(cross), cross,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (rhs, hits))
+            same = {"wp-content/plugins/x/rest.php":
+                    f"<?php $v = {rhs}; wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(same), same,
+                                        labels=("policy-approved",))
+            self.assertTrue(ok, (rhs, hits))
+        container = {"wp-content/plugins/x/a.php":
+                     '<?php $out["m"] = $api_key === "expected";',
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json($out);"}
+        ok, _, _, hits = gate.check(list(container), container,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        # Interpolated double-quoted strings still leak.
+        for text in ('<?php error_log("cost $supplier_cost");',
+                     '<?php echo "key ${api_key}";'):
+            self.assertTrue(gate.scan_text(
+                "wp-content/plugins/x/a.php", text), text)
+
+    def test_repair9_bareword_array_interpolation_leaks(self):
+        # Simple-syntax $plan[wholesale_cost] in a double-quoted
+        # string is the quoted-key access and must fail, same-file
+        # and cross-file. Safe bareword keys pass.
+        for text in ('<?php error_log("cost $plan[wholesale_cost]");',
+                     '<?php error_log("cost $a[supplier_cost]");',
+                     '<?php echo "k $a[api_key]";',
+                     '<?php error_log("cost {$plan[wholesale_cost]}");'):
+            self.assertTrue(gate.scan_text(
+                "wp-content/plugins/x/a.php", text), text)
+        cross = {"wp-content/plugins/x/a.php":
+                 '<?php $v = "cost $a[supplier_cost]";',
+                 "wp-content/plugins/x/rest.php":
+                 "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(cross), cross,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+        for text in ('<?php error_log("name $plan[name]");',
+                     '<?php error_log("price $plan[retail_price]");'):
+            self.assertEqual([], gate.scan_text(
+                "wp-content/plugins/x/a.php", text), text)
+
+    def test_repair9_assignment_inside_comparison_operand(self):
+        # The inner assignment target holds the raw value even though
+        # the comparison result is a clean boolean.
+        for stmt in ("$w = ($v = $supplier_cost) > 0;",
+                     "$w = (($v = $supplier_cost) === $x);",
+                     "$w = foo($v = $supplier_cost) > 0;",
+                     "$h = hash('sha256', $v = $supplier_cost);"):
+            same = {"wp-content/plugins/x/rest.php":
+                    f"<?php {stmt} wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(same), same,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, stmt); self.assertTrue(hits, stmt)
+            cross = {"wp-content/plugins/x/a.php": f"<?php {stmt}",
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json(array('p' => $v));"}
+            ok, _, _, hits = gate.check(list(cross), cross,
+                                        labels=("policy-approved",))
+            self.assertFalse(ok, stmt); self.assertTrue(hits, stmt)
+        container = {"wp-content/plugins/x/a.php":
+                     "<?php $w = (($out['x'] = $supplier_cost) > 0);",
+                     "wp-content/plugins/x/rest.php":
+                     "<?php wp_send_json($out);"}
+        ok, _, _, hits = gate.check(list(container), container,
+                                    labels=("policy-approved",))
+        self.assertFalse(ok); self.assertTrue(hits)
+        # A clean inner assignment stays clean.
+        safe = {"wp-content/plugins/x/a.php":
+                "<?php $w = (($v = $retail_price) > 0);",
+                "wp-content/plugins/x/rest.php":
+                "<?php wp_send_json(array('p' => $v));"}
+        ok, _, _, hits = gate.check(list(safe), safe,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+
+    def test_repair9_container_safe_field_and_function_summary(self):
+        # Safe field of a payload passes; bare payload and the
+        # sensitive field fail. A helper that sinks its parameter
+        # fails only when called with a secret.
+        safe = {"wp-content/plugins/x/rest.php":
+                "<?php $v = $plan['name']; wp_send_json(array('p' => $v));"
+                " function show($x) { echo $x; } show($retail_price);"}
+        ok, _, _, hits = gate.check(list(safe), safe,
+                                    labels=("policy-approved",))
+        self.assertTrue(ok, hits)
+        for text in ("<?php wp_send_json($plan);",
+                     "<?php echo $plan['wholesale_cost'];",
+                     "<?php function show($x) { echo $x; }"
+                     " show($supplier_cost);"):
+            self.assertTrue(gate.scan_text(
+                "wp-content/plugins/x/rest.php", text), text)
+
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})

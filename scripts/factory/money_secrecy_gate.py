@@ -2,9 +2,11 @@
 """Story 140: risk-tiered supplier-secrecy and money-safety CI gate.
 
 Not a plain text search. The gate (1) classifies a change as high
-risk from its paths and content, (2) tracks taint from sensitive
-sources (raw supplier cost, supplier keys, activation secrets,
-personal data) through variable assignments, and (3) fails when a
+risk from its paths and content, (2) tokenises and parses PHP/JS
+into an AST and tracks taint from sensitive sources (raw supplier
+cost, supplier keys, activation secrets, personal data) through
+assignments anywhere in an expression, containers, string
+interpolation and function summaries, and (3) fails when a
 tainted value or a sensitive field reaches a sink: a public
 response, a language-model tool, a log line, or a partner/customer
 screen. High-risk pull requests additionally require the
@@ -138,191 +140,2992 @@ def _sink_for(path, stmt):
 
 
 
-SAFE_CALL = re.compile(
-    r"(?:hash|hash_hmac|redact\w*|mask\w*|count|strlen|boolval|empty|isset"
-    r"|get_the_title|get_the_id|intval|absint)"
-    r"\s*\((?:[^()]|\([^()]*\))*\)", re.I)
-SAFE_CMP = re.compile(
-    r"(?:''\s*!==\s*\$\w+|\$\w+\s*!==\s*''|''\s*===\s*\$\w+"
-    r"|\$\w+\s*===\s*'')")
-WHOLE_PAYLOAD = re.compile(
-    r"\$(?:current_user|wc_order|selected_(?:supplier|provider|plan|order|user|customer|product)s?(?:_(?:data|details|response|payload|profile))?|"
-    r"(?:supplier|provider|plan|order|user|customer|product)s?"
+# --- Balanced parser / AST taint analysis (Story 140 repair) ----------
+# The regex operand stripping used before repair 9 could not span
+# balanced parentheses, masked a non-sensitive double-quoted literal
+# to spaces (false-fail in comparisons), erased bareword array keys
+# in string interpolation (leak), and stripped assignments hidden
+# inside comparison operands (leak).  The gate therefore tokenises
+# and parses PHP/JS into an AST and evaluates taint over the tree:
+# comparisons and proven-safe wrappers yield a clean boolean/hash,
+# but every sub-expression is still visited, so an assignment or a
+# sink call nested inside an operand keeps its side effect.
+_WHOLE_NAME = re.compile(
+    r"(?:current_user|wc_order"
+    r"|selected_(?:supplier|provider|plan|order|user|customer|product)s?"
+    r"(?:_(?:data|details|response|payload|profile))?"
+    r"|(?:supplier|provider|plan|order|user|customer|product)s?"
     r"(?:_(?:data|details|response|payload|profile|rows?|result|info))?"
     r"|\w+_(?:supplier|provider|plan|order|user|customer|product)s?"
-    r"(?:_(?:data|details|response|payload|profile))?)"
-    r"(?!\s*(?:\[|->|\.))\b"
-    r"|get_(?:post|user|order)_meta\s*\((?:[^(),]|\([^()]*\))*\)", re.I)
-DYNAMIC = re.compile(
-    r"(?:\$\w+\s*\(|call_user_func|base64_decode\s*\([^)]*['\"]"
-    r"|['\"]\w+['\"]\s*\.\s*['\"]\w+['\"]\s*=>)", re.I)
+    r"(?:_(?:data|details|response|payload|profile))?)", re.I)
+_SENSITIVE_FULL = re.compile(
+    r"_?\w*?(?:" + _SENSITIVE_NAME + r")\w*", re.I)
+_CONST_SENSITIVE = re.compile(
+    r"(?:ESIMACCESS|SUPPLIER|PROVIDER)_\w*(?:KEY|SECRET|TOKEN)", re.I)
+_SUPERGLOBALS = {"$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_FILES",
+                 "$_SERVER", "$_SESSION", "$_ENV", "$GLOBALS"}
+_SAFE_CALLS = {"hash", "hash_hmac", "wp_hash", "redact", "mask", "count",
+               "strlen", "boolval", "intval", "absint", "empty", "isset",
+               "get_the_title", "get_the_id"}
+_SAFE_METHODS = {"get_id", "get_name", "get_title", "get_price",
+                 "get_regular_price", "get_sale_price", "get_total",
+                 "get_subtotal", "get_status", "get_currency", "get_sku",
+                 "get_slug", "get_type", "get_permalink", "get_date_created",
+                 "get_date_modified", "get_stock_quantity", "get_stock_status"}
+_META_GETTERS = {"get_post_meta", "get_user_meta", "get_order_meta",
+                 "get_term_meta", "get_comment_meta"}
+_OPTION_GETTERS = {"get_option", "get_transient", "get_site_option",
+                   "get_user_option"}
+_SINK_CALLS = {}
+for _n in ("wp_send_json", "wp_send_json_success", "wp_send_json_error",
+           "rest_ensure_response", "header", "register_rest_route"):
+    _SINK_CALLS[_n] = "public-response"
+for _n in ("error_log", "wc_get_logger", "file_put_contents", "var_dump",
+           "print_r", "wp_mail", "setcookie", "update_option",
+           "set_transient", "wp_remote_post", "wp_remote_get",
+           "wp_remote_request", "curl_exec", "curl_setopt", "eval",
+           "printf", "vprintf"):
+    _SINK_CALLS[_n] = "log" if _n not in ("printf", "vprintf") else "screen"
+for _n in ("esc_html", "esc_attr", "esc_textarea", "add_shortcode"):
+    _SINK_CALLS[_n] = "screen"
+_SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
+                 "error": "log", "debug": "log", "critical": "log",
+                 "alert": "log", "emergency": "log", "notice": "log"}
+_TOOL_KEY = re.compile(
+    r"^(?:tool[_\-]?(?:definition|schema|result|call)|function[_\-]?call"
+    r"|system[_\-]?prompt|tool_choice)$", re.I)
 
 
-def _strip_safe(stmt):
-    """Remove only the safe-wrapped operands, keep the rest visible."""
-    # Mask quoted strings: single-quoted text is inert; double-quoted
-    # interpolation still exposes its variables as raw values.
-    def _dq(m):
-        seg = m.group(0)
-        if "$" not in seg and SENSITIVE_IDENT.search("[" + seg + "]"):
-            return seg
-        exprs = re.findall(
-            r"\$\{?\w+\}?(?:\[[^\]]*\]|->\w+)*", seg)
-        exprs = [e.replace("${", "$").replace("}", "") for e in exprs]
-        return " " + " ".join(exprs) + " "
-    out = re.sub(r'"(?:[^"\\]|\\.)*"', _dq, stmt)
-    out = re.sub(r"'(?:[^'\\]|\\.)*'",
-                 lambda m: m.group(0) if SENSITIVE_IDENT.search(
-                     "[" + m.group(0) + "]") else "'SAFE'", out)
-    out = SAFE_CMP.sub("SAFE", out)
-    atom = (r"(?:\$\w+(?:\[[^\]]*\]|->\w+(?:\([^()]*\))?)*"
-            r"|\w+(?:::\w+)?(?:\([^()]*\))?|\d+(?:\.\d+)?"
-            r"|null|true|false|'SAFE'|[-+]?(?:\d+(?:\.\d+)?|\.\d+)"
-            r"|\((?:[^()]|\([^()]*\))*\))")
-    operand = atom + r"(?:\s*[-+*/%]\s*" + atom + r")*"
-    out = re.sub(operand + r"\s*(?:===|!==|==|!=|<=|>=|<|>)\s*"
-                 + operand, "SAFE", out)
-    prev = None
-    while prev != out:
-        prev = out
-        out = SAFE_CALL.sub("SAFE", out)
-    return out
+def _bare(name):
+    return name[1:] if name.startswith("$") else name
 
 
-def scan_text(path, text, added_lines=None, initial_taint=None):
-    """Return leak hits [{path,line,sink,source}] for one file.
+def _is_sensitive_name(name):
+    name = _bare(str(name))
+    return bool(_SENSITIVE_FULL.fullmatch(name)
+                or _CONST_SENSITIVE.fullmatch(name))
 
-    Taint flows through assignments. When added_lines is given, only
-    hits whose source or sink line was added are reported, so legacy
-    code does not false-fail while new leaks still fail.
-    """
-    lines = text.splitlines()
-    tainted = dict(initial_taint or {})
+
+def _is_whole_name(name):
+    return bool(_WHOLE_NAME.fullmatch(_bare(str(name))))
+
+
+def _literal_sensitive(literal, broad=False):
+    """Sensitive field name as a key.  Broad form (array/meta/option
+    keys) allows a site prefix such as chilly_supplier_cost; the
+    exact form is a bare field name such as supplier_cost."""
+    if literal is None:
+        return False
+    lit = literal.strip()
+    if broad:
+        return bool(_is_sensitive_name(lit)
+                    or _CONST_SENSITIVE.search(lit))
+    return bool(re.fullmatch(r"_?(?:" + _SENSITIVE_NAME + r")", lit, re.I)
+                or _CONST_SENSITIVE.fullmatch(lit))
+
+
+class Origins(set):
+    """Taint origins: '*' is a proven sensitive source; 'param:<name>'
+    is a function parameter whose taint is decided at the call site."""
+    __slots__ = ("line",)
+
+    def __init__(self, items=(), line=None):
+        super().__init__(items)
+        self.line = line
+
+    def union(self, other):
+        lines = [x for x in (self.line, getattr(other, "line", None))
+                 if x]
+        return Origins(set(self) | set(other),
+                       min(lines) if lines else None)
+
+    __or__ = union
+
+    def copy(self):
+        return Origins(self, self.line)
+
+
+def _clean():
+    return Origins()
+
+
+def _tainted(line=None, container=False):
+    return Origins({"*:c" if container else "*"}, line)
+
+
+def _is_proven(origins):
+    return any(o.startswith("*") for o in origins)
+
+
+def _containerize(origins):
+    return Origins({o if o.endswith(":c") else o + ":c"
+                    for o in origins}, origins.line)
+
+
+def _scalarize(origins):
+    return Origins({o[:-2] if o.endswith(":c") else o
+                    for o in origins}, origins.line)
+
+
+# --- Tokeniser ---------------------------------------------------------
+# Token: (kind, value, line, start, end, extra)
+#   kind: var | ident | num | str | op
+#   str extra: (literal_or_None, [interp token-lists], quote)
+_OPS = ("?->", "===", "!==", "<=>", "**=", "<<=", ">>=", ">>>=", "...",
+        "??=", "==>", "&&", "||", "==", "!=", "<=", ">=", "->", "=>",
+        "::", "++", "--", "+=", "-=", "*=", "/=", "%=", ".=", "&=",
+        "|=", "^=", "<<", ">>", ">>>", "**", "??", "?.")
+_IDENT_START = re.compile(r"[A-Za-z_\x80-\xff]")
+_IDENT_CHAR = re.compile(r"[A-Za-z0-9_\x80-\xff]")
+
+
+def _interp_simple(text, i, line):
+    """Parse $name, $name[bareword|num|$var], $name->prop at text[i]=='$'.
+    Return (token_list, next_index) or (None, i)."""
+    m = re.match(r"\$([A-Za-z_]\w*)", text[i:])
+    if not m:
+        return None, i
+    name = "$" + m.group(1)
+    j = i + m.end()
+    toks = [("var", name, line, i, j, None)]
+    if j < len(text) and text[j] == "[":
+        m2 = re.match(r"\[\s*([A-Za-z_]\w*|\d+|\$[A-Za-z_]\w*)\s*\]",
+                      text[j:])
+        if m2:
+            key = m2.group(1)
+            toks.append(("op", "[", line, j, j + 1, None))
+            if key.startswith("$"):
+                toks.append(("var", key, line, j, j, None))
+            elif key.isdigit():
+                toks.append(("num", key, line, j, j, None))
+            else:
+                # Bareword array key: normalise to a string literal so
+                # $plan[wholesale_cost] is judged like the quoted form.
+                toks.append(("str", key, line, j, j, (key, [], "'")))
+            toks.append(("op", "]", line, j, j, None))
+            j += m2.end()
+    elif text.startswith("->", j):
+        m2 = re.match(r"->([A-Za-z_]\w*)", text[j:])
+        if m2:
+            toks.append(("op", "->", line, j, j + 2, None))
+            toks.append(("ident", m2.group(1), line, j, j, None))
+            j += m2.end()
+    return toks, j
+
+
+def _scan_interp_string(text, i, quote, line, js=False):
+    """Scan a quoted/template/heredoc body starting after the opener.
+    Returns (literal_or_None, interp_token_lists, next_index, end_line).
+    For heredoc, quote is the marker and text starts at the body."""
+    literal, interps, buf = [], [], []
+    n = len(text)
+    if quote in ("'", '"', "`"):
+        i += 1
+    while i < n:
+        c = text[i]
+        if quote in ("'", '"', "`") and c == quote:
+            i += 1
+            break
+        if quote not in ("'", '"', "`"):
+            # Heredoc terminator at line start.
+            if (i == 0 or text[i - 1] == "\n"):
+                m = re.match(r"[ \t]*" + re.escape(quote) + r"\b", text[i:])
+                if m:
+                    i += m.end()
+                    break
+        if c == "\n":
+            line += 1
+            buf.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if quote == "'" and nxt not in ("\\", "'"):
+                buf.append(c)
+            else:
+                buf.append(nxt)
+            i += 2
+            continue
+        interpolates = quote in ('"', "`") or quote not in ("'", '"', "`")
+        if quote == "'" :
+            interpolates = False
+        if interpolates and js and text.startswith("${", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                j += 1
+            frag = text[i + 2:j - 1]
+            interps.append(_tokenize(frag, js=True, base_line=line))
+            literal.append(None)
+            i = j
+            continue
+        if interpolates and not js and text.startswith("{$", i):
+            depth, j = 1, i + 1
+            while j < n and depth:
+                if text[j] in ("'", '"'):
+                    q = text[j]
+                    j += 1
+                    while j < n and text[j] != q:
+                        if text[j] == "\\":
+                            j += 1
+                        j += 1
+                elif text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                j += 1
+            frag = text[i + 1:j - 1]
+            interps.append(_tokenize(frag, js=False, base_line=line))
+            literal.append(None)
+            line += frag.count("\n")
+            i = j
+            continue
+        if interpolates and not js and text.startswith("${", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text[j] in ("'", '"'):
+                    q = text[j]
+                    j += 1
+                    while j < n and text[j] != q:
+                        if text[j] == "\\":
+                            j += 1
+                        j += 1
+                elif text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                j += 1
+            frag = text[i + 2:j - 1].strip()
+            toks = _tokenize(frag, js=False, base_line=line)
+            # ${api_key} / ${o->api_key} / ${a[api_key]}: the leading
+            # bare name is the variable.
+            if toks and toks[0][0] == "ident":
+                t = toks[0]
+                toks[0] = ("var", "$" + t[1], t[2], t[3], t[4], None)
+            interps.append(toks)
+            literal.append(None)
+            line += frag.count("\n")
+            i = j
+            continue
+        if interpolates and not js and c == "$":
+            toks, j = _interp_simple(text, i, line)
+            if toks:
+                interps.append(toks)
+                literal.append(None)
+                i = j
+                continue
+        buf.append(c)
+        i += 1
+    lit = "".join(buf) if not interps else None
+    return lit, interps, i, line
+
+
+def _tokenize(text, js=False, base_line=1):
+    toks, i, n, line = [], 0, len(text), base_line
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+            continue
+        if c in " \t\r\f\v":
+            i += 1
+            continue
+        start, tok_line = i, line
+        # Comments (PHP # is a comment unless #[ attribute).
+        if text.startswith("//", i) or (not js and c == "#"
+                                        and not text.startswith("#[", i)):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            line += text[i:j].count("\n")
+            i = j
+            continue
+        # Heredoc / nowdoc.
+        if not js and text.startswith("<<<", i):
+            m = re.match(r"<<<[ \t]*(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\""
+                         r"|([A-Za-z_]\w*))", text[i:])
+            if m:
+                marker = m.group(1) or m.group(2) or m.group(3)
+                nowdoc = bool(m.group(1))
+                j = text.find("\n", i)
+                if j < 0:
+                    i = n
+                    continue
+                body_start = j + 1
+                if nowdoc:
+                    endm = re.search(r"(?m)^[ \t]*" + re.escape(marker)
+                                     + r"\b", text[body_start:])
+                    end = body_start + (endm.end() if endm else n - body_start)
+                    lit = text[body_start:body_start + (endm.start()
+                                                        if endm else 0)]
+                    toks.append(("str", lit, tok_line, start, end,
+                                 (lit, [], "'")))
+                    line += text[i:end].count("\n")
+                    i = end
+                else:
+                    lit, interps, end, line2 = _scan_interp_string(
+                        text[body_start:], 0, marker, line + 1)
+                    end += body_start
+                    toks.append(("str", lit, tok_line, start, end,
+                                 (lit, interps, '"')))
+                    line = line2
+                    i = end
+                continue
+        # Strings.
+        if c in ("'", '"') or (js and c == "`") or (not js and c == "`"):
+            quote = c if not (not js and c == "`") else '"'
+            lit, interps, end, line2 = _scan_interp_string(
+                text, i, c, line, js=js)
+            toks.append(("str", lit, tok_line, start, end,
+                         (lit, interps, quote)))
+            line = line2
+            i = end
+            continue
+        # JS regex literal (only where an operand is expected).
+        if js and c == "/" and (not toks or toks[-1][0] == "op"
+                                or toks[-1][1] in ("return", "typeof",
+                                                   "case", "in", "of")):
+            j, in_class = i + 1, False
+            while j < n and text[j] != "\n":
+                if text[j] == "\\":
+                    j += 1
+                elif text[j] == "[":
+                    in_class = True
+                elif text[j] == "]":
+                    in_class = False
+                elif text[j] == "/" and not in_class:
+                    break
+                j += 1
+            if j < n and text[j] == "/":
+                j += 1
+                while j < n and text[j].isalpha():
+                    j += 1
+                toks.append(("str", text[i:j], tok_line, start, j,
+                             (text[i:j], [], "/")))
+                i = j
+                continue
+        # Variables.
+        if not js and c == "$":
+            m = re.match(r"\$([A-Za-z_]\w*)", text[i:])
+            if m:
+                toks.append(("var", "$" + m.group(1), tok_line, start,
+                             i + m.end(), None))
+                i += m.end()
+                continue
+            toks.append(("op", "$", tok_line, start, i + 1, None))
+            i += 1
+            continue
+        # Numbers (including signed handled by parser, leading-dot here).
+        if c.isdigit() or (c == "." and i + 1 < n and text[i + 1].isdigit()):
+            m = re.match(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+"
+                         r"|(?:\d[\d_]*)?(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?"
+                         r"|\d[\d_]*)", text[i:])
+            toks.append(("num", m.group(0), tok_line, start,
+                         i + m.end(), None))
+            i += m.end()
+            continue
+        # Identifiers, including PHP namespaces Foo\Bar and \Foo\Bar.
+        if _IDENT_START.match(c) or (not js and c == "\\"
+                                     and i + 1 < n
+                                     and _IDENT_START.match(text[i + 1])):
+            j = i
+            if text[j] == "\\":
+                j += 1
+            while j < n and _IDENT_CHAR.match(text[j]):
+                j += 1
+            if not js:
+                while j + 1 < n and text[j] == "\\" \
+                        and _IDENT_START.match(text[j + 1]):
+                    j += 1
+                    while j < n and _IDENT_CHAR.match(text[j]):
+                        j += 1
+            toks.append(("ident", text[i:j], tok_line, start, j, None))
+            i = j
+            continue
+        matched = None
+        for op in _OPS:
+            if text.startswith(op, i):
+                matched = op
+                break
+        if matched:
+            toks.append(("op", matched, tok_line, start,
+                         i + len(matched), None))
+            i += len(matched)
+            continue
+        toks.append(("op", c, tok_line, start, i + 1, None))
+        i += 1
+    toks.append(("op", "<EOF>", line, n, n, None))
+    return toks
+
+
+# --- Parser ------------------------------------------------------------
+_ASSIGN_OPS = {"=", ".=", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
+               "^=", "<<=", ">>=", "**=", "??="}
+_CASTS = {"int", "integer", "bool", "boolean", "float", "double", "real",
+          "string", "array", "object", "unset", "binary"}
+
+
+class _Parser:
+    def __init__(self, toks, js=False):
+        self.toks, self.pos, self.js = toks, 0, js
+
+    def peek(self, ahead=0):
+        idx = min(self.pos + ahead, len(self.toks) - 1)
+        return self.toks[idx]
+
+    def next(self):
+        tok = self.toks[self.pos]
+        if self.pos < len(self.toks) - 1:
+            self.pos += 1
+        return tok
+
+    def at_op(self, *ops):
+        t = self.peek()
+        return t[0] == "op" and t[1] in ops
+
+    def at_ident(self, *names):
+        t = self.peek()
+        return t[0] == "ident" and t[1].lower() in names
+
+    def eat_op(self, *ops):
+        if self.at_op(*ops):
+            return self.next()
+        return None
+
+    def eat_ident(self, *names):
+        if self.at_ident(*names):
+            return self.next()
+        return None
+
+    def expect_op(self, op):
+        return self.eat_op(op)
+
+    # -- program / statements --
+    def parse_program(self, end_idents=()):
+        stmts = []
+        while True:
+            t = self.peek()
+            if t[1] == "<EOF>" or self.at_op("}"):
+                break
+            if t[0] == "ident" and t[1].lower() in end_idents:
+                break
+            before = self.pos
+            stmt = self.parse_statement()
+            if stmt:
+                stmts.append(stmt)
+            if self.pos == before:
+                self.next()  # never stall on unknown syntax
+        return stmts
+
+    def _block_or_stmt(self):
+        if self.eat_op("{"):
+            body = self.parse_program()
+            self.expect_op("}")
+            return body
+        if self.eat_op(":"):
+            return None  # alternative syntax handled by caller
+        stmt = self.parse_statement()
+        return [stmt] if stmt else []
+
+    def _alt_body(self, end_idents):
+        body = self.parse_program(end_idents=end_idents)
+        return body
+
+    def parse_statement(self):
+        t = self.peek()
+        line = t[2]
+        if self.eat_op(";"):
+            return None
+        if self.at_op("{"):
+            self.next()
+            body = self.parse_program()
+            self.expect_op("}")
+            return {"kind": "block", "line": line, "body": body}
+        if t[0] == "ident":
+            kw = t[1].lower()
+            if kw in ("declare", "namespace", "use") and not self.js:
+                # namespace Foo { ... } keeps its body.
+                self.next()
+                if kw == "namespace":
+                    while not self.at_op(";", "{", "<EOF>"):
+                        self.next()
+                    if self.eat_op("{"):
+                        body = self.parse_program()
+                        self.expect_op("}")
+                        return {"kind": "block", "line": line, "body": body}
+                    self.eat_op(";")
+                    return None
+                self._skip_to_semi()
+                return None
+            if kw in ("abstract", "final", "readonly") \
+                    and self.peek(1)[0] == "ident" \
+                    and self.peek(1)[1].lower() in (
+                        "class", "interface", "trait", "enum", "function"):
+                self.next()
+                return self.parse_statement()
+            if kw in ("class", "interface", "trait", "enum"):
+                return self._parse_class_decl()
+            if kw == "function" or (kw == "async" and self.peek(1)[0]
+                                    == "ident"
+                                    and self.peek(1)[1].lower()
+                                    == "function"):
+                if kw == "async":
+                    self.next()
+                node = self._parse_function()
+                if node[4]:  # named declaration
+                    return {"kind": "funcdecl", "line": line, "node": node}
+                self.eat_op(";")
+                return {"kind": "expr", "line": line, "expr": node}
+            if kw == "if":
+                return self._parse_if()
+            if kw == "foreach" and not self.js:
+                return self._parse_foreach()
+            if kw == "for":
+                return self._parse_for()
+            if kw == "while":
+                self.next()
+                cond = self._paren_expr()
+                if self.at_op(":"):
+                    self.next()
+                    body = self._alt_body(("endwhile",))
+                    self.eat_ident("endwhile")
+                    self.eat_op(";")
+                else:
+                    body = self._block_or_stmt()
+                return {"kind": "loop", "line": line, "exprs": [cond],
+                        "body": body}
+            if kw == "do":
+                self.next()
+                body = self._block_or_stmt()
+                self.eat_ident("while")
+                cond = self._paren_expr()
+                self.eat_op(";")
+                return {"kind": "loop", "line": line, "exprs": [cond],
+                        "body": body, "do": True}
+            if kw == "switch":
+                return self._parse_switch()
+            if kw == "try":
+                return self._parse_try()
+            if kw == "return":
+                self.next()
+                expr = None
+                if not self.at_op(";", "}", "<EOF>"):
+                    expr = self.parse_expr()
+                self.eat_op(";")
+                return {"kind": "return", "line": line, "expr": expr}
+            if kw == "echo" and not self.js:
+                self.next()
+                exprs = [self.parse_expr()]
+                while self.eat_op(","):
+                    exprs.append(self.parse_expr())
+                self.eat_op(";")
+                return {"kind": "echo", "line": line, "exprs": exprs}
+            if kw == "throw":
+                self.next()
+                expr = self.parse_expr()
+                self.eat_op(";")
+                return {"kind": "throw", "line": line, "expr": expr}
+            if kw == "global" and not self.js:
+                self.next()
+                names = []
+                while not self.at_op(";", "<EOF>"):
+                    tok = self.next()
+                    if tok[0] == "var":
+                        names.append(tok[1])
+                self.eat_op(";")
+                return {"kind": "global", "line": line, "names": names}
+            if kw == "static" and not self.js:
+                nxt = self.peek(1)
+                if nxt[0] == "ident" and nxt[1].lower() in (
+                        "function", "class"):
+                    self.next()
+                    return self.parse_statement()
+                if nxt[0] == "var":
+                    self.next()
+                    return self._parse_decl_list(line)
+                # static:: / static fn fall through to expression.
+            if kw in ("const", "let", "var") and self.js:
+                self.next()
+                return self._parse_decl_list(line)
+            if kw == "var" and not self.js:
+                self.next()
+                return self._parse_decl_list(line)
+            if kw == "const" and not self.js:
+                self._skip_to_semi()
+                return None
+            if kw in ("break", "continue"):
+                self._skip_to_semi()
+                return None
+            if kw == "goto":
+                self._skip_to_semi()
+                return None
+            if kw in ("export", "import") and self.js:
+                # export default <expr/function/class>; import ...;
+                self.next()
+                if self.eat_ident("default"):
+                    if self.at_ident("function", "class", "async"):
+                        return self.parse_statement()
+                    expr = self.parse_expr()
+                    self.eat_op(";")
+                    return {"kind": "expr", "line": line, "expr": expr}
+                if self.at_op("("):
+                    expr = self.parse_expr()
+                    self.eat_op(";")
+                    return {"kind": "expr", "line": line, "expr": expr}
+                self._skip_to_semi()
+                return None
+            if kw in ("public", "private", "protected", "abstract",
+                      "final", "static", "readonly", "var") \
+                    and self._looks_like_member():
+                return self._parse_member()
+            # Label: ident ':'
+            if self.peek(1)[1] == ":" and self.peek(1)[0] == "op":
+                self.next()
+                self.next()
+                return self.parse_statement()
+        expr = self.parse_expr()
+        self.eat_op(";")
+        return {"kind": "expr", "line": line, "expr": expr}
+
+    def _looks_like_member(self):
+        # Inside a class body the caller handles members; at top level
+        # only treat as member if a function/var follows the modifiers.
+        i = self.pos
+        while self.toks[i][0] == "ident" and self.toks[i][1].lower() in (
+                "public", "private", "protected", "abstract", "final",
+                "static", "readonly", "var"):
+            i += 1
+        t = self.toks[i]
+        return t[0] == "var" or (t[0] == "ident" and t[1].lower()
+                                 in ("function", "const"))
+
+    def _skip_to_semi(self):
+        depth = 0
+        while True:
+            t = self.peek()
+            if t[1] == "<EOF>":
+                return
+            if t[0] == "op":
+                if t[1] in ("(", "[", "{"):
+                    depth += 1
+                elif t[1] in (")", "]"):
+                    depth -= 1
+                elif t[1] == "}":
+                    if depth == 0:
+                        return
+                    depth -= 1
+                elif t[1] == ";" and depth == 0:
+                    self.next()
+                    return
+            self.next()
+
+    def _paren_expr(self):
+        self.expect_op("(")
+        expr = self.parse_expr()
+        self.expect_op(")")
+        return expr
+
+    def _parse_if(self):
+        line = self.next()[2]
+        cond = self._paren_expr()
+        if self.at_op(":"):
+            self.next()
+            body = self._alt_body(("elseif", "else", "endif"))
+            branches = [(cond, body)]
+            while self.eat_ident("elseif"):
+                c = self._paren_expr()
+                self.expect_op(":")
+                branches.append((c, self._alt_body(
+                    ("elseif", "else", "endif"))))
+            else_body = None
+            if self.eat_ident("else"):
+                self.expect_op(":")
+                else_body = self._alt_body(("endif",))
+            self.eat_ident("endif")
+            self.eat_op(";")
+            return {"kind": "if", "line": line, "branches": branches,
+                    "else": else_body}
+        branches = [(cond, self._block_or_stmt())]
+        else_body = None
+        while True:
+            if self.eat_ident("elseif"):
+                c = self._paren_expr()
+                branches.append((c, self._block_or_stmt()))
+            elif self.eat_ident("else"):
+                if self.at_ident("if"):
+                    else_body = [self._parse_if()]
+                else:
+                    else_body = self._block_or_stmt()
+                break
+            else:
+                break
+        return {"kind": "if", "line": line, "branches": branches,
+                "else": else_body}
+
+    def _parse_foreach(self):
+        line = self.next()[2]
+        self.expect_op("(")
+        source = self.parse_expr()
+        self.eat_ident("as")
+        self.eat_op("&")
+        first = self.parse_expr()
+        key_target, value_target = None, first
+        if self.eat_op("=>"):
+            key_target = first
+            self.eat_op("&")
+            value_target = self.parse_expr()
+        self.expect_op(")")
+        if self.at_op(":"):
+            self.next()
+            body = self._alt_body(("endforeach",))
+            self.eat_ident("endforeach")
+            self.eat_op(";")
+        else:
+            body = self._block_or_stmt()
+        return {"kind": "foreach", "line": line, "source": source,
+                "key": key_target, "value": value_target, "body": body}
+
+    def _parse_for(self):
+        line = self.next()[2]
+        self.expect_op("(")
+        init = []
+        # JS: for (const x of y) / for (x in y)
+        if self.js and self.at_ident("const", "let", "var"):
+            self.next()
+            decl = self._parse_decl_list(line, in_for=True)
+            init.append(decl)
+            if self.eat_ident("of", "in"):
+                source = self.parse_expr()
+                self.expect_op(")")
+                body = self._block_or_stmt()
+                target = decl["decls"][0][0] if decl["decls"] else None
+                return {"kind": "foreach", "line": line, "source": source,
+                        "key": None, "value": target, "body": body}
+        else:
+            while not self.at_op(";", "<EOF>"):
+                if self.at_ident("of", "in") and self.js and init:
+                    self.next()
+                    source = self.parse_expr()
+                    self.expect_op(")")
+                    body = self._block_or_stmt()
+                    return {"kind": "foreach", "line": line,
+                            "source": source, "key": None,
+                            "value": init[0], "body": body}
+                init.append(self.parse_expr())
+                if not self.eat_op(","):
+                    break
+        self.expect_op(";")
+        cond = None
+        if not self.at_op(";"):
+            cond = self.parse_expr()
+        self.expect_op(";")
+        step = []
+        while not self.at_op(")", "<EOF>"):
+            step.append(self.parse_expr())
+            if not self.eat_op(","):
+                break
+        self.expect_op(")")
+        if self.at_op(":"):
+            self.next()
+            body = self._alt_body(("endfor",))
+            self.eat_ident("endfor")
+            self.eat_op(";")
+        else:
+            body = self._block_or_stmt()
+        exprs = [e for e in init + [cond] + step if e is not None]
+        return {"kind": "loop", "line": line, "exprs": exprs, "body": body,
+                "init_stmts": [d for d in init if isinstance(d, dict)]}
+
+    def _parse_switch(self):
+        line = self.next()[2]
+        subject = self._paren_expr()
+        cases = []
+        if self.eat_op("{") or self.eat_op(":"):
+            while not self.at_op("}", "<EOF>") \
+                    and not self.at_ident("endswitch"):
+                if self.eat_ident("case"):
+                    cond = self.parse_expr()
+                    self.eat_op(":") or self.eat_op(";")
+                    body = self.parse_program(
+                        end_idents=("case", "default", "endswitch"))
+                    cases.append((cond, body))
+                elif self.eat_ident("default"):
+                    self.eat_op(":") or self.eat_op(";")
+                    body = self.parse_program(
+                        end_idents=("case", "default", "endswitch"))
+                    cases.append((None, body))
+                else:
+                    self.next()
+            self.expect_op("}")
+            self.eat_ident("endswitch")
+            self.eat_op(";")
+        return {"kind": "switch", "line": line, "expr": subject,
+                "cases": cases}
+
+    def _parse_try(self):
+        line = self.next()[2]
+        body = self._block_or_stmt()
+        catches = []
+        while self.eat_ident("catch"):
+            var_name = None
+            if self.eat_op("("):
+                depth = 1
+                while depth and not self.at_op("<EOF>"):
+                    tok = self.next()
+                    if tok[1] == "(":
+                        depth += 1
+                    elif tok[1] == ")":
+                        depth -= 1
+                    elif tok[0] in ("var", "ident"):
+                        var_name = tok[1]
+            catches.append((var_name, self._block_or_stmt()))
+        finally_body = None
+        if self.eat_ident("finally"):
+            finally_body = self._block_or_stmt()
+        return {"kind": "try", "line": line, "body": body,
+                "catches": catches, "finally": finally_body}
+
+    def _parse_decl_list(self, line, in_for=False):
+        decls = []
+        while True:
+            target = self.parse_primary()
+            target = self._postfix(target)
+            init = None
+            if self.eat_op("="):
+                init = self.parse_assignment()
+            decls.append((target, init))
+            if in_for or not self.eat_op(","):
+                break
+        if not in_for:
+            self.eat_op(";")
+        return {"kind": "decl", "line": line, "decls": decls}
+
+    def _skip_attributes(self):
+        while self.at_op("#") and self.peek(1)[1] == "[":
+            self.next()
+            depth = 0
+            while not self.at_op("<EOF>"):
+                tok = self.next()
+                if tok[1] == "[":
+                    depth += 1
+                elif tok[1] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+
+    def _parse_params(self):
+        params = []
+        self.expect_op("(")
+        while not self.at_op(")", "<EOF>"):
+            self._skip_attributes()
+            by_ref = bool(self.eat_op("&"))
+            variadic = bool(self.eat_op("..."))
+            # Skip type hints / promoted-property modifiers until the var.
+            name, default = None, None
+            while not self.at_op(",", ")", "=", "<EOF>"):
+                tok = self.peek()
+                if tok[0] == "var" or (self.js and tok[0] == "ident"
+                                       and name is None
+                                       and self.peek(1)[1]
+                                       in (",", ")", "=")):
+                    name = self.next()[1]
+                    break
+                if tok[1] in ("[", "{") and self.js:
+                    name = self.parse_primary()  # destructured param
+                    break
+                if tok[1] == "&":
+                    by_ref = True
+                if tok[1] == "...":
+                    variadic = True
+                self.next()
+            if self.eat_op("="):
+                default = self.parse_assignment()
+            if name is not None:
+                params.append({"name": name, "default": default,
+                               "by_ref": by_ref, "variadic": variadic})
+            if not self.eat_op(","):
+                break
+        self.expect_op(")")
+        return params
+
+    def _parse_function(self):
+        line = self.next()[2]  # function
+        self.eat_op("&")
+        name = None
+        if self.peek()[0] == "ident":
+            name = self.next()[1]
+        params = self._parse_params()
+        use_vars = []
+        if self.eat_ident("use"):
+            self.expect_op("(")
+            while not self.at_op(")", "<EOF>"):
+                by_ref = bool(self.eat_op("&"))
+                tok = self.next()
+                if tok[0] == "var":
+                    use_vars.append((tok[1], by_ref))
+                self.eat_op(",")
+            self.expect_op(")")
+        # Return type.
+        if self.eat_op(":"):
+            while not self.at_op("{", ";", "<EOF>"):
+                self.next()
+        body = []
+        if self.eat_op("{"):
+            body = self.parse_program()
+            self.expect_op("}")
+        else:
+            self.eat_op(";")
+        return ("closure", line, params, body, name, use_vars, None)
+
+    def _parse_class_decl(self):
+        line = self.next()[2]
+        name = None
+        if self.peek()[0] == "ident" \
+                and self.peek()[1].lower() not in ("extends", "implements"):
+            name = self.next()[1]
+        # Skip extends/implements/args until body.
+        depth = 0
+        while not self.at_op("<EOF>"):
+            if self.at_op("{") and depth == 0:
+                break
+            tok = self.next()
+            if tok[1] in ("(", "["):
+                depth += 1
+            elif tok[1] in (")", "]"):
+                depth -= 1
+        methods, props = [], []
+        if self.eat_op("{"):
+            while not self.at_op("}", "<EOF>"):
+                before = self.pos
+                member = self._parse_member()
+                if member:
+                    if member["kind"] == "funcdecl":
+                        methods.append(member)
+                    else:
+                        props.append(member)
+                if self.pos == before:
+                    self.next()
+            self.expect_op("}")
+        return {"kind": "classdecl", "line": line, "name": name,
+                "methods": methods, "props": props}
+
+    def _parse_member(self):
+        line = self.peek()[2]
+        self._skip_attributes()
+        while self.peek()[0] == "ident" and self.peek()[1].lower() in (
+                "public", "private", "protected", "abstract", "final",
+                "static", "readonly", "var", "async", "get", "set"):
+            # JS get/set only when a method name follows.
+            if self.peek()[1].lower() in ("get", "set") \
+                    and self.peek(2)[1] != "(":
+                break
+            self.next()
+            self._skip_attributes()
+        if self.at_ident("function"):
+            node = self._parse_function()
+            return {"kind": "funcdecl", "line": line, "node": node}
+        if self.at_ident("const"):
+            self._skip_to_semi()
+            return None
+        if self.at_ident("use"):
+            self._skip_to_semi()
+            return None
+        if self.at_ident("case"):  # enum case
+            self._skip_to_semi()
+            return None
+        # Property / JS field / JS method name(...){...}
+        if self.peek()[0] in ("var", "ident", "str"):
+            # JS method: name ( params ) { body }
+            if self.js and self.peek(1)[1] == "(":
+                name = self.next()[1]
+                params = self._parse_params()
+                body = []
+                if self.eat_op("{"):
+                    body = self.parse_program()
+                    self.expect_op("}")
+                node = ("closure", line, params, body, name, [], None)
+                return {"kind": "funcdecl", "line": line, "node": node}
+            # Typed property: skip type idents until the var.
+            while self.peek()[0] == "ident" \
+                    and self.peek(1)[0] in ("var", "ident"):
+                self.next()
+            decl = self._parse_decl_list(line)
+            return decl
+        if self.at_op("#"):  # JS private field #x
+            self.next()
+            return self._parse_member()
+        self._skip_to_semi()
+        return None
+
+    # -- expressions --
+    def parse_expr(self):
+        return self._parse_logical_word()
+
+    def _parse_logical_word(self):
+        node = self.parse_assignment()
+        while self.at_ident("or", "and", "xor"):
+            op = self.next()
+            rhs = self.parse_assignment()
+            node = ("binary", op[2], op[1].lower(), node, rhs)
+        return node
+
+    def parse_assignment(self):
+        node = self._parse_ternary()
+        if self.peek()[0] == "op" and self.peek()[1] in _ASSIGN_OPS:
+            op = self.next()
+            by_ref = bool(self.eat_op("&"))  # reference assignment
+            rhs = self.parse_assignment()
+            if by_ref:
+                rhs = ("ref", op[2], rhs)
+            return ("assign", op[2], node, op[1], rhs)
+        if self.js and self.eat_op("=>"):
+            # Arrow function with a single-identifier parameter.
+            params = []
+            if node[0] in ("var", "ident"):
+                params = [{"name": node[2], "default": None,
+                           "by_ref": False, "variadic": False}]
+            if self.eat_op("{"):
+                body = self.parse_program()
+                self.expect_op("}")
+                return ("closure", node[1], params, body, None, [], None)
+            expr = self.parse_assignment()
+            return ("closure", node[1], params, [], None, [], expr)
+        return node
+
+    def _parse_ternary(self):
+        node = self._parse_binary(0)
+        if self.at_op("?"):
+            line = self.next()[2]
+            if self.at_op(":"):
+                then = None
+            else:
+                then = self.parse_expr()
+            self.expect_op(":")
+            otherwise = self._parse_ternary()
+            return ("ternary", line, node, then, otherwise)
+        return node
+
+    _BIN_LEVELS = (
+        ("??",),
+        ("||",),
+        ("&&",),
+        ("|",),
+        ("^",),
+        ("&",),
+        ("==", "!=", "===", "!==", "<=>"),
+        ("<", ">", "<=", ">="),
+        ("<<", ">>", ">>>"),
+        ("+", "-", "."),
+        ("*", "/", "%"),
+    )
+
+    def _parse_binary(self, level):
+        if level >= len(self._BIN_LEVELS):
+            return self._parse_unary()
+        node = self._parse_binary(level + 1)
+        while True:
+            t = self.peek()
+            if t[0] == "op" and t[1] in self._BIN_LEVELS[level]:
+                # JS: '.' is member access, handled in postfix, and
+                # '&' before a var in call args is reference; binary
+                # context here is fine.
+                if self.js and t[1] == ".":
+                    break
+                op = self.next()
+                rhs = self._parse_binary(level) if op[1] == "??" \
+                    else self._parse_binary(level + 1)
+                node = ("binary", op[2], op[1], node, rhs)
+            elif t[0] == "ident" and t[1].lower() == "instanceof" \
+                    and level == 7:
+                op = self.next()
+                rhs = self._parse_unary()
+                node = ("binary", op[2], "instanceof", node, rhs)
+            elif self.js and t[0] == "ident" \
+                    and t[1].lower() in ("in", "of") and level == 7:
+                op = self.next()
+                rhs = self._parse_binary(level + 1)
+                node = ("binary", op[2], op[1].lower(), node, rhs)
+            else:
+                break
+        return node
+
+    def _parse_unary(self):
+        t = self.peek()
+        if t[0] == "op" and t[1] in ("!", "-", "+", "~", "++", "--", "@"):
+            op = self.next()
+            node = self._parse_unary()
+            return ("unary", op[2], op[1], node)
+        if t[0] == "op" and t[1] == "&":
+            op = self.next()
+            node = self._parse_unary()
+            return ("ref", op[2], node)
+        if t[0] == "op" and t[1] == "...":
+            op = self.next()
+            node = self._parse_unary()
+            return ("spread", op[2], node)
+        if t[0] == "ident" and t[1].lower() in (
+                "typeof", "void", "delete", "await", "yield", "clone",
+                "new", "print", "include", "include_once", "require",
+                "require_once", "throw"):
+            kw = t[1].lower()
+            self.next()
+            if kw == "new":
+                return self._parse_new(t[2])
+            node = self._parse_unary() if not self.at_op(
+                ";", ",", ")", "]", "}", "<EOF>") else None
+            kind = {"print": "print", "throw": "throwexpr",
+                    "yield": "yield", "clone": "clone"}.get(kw, "unary")
+            if kw.startswith(("include", "require")):
+                kind = "include"
+            if kind == "unary":
+                return ("unary", t[2], kw, node)
+            return (kind, t[2], node)
+        # Cast: (int) $x
+        if self.at_op("(") and self.peek(1)[0] == "ident" \
+                and self.peek(1)[1].lower() in _CASTS \
+                and self.peek(2)[1] == ")":
+            line = self.next()[2]
+            cast = self.next()[1].lower()
+            self.next()
+            node = self._parse_unary()
+            return ("cast", line, cast, node)
+        node = self.parse_primary()
+        node = self._postfix(node)
+        # Power binds tighter than unary on the right.
+        if self.at_op("**"):
+            op = self.next()
+            rhs = self._parse_unary()
+            node = ("binary", op[2], "**", node, rhs)
+        if self.peek()[0] == "op" and self.peek()[1] in ("++", "--"):
+            op = self.next()
+            node = ("unary", op[2], "post" + op[1], node)
+        return node
+
+    def _parse_new(self, line):
+        if self.at_ident("class"):
+            decl = self._parse_class_decl()
+            return ("new", line, ("ident", line, "class"), [],
+                    decl["methods"])
+        # Class name / variable / access chain, then optional args.
+        node = self.parse_primary()
+        # Consume :: / -> chain without treating ( as a plain call yet.
+        while self.at_op("::", "->", "?->"):
+            op = self.next()
+            name_tok = self.next()
+            node = ("access", op[2], node, None, name_tok[1])
+        args = []
+        if self.at_op("("):
+            args = self._parse_args()
+        node = self._postfix(("new", line, node, args, []))
+        return node
+
+    def _parse_args(self):
+        args = []
+        self.expect_op("(")
+        if self.at_op("...") and self.peek(1)[1] == ")":
+            self.next()
+            self.next()
+            return [("...", None, True)]  # first-class callable
+        while not self.at_op(")", "<EOF>"):
+            spread = bool(self.eat_op("..."))
+            self.eat_op("&")
+            # Named argument: name: expr (PHP 8 / JS object shorthand
+            # is handled in array/object parsing, not here).
+            arg_name = None
+            if self.peek()[0] == "ident" and self.peek(1)[1] == ":" \
+                    and not self.js:
+                arg_name = self.next()[1]
+                self.next()
+            args.append((arg_name, self.parse_assignment(), spread))
+            if not self.eat_op(","):
+                break
+        self.expect_op(")")
+        return args
+
+    def _postfix(self, node):
+        while True:
+            t = self.peek()
+            if t[0] == "op" and t[1] == "[":
+                self.next()
+                key = None
+                if not self.at_op("]"):
+                    key = self.parse_expr()
+                self.expect_op("]")
+                node = ("access", t[2], node, key, None)
+            elif t[0] == "op" and t[1] in ("->", "?->", "::", ".", "?."):
+                if self.js and t[1] in ("->", "::"):
+                    break
+                if not self.js and t[1] in (".", "?."):
+                    break
+                op = self.next()
+                # Static property Foo::$prop is a named property;
+                # ->$var is a dynamic property.
+                if op[1] == "::" and self.peek()[0] == "var":
+                    name_tok = self.next()
+                    node = ("access", op[2], node, None,
+                            name_tok[1][1:])
+                elif self.peek()[0] == "var":
+                    name_node = ("var", self.peek()[2], self.next()[1])
+                    node = ("access", op[2], node, name_node,
+                            "\0dynamic" if op[1] in ("->", "?->", ".",
+                                                     "?.") else None)
+                elif self.at_op("{"):
+                    self.next()
+                    key = self.parse_expr()
+                    self.expect_op("}")
+                    node = ("access", op[2], node, key,
+                            "\0dynamic" if op[1] in ("->", "?->", ".",
+                                                     "?.") else None)
+                elif self.at_op("["):
+                    self.next()
+                    key = self.parse_expr()
+                    self.expect_op("]")
+                    node = ("access", op[2], node, key, None)
+                else:
+                    name_tok = self.next()
+                    name = name_tok[1]
+                    if self.js and name == "#" :
+                        name = self.next()[1]
+                    node = ("access", op[2], node, None, name)
+                if self.at_op("("):
+                    args = self._parse_args()
+                    node = ("call", op[2], node, args)
+            elif t[0] == "op" and t[1] == "(":
+                args = self._parse_args()
+                node = ("call", t[2], node, args)
+            elif t[0] == "op" and t[1] == "{" and not self.js:
+                # Legacy string offset $s{0}
+                self.next()
+                key = self.parse_expr()
+                self.expect_op("}")
+                node = ("access", t[2], node, key, None)
+            elif t[0] == "str" and self.js:
+                # Tagged template literal.
+                self.next()
+                node = ("call", t[2], node,
+                        [(None, self._string_node(t), False)])
+            else:
+                break
+        return node
+
+    def _string_node(self, tok):
+        literal, interps, _quote = tok[5]
+        nodes = []
+        for frag in interps:
+            sub = _Parser(frag, js=self.js)
+            nodes.append(sub.parse_expr())
+        return ("str", tok[2], literal, nodes)
+
+    def _parse_array_items(self, closer):
+        items = []
+        while not self.at_op(closer, "<EOF>"):
+            if self.eat_op(","):
+                continue
+            spread = bool(self.eat_op("..."))
+            self.eat_op("&")
+            # JS object method / getter: name ( ... ) { ... }
+            if self.js and closer == "}" and self.peek()[0] in (
+                    "ident", "str") and self.peek(1)[1] == "(":
+                name = self.next()[1]
+                params = self._parse_params()
+                body = []
+                if self.eat_op("{"):
+                    body = self.parse_program()
+                    self.expect_op("}")
+                node = ("closure", self.peek()[2], params, body, name,
+                        [], None)
+                items.append((("str", node[1], name, []), node))
+            else:
+                first = self.parse_assignment()
+                if self.eat_op("=>"):
+                    self.eat_op("&")
+                    value = self.parse_assignment()
+                    items.append((first, value))
+                elif self.js and closer == "}" and self.eat_op(":"):
+                    value = self.parse_assignment()
+                    key = first
+                    if key[0] == "ident":
+                        key = ("str", key[1], key[2], [])
+                    items.append((key, value))
+                elif spread:
+                    items.append((None, ("spread", first[1], first)))
+                else:
+                    items.append((None, first))
+            if not self.eat_op(","):
+                break
+        self.expect_op(closer)
+        return items
+
+    def parse_primary(self):
+        t = self.peek()
+        line = t[2]
+        if t[0] == "var":
+            self.next()
+            return ("var", line, t[1])
+        if t[0] == "num":
+            self.next()
+            return ("num", line, t[1])
+        if t[0] == "str":
+            self.next()
+            return self._string_node(t)
+        if t[0] == "op":
+            if t[1] == "(":
+                # JS arrow params: (a, b) => ...
+                if self.js:
+                    depth, j = 0, self.pos
+                    while j < len(self.toks):
+                        if self.toks[j][1] == "(":
+                            depth += 1
+                        elif self.toks[j][1] == ")":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if j + 1 < len(self.toks) \
+                            and self.toks[j + 1][1] == "=>":
+                        params = self._parse_params()
+                        self.next()  # =>
+                        if self.eat_op("{"):
+                            body = self.parse_program()
+                            self.expect_op("}")
+                            return ("closure", line, params, body, None,
+                                    [], None)
+                        expr = self.parse_assignment()
+                        return ("closure", line, params, [], None, [],
+                                expr)
+                self.next()
+                node = self.parse_expr()
+                # Comma expression (JS) / parenthesised list.
+                while self.eat_op(","):
+                    node = ("binary", line, ",", node, self.parse_expr())
+                self.expect_op(")")
+                return node
+            if t[1] == "[":
+                self.next()
+                items = self._parse_array_items("]")
+                return ("array", line, items)
+            if t[1] == "{" and self.js:
+                self.next()
+                items = self._parse_array_items("}")
+                return ("object", line, items)
+            if t[1] == "$":
+                # $$var or ${expr}: variable variable.
+                self.next()
+                if self.at_op("{"):
+                    self.next()
+                    inner = self.parse_expr()
+                    self.expect_op("}")
+                    return ("dynamic", line, inner)
+                inner = self.parse_primary()
+                return ("dynamic", line, inner)
+            if t[1] == "#":
+                self._skip_attributes()
+                return self.parse_primary()
+            self.next()
+            return ("unknown", line, t[1])
+        if t[0] == "ident":
+            kw = t[1].lower()
+            if kw == "function" or (kw == "async" and self.peek(1)[0]
+                                    == "ident"
+                                    and self.peek(1)[1].lower()
+                                    == "function"):
+                if kw == "async":
+                    self.next()
+                return self._parse_function()
+            if kw == "fn" and not self.js:
+                self.next()
+                self.eat_op("&")
+                params = self._parse_params()
+                use_vars = []
+                if self.eat_op(":"):
+                    while not self.at_op("=>", "<EOF>"):
+                        self.next()
+                self.expect_op("=>")
+                expr = self.parse_assignment()
+                return ("closure", line, params, [], None, use_vars, expr)
+            if kw == "match" and not self.js \
+                    and self.peek(1)[1] == "(":
+                self.next()
+                subject = self._paren_expr()
+                arms = []
+                if self.eat_op("{"):
+                    while not self.at_op("}", "<EOF>"):
+                        if self.eat_ident("default"):
+                            conds = None
+                        else:
+                            conds = [self.parse_assignment()]
+                            while self.eat_op(","):
+                                if self.at_op("=>"):
+                                    break
+                                conds.append(self.parse_assignment())
+                        self.expect_op("=>")
+                        arms.append((conds, self.parse_assignment()))
+                        self.eat_op(",")
+                    self.expect_op("}")
+                return ("match", line, subject, arms)
+            if kw == "array" and self.peek(1)[1] == "(":
+                self.next()
+                self.next()
+                items = self._parse_array_items(")")
+                return ("array", line, items)
+            if kw == "list" and self.peek(1)[1] == "(":
+                self.next()
+                self.next()
+                items = self._parse_array_items(")")
+                return ("array", line, items)
+            if kw in ("isset", "empty", "unset", "eval", "exit", "die"):
+                self.next()
+                args = []
+                if self.at_op("("):
+                    args = self._parse_args()
+                elif kw in ("exit", "die") and not self.at_op(
+                        ";", ",", ")", "]", "}", "<EOF>"):
+                    args = [(None, self.parse_assignment(), False)]
+                return ("call", line, ("ident", line, kw), args)
+            if kw == "static" and self.peek(1)[0] == "ident" \
+                    and self.peek(1)[1].lower() in ("function", "fn"):
+                self.next()
+                return self.parse_primary()
+            if kw == "class" and self.js:
+                decl = self._parse_class_decl()
+                return ("new", line, ("ident", line, "class"), [],
+                        decl["methods"])
+            self.next()
+            return ("ident", line, t[1])
+        self.next()
+        return ("unknown", line, str(t[1]))
+
+
+# --- Taint evaluation --------------------------------------------------
+class _Summary:
+    __slots__ = ("params", "returns", "sink_params", "global_assign",
+                 "prop_assign", "param_assign", "unconditional",
+                 "sink_props")
+
+    def __init__(self, params):
+        self.params = params
+        self.returns = Origins()
+        self.sink_params = {}      # param name -> sink class
+        self.global_assign = {}    # var name -> Origins
+        self.prop_assign = {}      # property name -> Origins
+        self.param_assign = {}     # by-ref param name -> Origins
+        self.unconditional = []    # (line, sink) proven '*' leaks
+        self.sink_props = {}       # property name -> sink class
+
+    def key(self):
+        return (tuple(sorted(self.returns)),
+                tuple(sorted(self.sink_params.items())),
+                tuple((k, tuple(sorted(v))) for k, v
+                      in sorted(self.global_assign.items())),
+                tuple((k, tuple(sorted(v))) for k, v
+                      in sorted(self.prop_assign.items())),
+                tuple(sorted(self.sink_props.items())))
+
+
+class _Ctx:
+    def __init__(self, analyzer, path, record=True, summary=None,
+                 top_level=True):
+        self.analyzer = analyzer
+        self.path = path
+        self.record = record
+        self.summary = summary
+        self.top_level = top_level
+        self.return_origins = Origins()
+        self.assigned = {}         # top-level var -> Origins (seed)
+        self.globals_declared = set()
+
+    def child(self, summary=None, top_level=False):
+        ctx = _Ctx(self.analyzer, self.path, self.record,
+                   summary if summary is not None else self.summary,
+                   top_level)
+        ctx.assigned = self.assigned
+        ctx.globals_declared = self.globals_declared
+        return ctx
+
+    def hit(self, line, sink, origins):
+        """Record a sink reach. '*' origins are a proven leak now;
+        param origins are remembered in the function summary and
+        decided at the call site."""
+        if not origins:
+            return
+        if self.summary is not None:
+            for origin in origins:
+                base = origin[:-2] if origin.endswith(":c") else origin
+                if base.startswith("param:"):
+                    self.summary.sink_params.setdefault(
+                        base[6:], sink)
+                elif base.startswith("prop:"):
+                    self.summary.sink_props.setdefault(
+                        base[5:], sink)
+            if _is_proven(origins):
+                entry = (line, sink)
+                if entry not in self.summary.unconditional:
+                    self.summary.unconditional.append(entry)
+            return
+        if _is_proven(origins) and self.record:
+            self.analyzer.add_hit(self.path, line, sink, origins)
+
+
+def _env_copy(env):
+    return {k: [v[0].copy(), v[1], v[2], v[3]] for k, v in env.items()}
+
+
+def _env_merge(envs):
+    merged = {}
+    for env in envs:
+        for name, entry in env.items():
+            if name not in merged:
+                merged[name] = [entry[0].copy(), entry[1], entry[2],
+                                entry[3]]
+            else:
+                cur = merged[name]
+                cur[0] = cur[0].union(entry[0])
+                lines = [x for x in (cur[1], entry[1]) if x]
+                cur[1] = min(lines) if lines else None
+                if cur[2] is None:
+                    cur[2] = entry[2]
+                if cur[3] != entry[3]:
+                    cur[3] = None
+    return merged
+
+
+class _Analyzer:
+    def __init__(self, files, added=None):
+        self.files = files
+        self.added = added or {}
+        self.hits = []
+        self._hit_keys = set()
+        self.functions = {}        # lower name -> _Summary
+        self.methods = {}          # lower method name -> [_Summary]
+        self._decl_nodes = []      # (path, closure node, is_method)
+        self._summary_cache = {}
+        self.seed = {}             # var name -> Origins
+        self.prop_taint = {}       # property name -> Origins
+        self.programs = {}         # path -> (stmts, js, script_stmts)
+        self.legacy = {}
+        for path, text in files.items():
+            self._prepare(path, text)
+
+    # -- preparation --
+    def _prepare(self, path, text):
+        low = path.lower()
+        if low.endswith((".js", ".mjs", ".ts", ".tsx", ".jsx")):
+            parser = _Parser(_tokenize(text, js=True), js=True)
+            self.programs[path] = (parser.parse_program(), True, [])
+        elif low.endswith((".php", ".inc")) or "<?php" in text \
+                or "<?=" in text:
+            php_text, scripts = _extract_php(text)
+            parser = _Parser(_tokenize(php_text, js=False), js=False)
+            script_programs = []
+            for script in scripts:
+                sp = _Parser(_tokenize(script, js=True), js=True)
+                script_programs.append(sp.parse_program())
+            self.programs[path] = (parser.parse_program(), False,
+                                   script_programs)
+        elif low.endswith((".html", ".htm")):
+            scripts = _extract_scripts(text)
+            script_programs = []
+            for script in scripts:
+                sp = _Parser(_tokenize(script, js=True), js=True)
+                script_programs.append(sp.parse_program())
+            self.programs[path] = ([], True, script_programs)
+        else:
+            self.legacy[path] = text
+
+    def add_hit(self, path, line, sink, origins):
+        added = self.added.get(path)
+        source_line = origins.line or line
+        if added is not None and line not in added \
+                and source_line not in added:
+            return
+        key = (path, line, sink)
+        if key in self._hit_keys:
+            return
+        self._hit_keys.add(key)
+        self.hits.append({"path": path, "line": line, "sink": sink,
+                          "source_line": source_line})
+
+    # -- summaries --
+    def _collect_decls(self, stmts, path, in_class=False):
+        for stmt in stmts:
+            kind = stmt["kind"]
+            if kind == "funcdecl":
+                self._decl_nodes.append((path, stmt["node"], in_class))
+                self._collect_decls(stmt["node"][3], path)
+            elif kind == "classdecl":
+                for method in stmt["methods"]:
+                    self._decl_nodes.append((path, method["node"], True))
+                    self._collect_decls(method["node"][3], path)
+                for prop in stmt["props"]:
+                    pass
+            else:
+                for key in ("body", "else", "finally"):
+                    if isinstance(stmt.get(key), list):
+                        self._collect_decls(stmt[key], path)
+                for _cond, body in stmt.get("branches", []):
+                    self._collect_decls(body, path)
+                for _cond, body in stmt.get("cases", []):
+                    self._collect_decls(body, path)
+                for _var, body in stmt.get("catches", []):
+                    self._collect_decls(body, path)
+
+    def build_summaries(self):
+        for path, (stmts, _js, scripts) in self.programs.items():
+            self._collect_decls(stmts, path)
+            for script in scripts:
+                self._collect_decls(script, path)
+        for _round in range(4):
+            changed = False
+            for path, node, is_method in self._decl_nodes:
+                summary = self._compute_summary(path, node, {})
+                name = (node[4] or "").lower()
+                if not name:
+                    continue
+                if is_method:
+                    existing = self.methods.setdefault(name, [])
+                    keys = [s.key() for s in existing]
+                    if summary.key() not in keys:
+                        # Replace a summary with the same params shape
+                        # from an earlier round, else append.
+                        replaced = False
+                        for idx, old in enumerate(existing):
+                            if [p["name"] for p in old.params] == \
+                                    [p["name"] for p in summary.params]:
+                                if old.key() != summary.key():
+                                    existing[idx] = summary
+                                    changed = True
+                                replaced = True
+                                break
+                        if not replaced:
+                            existing.append(summary)
+                            changed = True
+                else:
+                    old = self.functions.get(name)
+                    if old is None or old.key() != summary.key():
+                        self.functions[name] = summary
+                        changed = True
+                    short = name.rsplit("\\", 1)[-1]
+                    if short != name:
+                        self.functions[short] = summary
+            if not changed:
+                break
+
+    def _compute_summary(self, path, node, capture_env):
+        _kind, _line, params, body, _name, use_vars, arrow = node
+        summary = _Summary(params)
+        env = {}
+        for param in params:
+            pname = param["name"]
+            if isinstance(pname, tuple):
+                continue  # destructured param: handled as unknown
+            origins = Origins({"param:" + pname}, _line)
+            if _is_sensitive_name(pname):
+                origins = origins.union(_tainted(_line))
+            env[pname] = [origins, _line, None, None]
+        for var_name, _by_ref in use_vars:
+            if var_name in capture_env:
+                env[var_name] = _env_copy({var_name:
+                                           capture_env[var_name]})[var_name]
+        ctx = _Ctx(self, path, record=False, summary=summary,
+                   top_level=False)
+        if arrow is not None:
+            ctx.return_origins = self.eval_expr(arrow, env, ctx)
+        else:
+            self.eval_stmts(body, env, ctx)
+        summary.returns = ctx.return_origins
+        # By-ref params and captures assigned in the body.
+        for param in params:
+            pname = param["name"]
+            if isinstance(pname, str) and param.get("by_ref") \
+                    and pname in env:
+                summary.param_assign[pname] = env[pname][0]
+        for var_name, by_ref in use_vars:
+            if by_ref and var_name in env:
+                summary.global_assign[var_name] = env[var_name][0]
+        return summary
+
+    def closure_summary(self, path, node, env):
+        return self._compute_summary(path, node, env)
+
+    # -- seed (cross-file top-level taint, fixpoint) --
+    def build_seed(self, initial=None):
+        if initial:
+            for name, value in initial.items():
+                line = value[0] if isinstance(value, tuple) else 1
+                self.seed[name] = _tainted(line)
+        for _round in range(6):
+            changed = False
+            for path, (stmts, js, scripts) in self.programs.items():
+                for program, is_js in [(stmts, js)] + \
+                        [(s, True) for s in scripts]:
+                    env = self._seed_env()
+                    ctx = _Ctx(self, path, record=False, top_level=True)
+                    self.eval_stmts(program, env, ctx)
+                    for name, origins in ctx.assigned.items():
+                        if _is_proven(origins):
+                            old = self.seed.get(name)
+                            merged = origins if old is None \
+                                else old.union(origins)
+                            if old is None or set(merged) != set(old):
+                                self.seed[name] = merged
+                                changed = True
+            if not changed:
+                break
+
+    def _seed_env(self):
+        return {name: [origins.copy(), origins.line or 1, None, None]
+                for name, origins in self.seed.items()}
+
+    # -- scanning --
+    def scan(self):
+        for path, (stmts, js, scripts) in self.programs.items():
+            for program in [stmts] + scripts:
+                env = self._seed_env()
+                ctx = _Ctx(self, path, record=True, top_level=True)
+                self.eval_stmts(program, env, ctx)
+        for path, text in self.legacy.items():
+            self.hits.extend(_legacy_scan(path, text,
+                                          self.added.get(path),
+                                          set(self.seed)))
+        # Dedupe legacy hits against recorded ones.
+        seen, out = set(), []
+        for hit in self.hits:
+            key = (hit["path"], hit["line"], hit["sink"])
+            if key not in seen:
+                seen.add(key)
+                out.append(hit)
+        self.hits = out
+        return self.hits
+
+    def run(self):
+        self.build_summaries()
+        self.build_seed()
+        return self.scan()
+
+    # -- statement evaluation --
+    def eval_stmts(self, stmts, env, ctx):
+        for stmt in stmts:
+            self.eval_stmt(stmt, env, ctx)
+        return env
+
+    def eval_stmt(self, stmt, env, ctx):
+        kind, line = stmt["kind"], stmt["line"]
+        if kind == "expr":
+            self.eval_expr(stmt["expr"], env, ctx)
+        elif kind == "echo":
+            origins = Origins()
+            for expr in stmt["exprs"]:
+                origins = origins.union(self.eval_expr(expr, env, ctx))
+            ctx.hit(line, "screen", origins)
+        elif kind == "return":
+            if stmt["expr"] is not None:
+                origins = self.eval_expr(stmt["expr"], env, ctx)
+                ctx.return_origins = ctx.return_origins.union(origins)
+                sink = None
+                for name, pat in PATH_SINKS:
+                    if pat.search(ctx.path):
+                        sink = name
+                        break
+                if sink:
+                    ctx.hit(line, sink, origins)
+        elif kind == "throw":
+            origins = self.eval_expr(stmt["expr"], env, ctx)
+            ctx.hit(line, "log", origins)
+        elif kind == "block":
+            self.eval_stmts(stmt["body"], env, ctx)
+        elif kind == "if":
+            branch_envs = []
+            for cond, body in stmt["branches"]:
+                self.eval_expr(cond, env, ctx)
+                benv = _env_copy(env)
+                self.eval_stmts(body, benv, ctx)
+                branch_envs.append(benv)
+            if stmt.get("else") is not None:
+                benv = _env_copy(env)
+                self.eval_stmts(stmt["else"], benv, ctx)
+                branch_envs.append(benv)
+            else:
+                branch_envs.append(_env_copy(env))
+            merged = _env_merge(branch_envs)
+            env.clear()
+            env.update(merged)
+        elif kind == "loop":
+            for expr in stmt.get("exprs", []):
+                if isinstance(expr, dict):
+                    self.eval_stmt(expr, env, ctx)
+                elif expr is not None:
+                    self.eval_expr(expr, env, ctx)
+            benv = _env_copy(env)
+            self.eval_stmts(stmt["body"], benv, ctx)
+            # Body may run again with its own assignments: one more pass.
+            self.eval_stmts(stmt["body"], benv, ctx)
+            merged = _env_merge([env, benv]) if not stmt.get("do") \
+                else benv
+            env.clear()
+            env.update(merged)
+        elif kind == "foreach":
+            source_origins = self.eval_expr(stmt["source"], env, ctx)
+            benv = _env_copy(env)
+            for target in (stmt.get("key"), stmt.get("value")):
+                if target is not None:
+                    self._assign_target(
+                        target, _containerize(source_origins), None,
+                        benv, ctx, line)
+            if stmt["source"][0] in ("var", "ident"):
+                for target, suffix in ((stmt.get("key"), "\0keys"),
+                                       (stmt.get("value"),
+                                        "\0values")):
+                    if target is not None and target[0] in (
+                            "var", "ident") and target[2] in benv:
+                        entry = env.get(stmt["source"][2] + suffix)
+                        if entry and entry[3] is not None:
+                            benv[target[2]][3] = entry[3]
+            if stmt["source"][0] in ("array", "object"):
+                for target, index in ((stmt.get("key"), 0),
+                                      (stmt.get("value"), 1)):
+                    if target is not None and target[0] in (
+                            "var", "ident"):
+                        values = []
+                        for item in stmt["source"][2]:
+                            part = item[index]
+                            if part is None:
+                                values = None
+                                break
+                            part_values = self._literal_values(part, env)
+                            if part_values is None:
+                                values = None
+                                break
+                            values.extend(part_values)
+                        if values is not None and target[2] in benv:
+                            benv[target[2]][3] = tuple(values)
+            self.eval_stmts(stmt["body"], benv, ctx)
+            self.eval_stmts(stmt["body"], benv, ctx)
+            merged = _env_merge([env, benv])
+            env.clear()
+            env.update(merged)
+        elif kind == "switch":
+            self.eval_expr(stmt["expr"], env, ctx)
+            branch_envs = [_env_copy(env)]
+            for cond, body in stmt["cases"]:
+                if cond is not None:
+                    self.eval_expr(cond, env, ctx)
+                benv = _env_copy(env)
+                self.eval_stmts(body, benv, ctx)
+                branch_envs.append(benv)
+            merged = _env_merge(branch_envs)
+            env.clear()
+            env.update(merged)
+        elif kind == "try":
+            branch_envs = []
+            benv = _env_copy(env)
+            self.eval_stmts(stmt["body"], benv, ctx)
+            branch_envs.append(benv)
+            for var_name, body in stmt["catches"]:
+                cenv = _env_copy(env)
+                if var_name:
+                    name = var_name if var_name.startswith("$") \
+                        else "$" + var_name if not ctx.path.endswith(
+                            (".js", ".mjs", ".ts")) else var_name
+                    cenv[name] = [Origins(), line, None, None]
+                self.eval_stmts(body, cenv, ctx)
+                branch_envs.append(cenv)
+            merged = _env_merge(branch_envs)
+            env.clear()
+            env.update(merged)
+            if stmt.get("finally"):
+                self.eval_stmts(stmt["finally"], env, ctx)
+        elif kind == "funcdecl":
+            node = stmt["node"]
+            summary = self._compute_summary(ctx.path, node, env)
+            name = (node[4] or "").lower()
+            if name and ctx.summary is None and ctx.record:
+                # Proven leaks inside the body are reported once, at
+                # the definition, matching the old line scan.
+                for hit_line, sink in summary.unconditional:
+                    self.add_hit(ctx.path, hit_line, sink,
+                                 _tainted(hit_line))
+            if name:
+                if name not in self.functions:
+                    self.functions[name] = summary
+        elif kind == "classdecl":
+            for prop in stmt["props"]:
+                self.eval_stmt(prop, _env_copy(env), ctx.child())
+            for method in stmt["methods"]:
+                node = method["node"]
+                summary = self._compute_summary(ctx.path, node, env)
+                if ctx.summary is None and ctx.record:
+                    for hit_line, sink in summary.unconditional:
+                        self.add_hit(ctx.path, hit_line, sink,
+                                     _tainted(hit_line))
+                mname = (node[4] or "").lower()
+                if mname and mname not in self.methods:
+                    self.methods[mname] = [summary]
+        elif kind == "global":
+            for name in stmt["names"]:
+                ctx.globals_declared.add(name)
+                if name in self.seed:
+                    env[name] = [self.seed[name].copy(),
+                                 self.seed[name].line or 1, None, None]
+        elif kind == "decl":
+            for target, init in stmt["decls"]:
+                if init is not None:
+                    origins = self.eval_expr(init, env, ctx)
+                    self._assign_target(target, origins, init, env, ctx,
+                                        line)
+                elif target[0] in ("var", "ident"):
+                    env.setdefault(target[2],
+                                   [Origins(), line, None, None])
+        else:
+            pass
+
+    # -- assignment targets --
+    def _assign_target(self, target, origins, rhs_node, env, ctx, line,
+                       compound=False):
+        kind = target[0]
+        if kind in ("var", "ident"):
+            name = target[2]
+            old = env.get(name)
+            new_origins = origins.union(old[0]) if compound and old \
+                else origins
+            if not compound and _is_whole_name(name) \
+                    and rhs_node is not None \
+                    and self._payload_like(rhs_node):
+                # $supplier_response = supplier_fetch(); a whole
+                # payload variable filled from an unknown source
+                # stays a tainted container (safe fields still pass).
+                new_origins = new_origins.union(
+                    _tainted(line, container=True))
+            summary, literal = None, None
+            if rhs_node is not None:
+                summary, literal = self._value_meta(rhs_node, env, ctx)
+            env[name] = [new_origins.copy(), line, summary, literal]
+            if rhs_node is not None and rhs_node[0] in ("array",
+                                                       "object"):
+                for suffix, index in (("\0keys", 0), ("\0values", 1)):
+                    values = []
+                    for idx, item in enumerate(rhs_node[2]):
+                        part = item[index]
+                        if part is None:
+                            if index == 0:
+                                values.append(str(idx))
+                                continue
+                            values = None
+                            break
+                        part_values = self._literal_values(part, env)
+                        if part_values is None:
+                            values = None
+                            break
+                        values.extend(part_values)
+                    if values is not None:
+                        env[name + suffix] = [Origins(), line, None,
+                                              tuple(values)]
+            if ctx.top_level or name in ctx.globals_declared:
+                prev = ctx.assigned.get(name)
+                ctx.assigned[name] = new_origins if prev is None \
+                    else prev.union(new_origins)
+            if ctx.summary is not None and name in ctx.globals_declared:
+                prev = ctx.summary.global_assign.get(name)
+                ctx.summary.global_assign[name] = new_origins \
+                    if prev is None else prev.union(new_origins)
+            # Aliases (reference assignment) move together.
+            for alias in list(env.get("\0alias:" + name, [None, None, None, None])[3]
+                              or []):
+                if alias != name:
+                    env[alias] = [new_origins.copy(), line, summary,
+                                  literal]
+            return new_origins
+        if kind == "access":
+            _k, _l, base, key, prop = target
+            if key is not None:
+                self.eval_expr(key, env, ctx)
+            if prop == "innerHTML":
+                ctx.hit(line, "log", origins)
+            # Taint the container / property.
+            root = base
+            while root[0] == "access":
+                root = root[2]
+            if root[0] in ("var", "ident"):
+                name = root[2]
+                # Element-level taint for a literal key/property on
+                # the immediate container, container taint for a
+                # bare dump of the root.
+                field = prop if prop and not prop.startswith("\0") \
+                    else key[2] if key is not None and key[0] in (
+                        "str", "ident", "num") else None
+                if field is not None and base[0] in ("var", "ident"):
+                    env[base[2] + "\0" + str(field)] = [
+                        origins.copy(), line, None, None]
+                if origins:
+                    old = env.get(name)
+                    merged = _containerize(origins).union(old[0]) \
+                        if old else _containerize(origins)
+                    env[name] = [merged.copy(),
+                                 old[1] if old else line,
+                                 old[2] if old else None,
+                                 old[3] if old else None]
+                    if ctx.top_level or name in ctx.globals_declared:
+                        prev = ctx.assigned.get(name)
+                        ctx.assigned[name] = merged if prev is None \
+                            else prev.union(merged)
+            elif root[0] == "ident":
+                pass
+            if prop and base[0] == "var" and base[2] == "$this":
+                if origins and _is_proven(origins):
+                    old = self.prop_taint.get(prop)
+                    self.prop_taint[prop] = _tainted(line) if old is None \
+                        else old.union(_tainted(line))
+                if origins and ctx.summary is not None:
+                    prev = ctx.summary.prop_assign.get(prop)
+                    ctx.summary.prop_assign[prop] = origins \
+                        if prev is None else prev.union(origins)
+            if prop and base[0] == "ident":
+                # Static property Foo::$x / Foo.x
+                key_name = base[2] + "::$" + prop
+                if origins:
+                    old = env.get(key_name)
+                    merged = origins.union(old[0]) if old else origins
+                    env[key_name] = [merged.copy(), line, None, None]
+                    if ctx.top_level:
+                        prev = ctx.assigned.get(key_name)
+                        ctx.assigned[key_name] = merged if prev is None \
+                            else prev.union(merged)
+            return origins
+        if kind in ("array", "object"):
+            items = target[2]
+            rhs_items = rhs_node[2] if rhs_node is not None \
+                and rhs_node[0] == "array" else None
+            for idx, (key_node, value_target) in enumerate(items):
+                if value_target is None:
+                    continue
+                if rhs_items is not None and idx < len(rhs_items):
+                    elem_origins = self.eval_expr(rhs_items[idx][1], env,
+                                                  ctx)
+                elif key_node is not None and key_node[0] == "str" \
+                        and _literal_sensitive(key_node[2]):
+                    elem_origins = _tainted(line)
+                elif key_node is not None and key_node[0] == "str" \
+                        and rhs_node is not None \
+                        and rhs_node[0] in ("var", "ident", "access"):
+                    # Keyed destructuring of a payload with a safe key.
+                    elem_origins = Origins()
+                elif key_node is not None and key_node[0] == "ident" \
+                        and _is_sensitive_name(key_node[2]):
+                    elem_origins = _tainted(line)
+                elif kind == "object" and key_node is None \
+                        and value_target[0] in ("var", "ident") \
+                        and not _is_sensitive_name(value_target[2]) \
+                        and not _is_whole_name(value_target[2]):
+                    # JS shorthand destructuring {name} = payload:
+                    # keyed by the target name, safe name is clean.
+                    elem_origins = Origins()
+                else:
+                    elem_origins = origins
+                self._assign_target(value_target, elem_origins, None,
+                                    env, ctx, line, compound)
+            return origins
+        if kind == "ref":
+            return self._assign_target(target[2], origins, rhs_node, env,
+                                       ctx, line, compound)
+        if kind == "dynamic":
+            # $$name = <secret> taints an unknown variable in scope.
+            if origins:
+                env["\0extract"] = [origins.copy(), line, None, None]
+            return origins
+        # Unknown target shape: still visit sub-expressions.
+        self._eval_children(target, env, ctx)
+        return origins
+
+    def _payload_like(self, node):
+        kind = node[0]
+        if kind == "call":
+            func = node[2]
+            if func[0] == "ident":
+                name = func[2].lower().rsplit("\\", 1)[-1]
+                if name in _SAFE_CALLS or name.startswith(
+                        ("redact", "mask")):
+                    return False
+                if name in _META_GETTERS or name in _OPTION_GETTERS:
+                    return False
+            return True
+        if kind in ("access", "new", "match"):
+            return True
+        if kind in ("var", "ident"):
+            return _is_whole_name(node[2])
+        if kind == "ternary":
+            return any(self._payload_like(n) for n in node[3:]
+                       if n is not None)
+        return False
+
+    def _literal_values(self, node, env):
+        """Possible string literal values of an expression, or None
+        when unknown.  Used for dynamic keys: a key proven to be a
+        safe field name does not select a secret."""
+        if node is None:
+            return None
+        if node[0] == "str" and node[2] is not None and not node[3]:
+            return [node[2]]
+        if node[0] in ("var", "ident"):
+            entry = env.get(node[2])
+            if entry and entry[3] is not None:
+                return list(entry[3]) if isinstance(entry[3], tuple) \
+                    else [entry[3]]
+            return None
+        if node[0] == "binary" and node[2] == ".":
+            left = self._literal_values(node[3], env)
+            right = self._literal_values(node[4], env)
+            if left is not None and right is not None:
+                return [a + b for a in left for b in right]
+            return None
+        if node[0] == "ternary":
+            values = []
+            for branch in node[3:]:
+                if branch is None:
+                    continue
+                branch_values = self._literal_values(branch, env)
+                if branch_values is None:
+                    return None
+                values.extend(branch_values)
+            return values
+        return None
+
+    def _value_meta(self, node, env, ctx):
+        """Summary / literal carried by an assigned value, if known."""
+        if node[0] == "closure":
+            return self.closure_summary(ctx.path, node, env), None
+        if node[0] in ("var", "ident"):
+            entry = env.get(node[2])
+            if entry:
+                return entry[2], entry[3]
+        if node[0] == "str" and node[2] is not None and not node[3]:
+            return None, node[2]
+        if node[0] == "array" and len(node[2]) == 2:
+            # Callable array: [$obj, 'method'] / ['Class', 'method'].
+            second = node[2][1][1]
+            if second[0] == "str" and second[2]:
+                return ("method", second[2].lower()), None
+        if node[0] == "call" and node[3] and node[3][0][0] == "...":
+            func = node[2]
+            if func[0] == "ident":
+                return ("func", func[2].lower().rsplit("\\", 1)[-1]), None
+            if func[0] == "access" and func[4]:
+                return ("method", func[4].lower()), None
+        return None, None
+
+    # -- expression evaluation --
+    def _eval_children(self, node, env, ctx):
+        origins = Origins()
+        if isinstance(node, tuple):
+            for part in node[2:]:
+                if isinstance(part, tuple):
+                    origins = origins.union(
+                        self.eval_expr(part, env, ctx))
+                elif isinstance(part, list):
+                    for item in part:
+                        if isinstance(item, tuple):
+                            origins = origins.union(
+                                self._eval_children(item, env, ctx))
+        return origins
+
+    def _var_origins(self, name, env, ctx, line):
+        origins = Origins()
+        entry = env.get(name)
+        if entry:
+            origins = origins.union(entry[0])
+        if _is_sensitive_name(name):
+            origins = origins.union(_tainted(line))
+        elif entry is None and (_is_whole_name(name)
+                                or name in _SUPERGLOBALS):
+            origins = origins.union(_tainted(line, container=True))
+        extract = env.get("\0extract")
+        if extract:
+            origins = origins.union(extract[0])
+        return origins
+
+    def eval_expr(self, node, env, ctx):
+        if node is None:
+            return Origins()
+        kind, line = node[0], node[1]
+        if kind == "num" or kind == "unknown":
+            return Origins()
+        if kind in ("var", "ident"):
+            name = node[2]
+            if kind == "ident" and name.lower() in (
+                    "true", "false", "null", "undefined", "nan",
+                    "infinity", "this", "self", "parent", "static"):
+                return Origins()
+            return self._var_origins(name, env, ctx, line)
+        if kind == "str":
+            origins = Origins()
+            for interp in node[3]:
+                origins = origins.union(
+                    _scalarize(self.eval_expr(interp, env, ctx)))
+            return origins
+        if kind in ("array", "object"):
+            origins = Origins()
+            for key_node, value_node in node[2]:
+                value_origins = Origins()
+                if value_node is not None:
+                    value_origins = self.eval_expr(value_node, env, ctx)
+                key_literal = None
+                if key_node is not None:
+                    if key_node[0] == "str":
+                        key_literal = key_node[2]
+                        if _literal_sensitive(key_literal, broad=True):
+                            origins = origins.union(_tainted(line))
+                    elif key_node[0] == "ident":
+                        key_literal = key_node[2]
+                        if _is_sensitive_name(key_literal):
+                            origins = origins.union(_tainted(line))
+                    else:
+                        origins = origins.union(
+                            self.eval_expr(key_node, env, ctx))
+                    if key_literal and _TOOL_KEY.match(key_literal):
+                        ctx.hit(line, "language-model-tool",
+                                value_origins)
+                origins = origins.union(value_origins)
+            return _containerize(origins)
+        if kind == "access":
+            return self._eval_access(node, env, ctx)
+        if kind == "call":
+            return self._eval_call(node, env, ctx)
+        if kind == "assign":
+            _k, _l, target, op, rhs = node
+            rhs_origins = self.eval_expr(rhs, env, ctx)
+            if op == "=" and rhs[0] == "ref" and target[0] == "var" \
+                    and rhs[2][0] == "var":
+                # Reference alias: both names move together.
+                for a, b in ((target[2], rhs[2][2]),
+                             (rhs[2][2], target[2])):
+                    entry = env.get("\0alias:" + a)
+                    aliases = set(entry[3]) if entry and entry[3] else {a}
+                    aliases.add(b)
+                    env["\0alias:" + a] = [Origins(), line, None,
+                                           aliases]
+            compound = op != "="
+            if compound and target[0] in ("var", "ident"):
+                old = env.get(target[2])
+                if old:
+                    rhs_origins = rhs_origins.union(old[0])
+            result = self._assign_target(target, rhs_origins, rhs, env,
+                                         ctx, line, compound)
+            if target[0] == "access" and target[4] == "innerHTML":
+                pass  # hit recorded in _assign_target
+            return result
+        if kind == "binary":
+            _k, _l, op, left, right = node
+            left_origins = self.eval_expr(left, env, ctx)
+            right_origins = self.eval_expr(right, env, ctx)
+            if op in ("==", "!=", "===", "!==", "<=>", "<", ">", "<=",
+                      ">=", "&&", "||", "and", "or", "xor",
+                      "instanceof", "in"):
+                return Origins()  # boolean result; operands visited
+            return _scalarize(left_origins.union(right_origins))
+        if kind == "unary":
+            origins = self.eval_expr(node[3], env, ctx) \
+                if len(node) > 3 and node[3] is not None else Origins()
+            if node[2] in ("!", "typeof", "void", "delete"):
+                return Origins()
+            return _scalarize(origins)
+        if kind == "ternary":
+            cond_origins = self.eval_expr(node[2], env, ctx)
+            then_origins = self.eval_expr(node[3], env, ctx) \
+                if node[3] is not None else cond_origins
+            else_origins = self.eval_expr(node[4], env, ctx)
+            return then_origins.union(else_origins)
+        if kind == "cast":
+            origins = self.eval_expr(node[3], env, ctx)
+            if node[2] in ("int", "integer", "bool", "boolean", "unset"):
+                return Origins()
+            if node[2] in ("array", "object"):
+                return _containerize(origins)
+            return _scalarize(origins)
+        if kind in ("spread", "ref", "clone", "yield"):
+            origins = self.eval_expr(node[2], env, ctx) \
+                if node[2] is not None else Origins()
+            if kind == "yield":
+                ctx.return_origins = ctx.return_origins.union(origins)
+            return origins
+        if kind == "dynamic":
+            origins = self.eval_expr(node[2], env, ctx)
+            return origins.union(_tainted(line))
+        if kind == "closure":
+            summary = self.closure_summary(ctx.path, node, env)
+            if ctx.summary is None and ctx.record:
+                for hit_line, sink in summary.unconditional:
+                    self.add_hit(ctx.path, hit_line, sink,
+                                 _tainted(hit_line))
+            # A closure whose body returns a proven secret carries it.
+            return Origins({"*"}) if _is_proven(summary.returns) \
+                else Origins()
+        if kind == "match":
+            self.eval_expr(node[2], env, ctx)
+            origins = Origins()
+            for conds, expr in node[3]:
+                for cond in conds or []:
+                    self.eval_expr(cond, env, ctx)
+                origins = origins.union(self.eval_expr(expr, env, ctx))
+            return origins
+        if kind == "new":
+            _k, _l, class_node, args, methods = node
+            origins = Origins()
+            class_name = class_node[2] if class_node[0] == "ident" \
+                else ""
+            for _name, arg, _spread in args:
+                if arg is not None:
+                    origins = origins.union(
+                        self.eval_expr(arg, env, ctx))
+            for method in methods or []:
+                summary = self._compute_summary(ctx.path, method["node"],
+                                                env)
+                if ctx.summary is None and ctx.record:
+                    for hit_line, sink in summary.unconditional:
+                        self.add_hit(ctx.path, hit_line, sink,
+                                     _tainted(hit_line))
+            if class_name.rsplit("\\", 1)[-1] == "WP_REST_Response":
+                ctx.hit(line, "public-response", origins)
+            if _is_sensitive_name(class_name):
+                origins = origins.union(_tainted(line))
+            return _containerize(origins)
+        if kind == "print":
+            origins = self.eval_expr(node[2], env, ctx)
+            ctx.hit(line, "screen", origins)
+            return Origins()
+        if kind == "throwexpr":
+            origins = self.eval_expr(node[2], env, ctx)
+            ctx.hit(line, "log", origins)
+            return Origins()
+        if kind == "include":
+            self.eval_expr(node[2], env, ctx)
+            return Origins()
+        return self._eval_children(node, env, ctx)
+
+    def _eval_access(self, node, env, ctx):
+        _k, line, base, key, prop = node
+        # Property / static / member access.
+        if prop is not None:
+            if prop == "\0dynamic":
+                self.eval_expr(key, env, ctx)
+                values = self._literal_values(key, env)
+                if values is not None and values and all(
+                        not _literal_sensitive(v, broad=True)
+                        and v not in ("email", "phone")
+                        for v in values):
+                    return self._safe_field_origins(base, values[0],
+                                                    env, ctx)
+                self._eval_base_for_side_effects(base, env, ctx)
+                return _tainted(line)
+            if prop == "class":
+                return Origins()
+            if _is_sensitive_name(prop) or prop in ("email", "phone") \
+                    or (prop in ("name", "display_name", "first_name",
+                                 "last_name", "full_name")
+                        and base[0] in ("var", "ident")
+                        and re.search(r"customer|user|member",
+                                      _bare(base[2]), re.I)):
+                if base[0] in ("var", "ident", "access", "call"):
+                    self._eval_base_for_side_effects(base, env, ctx)
+                return _tainted(line)
+            if base[0] == "var" and base[2] == "$this":
+                origins = Origins({"prop:" + prop}, line)
+                proven = self.prop_taint.get(prop)
+                if proven and _is_proven(proven):
+                    origins = origins.union(_tainted(line))
+                if ctx.summary is not None:
+                    prev = ctx.summary.prop_assign.get(prop)
+                    if prev:
+                        origins = origins.union(prev)
+                return origins
+            if base[0] == "ident":
+                # Static property / class constant.
+                entry = env.get(base[2] + "::$" + prop)
+                if entry:
+                    return entry[0].copy()
+                seed_entry = self.seed.get(base[2] + "::$" + prop)
+                if seed_entry:
+                    return seed_entry.copy()
+                return Origins()
+            return self._safe_field_origins(base, prop, env, ctx)
+        # Array / dynamic access.  A dynamic property name can select
+        # a secret field of any object.
+        if prop is None and key is not None and base[0] == "access":
+            pass
+        key_origins = Origins()
+        key_literal = None
+        if key is not None:
+            if key[0] == "str":
+                key_literal = key[2]
+            elif key[0] == "ident":
+                key_literal = key[2]
+            else:
+                key_origins = self.eval_expr(key, env, ctx)
+        if key_literal is not None and _literal_sensitive(
+                key_literal, broad=True):
+            self._eval_base_for_side_effects(base, env, ctx)
+            return _tainted(line)
+        if base[0] == "var" and base[2] == "$GLOBALS" \
+                and key_literal is not None:
+            seed_entry = self.seed.get("$" + key_literal)
+            origins = seed_entry.copy() if seed_entry else Origins()
+            if _is_sensitive_name(key_literal) \
+                    or _is_whole_name(key_literal):
+                origins = origins.union(_tainted(line))
+            return origins
+        if key is not None and key_literal is None:
+            values = self._literal_values(key, env)
+            if values is not None and values:
+                if any(_literal_sensitive(v, broad=True)
+                       for v in values):
+                    return _tainted(line)
+                return self._safe_field_origins(base, values[0], env,
+                                                ctx)
+            # Dynamic key into a whole payload / tainted container
+            # can select the secret field.
+            base_origins = self._container_origins(base, env, ctx)
+            if base[0] in ("var", "ident") and (
+                    _is_whole_name(base[2])
+                    or _is_sensitive_name(base[2])
+                    or base[2] in _SUPERGLOBALS):
+                return _scalarize(base_origins).union(_tainted(line))
+            return _scalarize(base_origins)
+        if key_literal is not None:
+            return self._safe_field_origins(base, str(key_literal),
+                                            env, ctx)
+        return self._container_origins(base, env, ctx)
+
+    def _eval_base_for_side_effects(self, base, env, ctx):
+        if base[0] in ("call", "assign", "ternary", "binary"):
+            self.eval_expr(base, env, ctx)
+        elif base[0] == "access":
+            self._eval_access(base, env, ctx)
+
+    def _container_origins(self, base, env, ctx):
+        """Origins of a container being indexed / dereferenced."""
+        if base[0] in ("var", "ident"):
+            entry = env.get(base[2])
+            if entry:
+                origins = entry[0].copy()
+            elif _is_whole_name(base[2]) or base[2] in _SUPERGLOBALS:
+                origins = _tainted(base[1], container=True)
+            elif _is_sensitive_name(base[2]):
+                origins = _tainted(base[1])
+            else:
+                origins = Origins()
+            extract = env.get("\0extract")
+            if extract:
+                origins = origins.union(extract[0])
+            return origins
+        if base[0] == "access":
+            return self._eval_access(base, env, ctx)
+        return self.eval_expr(base, env, ctx)
+
+    def _safe_field_origins(self, base, field, env, ctx):
+        """A safe-named field of a payload/container/parameter is
+        clean unless that exact element was assigned a secret, or
+        the base itself is a proven secret scalar."""
+        if base[0] in ("var", "ident"):
+            element = env.get(base[2] + "\0" + str(field))
+            if element is not None:
+                return element[0].copy()
+        origins = self._container_origins(base, env, ctx)
+        return Origins({o for o in origins if o == "*"}, origins.line)
+
+    def _map_origins(self, origins, arg_by_param, line):
+        mapped = Origins(line=origins.line or line)
+        for origin in origins:
+            container = origin.endswith(":c")
+            base = origin[:-2] if container else origin
+            if base == "*":
+                mapped = mapped.union(_tainted(line, container))
+            elif base.startswith("param:"):
+                arg_origins = arg_by_param.get(base[6:])
+                if arg_origins:
+                    mapped = mapped.union(
+                        _containerize(arg_origins) if container
+                        else arg_origins)
+            elif base.startswith("prop:"):
+                prop_origins = self.prop_taint.get(base[5:])
+                if prop_origins and _is_proven(prop_origins):
+                    mapped = mapped.union(_tainted(line, container))
+        return mapped
+
+    def _apply_summary(self, summary, args, arg_origins, env, ctx, line):
+        """args: [(name, node, spread)]; arg_origins parallel list."""
+        arg_by_param = {}
+        positional = [(node, origins) for (name, node, _s), origins
+                      in zip(args, arg_origins) if name is None]
+        named = {name: origins for (name, _node, _s), origins
+                 in zip(args, arg_origins) if name is not None}
+        for idx, param in enumerate(summary.params):
+            pname = param["name"]
+            if not isinstance(pname, str):
+                continue
+            if pname in named:
+                arg_by_param[pname] = named[pname]
+            elif param.get("variadic"):
+                origins = Origins()
+                for _node, o in positional[idx:]:
+                    origins = origins.union(o)
+                arg_by_param[pname] = origins
+            elif idx < len(positional):
+                arg_by_param[pname] = positional[idx][1]
+            else:
+                arg_by_param[pname] = Origins()
+        for pname, sink in summary.sink_params.items():
+            origins = arg_by_param.get(pname, Origins())
+            if origins:
+                ctx.hit(line, sink, origins)
+        for prop, sink in summary.sink_props.items():
+            prop_origins = self.prop_taint.get(prop)
+            if prop_origins and _is_proven(prop_origins):
+                ctx.hit(line, sink, _tainted(line))
+        for var_name, origins in summary.global_assign.items():
+            mapped = self._map_origins(origins, arg_by_param, line)
+            if mapped:
+                env[var_name] = [mapped.copy(), line, None, None]
+                if ctx.top_level:
+                    prev = ctx.assigned.get(var_name)
+                    ctx.assigned[var_name] = mapped if prev is None \
+                        else prev.union(mapped)
+        for prop, origins in summary.prop_assign.items():
+            mapped = self._map_origins(origins, arg_by_param, line)
+            if mapped and _is_proven(mapped):
+                old = self.prop_taint.get(prop)
+                self.prop_taint[prop] = _tainted(line) if old is None \
+                    else old.union(_tainted(line))
+        # By-ref params write back to caller variables.
+        for idx, param in enumerate(summary.params):
+            pname = param["name"]
+            if not isinstance(pname, str) or not param.get("by_ref"):
+                continue
+            if pname not in summary.param_assign:
+                continue
+            if idx < len(positional) and positional[idx][0] is not None \
+                    and positional[idx][0][0] in ("var", "ident"):
+                mapped = self._map_origins(summary.param_assign[pname],
+                                           arg_by_param, line)
+                target_name = positional[idx][0][2]
+                env[target_name] = [mapped.copy(), line, None, None]
+                if ctx.top_level:
+                    prev = ctx.assigned.get(target_name)
+                    ctx.assigned[target_name] = mapped if prev is None \
+                        else prev.union(mapped)
+        return self._map_origins(summary.returns, arg_by_param, line)
+
+    def _eval_call(self, node, env, ctx):
+        _k, line, func, args = node
+        # First-class callable creation: foo(...) / $obj->m(...)
+        if args and args[0][0] == "...":
+            return Origins()
+        arg_origins = []
+        for _name, arg, _spread in args:
+            arg_origins.append(self.eval_expr(arg, env, ctx)
+                               if arg is not None else Origins())
+        all_arg_origins = Origins()
+        for origins in arg_origins:
+            all_arg_origins = all_arg_origins.union(origins)
+
+        func_name, method_name, base_node = None, None, None
+        if func[0] == "ident":
+            func_name = func[2].lower().rsplit("\\", 1)[-1]
+        elif func[0] == "access" and func[4]:
+            method_name = func[4].lower()
+            base_node = func[2]
+        elif func[0] in ("var", "ident"):
+            func_name = None
+
+        # Sink functions / methods: proven taint in any argument hits
+        # wherever the call sits (operand, argument, condition...).
+        sink = None
+        if func_name and func_name in _SINK_CALLS:
+            sink = _SINK_CALLS[func_name]
+        if func_name and (func_name.startswith("wp_ajax_")
+                          or func_name == "register_rest_route"):
+            sink = "public-response"
+        if method_name and method_name in _SINK_METHODS:
+            sink = _SINK_METHODS[method_name]
+        if method_name == "write" and base_node is not None \
+                and base_node[0] == "ident" \
+                and base_node[2].lower() == "document":
+            sink = "log"
+        if func_name == "fetch":
+            sink = "log"
+        chain_names = [func_name or "", method_name or ""]
+        walk = base_node
+        while walk is not None and walk[0] == "access":
+            if walk[4]:
+                chain_names.append(walk[4].lower())
+            walk = walk[2]
+        if any(any(word in name for word in
+                   ("openai", "anthropic", "gemini", "completions"))
+               for name in chain_names):
+            sink = "language-model-tool"
+        if func_name == "json_encode" and args and args[0][1] is not None \
+                and args[0][1][0] in ("var", "ident", "access", "array",
+                                      "object", "call"):
+            sink = "public-response"
+        if sink:
+            ctx.hit(line, sink, all_arg_origins)
+
+        # Proven-safe wrappers: result is clean, arguments visited.
+        if func_name and (func_name in _SAFE_CALLS
+                          or func_name.startswith(("redact", "mask"))):
+            return Origins()
+        if func_name in ("isset", "empty", "unset"):
+            return Origins()
+        if func_name in ("exit", "die"):
+            ctx.hit(line, "log", all_arg_origins)
+            return Origins()
+
+        # Keyed meta / option getters.
+        if func_name in _META_GETTERS or func_name in _OPTION_GETTERS:
+            key_index = 1 if func_name in _META_GETTERS else 0
+            if len(args) <= key_index:
+                return _tainted(line, container=True)  # whole payload
+            key_node = args[key_index][1]
+            values = self._literal_values(key_node, env)
+            if values is not None and values:
+                if any(_literal_sensitive(v, broad=True)
+                       for v in values):
+                    return _tainted(line)
+                return Origins()
+            return _tainted(line)  # dynamic key can select the secret
+
+        if func_name in ("constant", "getenv"):
+            if args and args[0][1] is not None \
+                    and args[0][1][0] == "str" \
+                    and _literal_sensitive(args[0][1][2], broad=True):
+                return _tainted(line)
+            return all_arg_origins
+        # extract / parse_str taint the local scope.
+        if func_name in ("extract", "parse_str", "mb_parse_str"):
+            if all_arg_origins:
+                env["\0extract"] = [all_arg_origins.copy(), line, None,
+                                    None]
+            return Origins()
+        if func_name == "get_defined_vars":
+            for entry in env.values():
+                if entry[0]:
+                    return _tainted(line)
+            return Origins()
+        if func_name == "compact":
+            origins = Origins()
+            for _name, arg, _s in args:
+                if arg is not None and arg[0] == "str" \
+                        and _literal_sensitive(arg[2], broad=True):
+                    origins = origins.union(_tainted(line))
+            return origins.union(all_arg_origins)
+
+        # Dynamic dispatch through a known callable.
+        if func_name in ("call_user_func", "call_user_func_array") \
+                and args:
+            callable_node = args[0][1]
+            rest_args = args[1:]
+            rest_origins = arg_origins[1:]
+            if func_name == "call_user_func_array" and rest_args:
+                # Second argument is the argument array.
+                rest_origins = [arg_origins[1]] if len(arg_origins) > 1 \
+                    else []
+                rest_args = [(None, rest_args[0][1], False)]
+            return self._call_callable(callable_node, rest_args,
+                                       rest_origins, env, ctx, line)
+        if func_name in ("array_map", "array_filter", "array_walk") \
+                and args:
+            callable_node = args[0][1]
+            rest_origins = Origins()
+            for origins in arg_origins[1:]:
+                rest_origins = rest_origins.union(origins)
+            result = self._call_callable(
+                callable_node, [(None, None, False)], [rest_origins],
+                env, ctx, line)
+            return result.union(rest_origins)
+
+        # Known user function summary.
+        if func_name and func_name in self.functions:
+            return self._apply_summary(self.functions[func_name], args,
+                                       arg_origins, env, ctx, line)
+        # Known method summary (any class; conservative by name).
+        if method_name and method_name in self.methods:
+            origins = Origins()
+            for summary in self.methods[method_name]:
+                origins = origins.union(self._apply_summary(
+                    summary, args, arg_origins, env, ctx, line))
+            if method_name in _SAFE_METHODS:
+                return Origins()
+            return origins.union(all_arg_origins) \
+                if _is_sensitive_name(method_name) else origins
+
+        # Variable function / closure variable / callable meta.
+        if func[0] in ("var", "ident"):
+            entry = env.get(func[2])
+            if entry and entry[2] is not None:
+                meta = entry[2]
+                if isinstance(meta, _Summary):
+                    return self._apply_summary(meta, args, arg_origins,
+                                               env, ctx, line)
+                if isinstance(meta, tuple) and meta[0] == "func":
+                    return self._call_named(meta[1], args, arg_origins,
+                                            env, ctx, line)
+                if isinstance(meta, tuple) and meta[0] == "method":
+                    return self._call_method_named(
+                        meta[1], args, arg_origins, env, ctx, line)
+            if entry and entry[3]:
+                # $fn = 'error_log'; $fn($supplier_cost);
+                return self._call_named(entry[3].lower(), args,
+                                        arg_origins, env, ctx, line)
+            func_origins = self._var_origins(func[2], env, ctx, line)
+            return func_origins.union(all_arg_origins)
+        if func[0] == "closure":
+            summary = self.closure_summary(ctx.path, func, env)
+            return self._apply_summary(summary, args, arg_origins, env,
+                                       ctx, line)
+        if func[0] == "access":
+            # Method / static call without a known summary.
+            if method_name in _SAFE_METHODS:
+                return Origins()
+            if method_name == "get_meta" or method_name == "get_option":
+                values = self._literal_values(args[0][1], env) \
+                    if args else None
+                if values is not None and values:
+                    return _tainted(line) if any(
+                        _literal_sensitive(v, broad=True)
+                        for v in values) else Origins()
+                return _tainted(line)
+            origins = all_arg_origins
+            if method_name and _is_sensitive_name(method_name):
+                origins = origins.union(_tainted(line))
+            if base_node is not None and base_node[0] in ("var", "ident"):
+                entry = env.get(base_node[2])
+                if entry and entry[0]:
+                    origins = origins.union(entry[0])
+                elif _is_whole_name(base_node[2]) \
+                        or _is_sensitive_name(base_node[2]):
+                    # Whole payload object: unknown method can expose
+                    # the secret field; safe accessors handled above.
+                    origins = origins.union(_tainted(line))
+            elif base_node is not None and base_node[0] not in (
+                    "ident",):
+                origins = origins.union(
+                    self.eval_expr(base_node, env, ctx))
+            return origins
+        if func[0] not in ("ident",):
+            func_origins = self.eval_expr(func, env, ctx)
+            return func_origins.union(all_arg_origins)
+        # Unknown plain function: taint flows from arguments, and a
+        # sensitive-named getter returns a secret.
+        origins = all_arg_origins
+        if func_name and _is_sensitive_name(func_name):
+            origins = origins.union(_tainted(line))
+        if func_name and re.search(
+                r"(?:supplier|provider|plan|order|customer|user)"
+                r"_(?:data|details|response|payload|profile|rows|result"
+                r"|info|fetch|get|request)$"
+                r"|^(?:fetch|get|request)_(?:supplier|provider)", func_name):
+            origins = origins.union(_tainted(line, container=True))
+        return origins
+
+    def _call_named(self, name, args, arg_origins, env, ctx, line):
+        all_origins = Origins()
+        for origins in arg_origins:
+            all_origins = all_origins.union(origins)
+        if name in _SINK_CALLS:
+            ctx.hit(line, _SINK_CALLS[name], all_origins)
+            return Origins()
+        if name in _SAFE_CALLS or name.startswith(("redact", "mask")):
+            return Origins()
+        if name in self.functions:
+            return self._apply_summary(self.functions[name], args,
+                                       arg_origins, env, ctx, line)
+        return all_origins
+
+    def _call_method_named(self, name, args, arg_origins, env, ctx, line):
+        all_origins = Origins()
+        for origins in arg_origins:
+            all_origins = all_origins.union(origins)
+        if name in _SINK_METHODS:
+            ctx.hit(line, _SINK_METHODS[name], all_origins)
+            return Origins()
+        if name in self.methods:
+            origins = Origins()
+            for summary in self.methods[name]:
+                origins = origins.union(self._apply_summary(
+                    summary, args, arg_origins, env, ctx, line))
+            return origins
+        return all_origins
+
+    def _call_callable(self, callable_node, args, arg_origins, env, ctx,
+                       line):
+        if callable_node is None:
+            return Origins()
+        if callable_node[0] == "str" and callable_node[2]:
+            return self._call_named(callable_node[2].lower(), args,
+                                    arg_origins, env, ctx, line)
+        if callable_node[0] == "array" and len(callable_node[2]) == 2:
+            second = callable_node[2][1][1]
+            if second[0] == "str" and second[2]:
+                return self._call_method_named(
+                    second[2].lower(), args, arg_origins, env, ctx, line)
+        if callable_node[0] == "closure":
+            summary = self.closure_summary(ctx.path, callable_node, env)
+            return self._apply_summary(summary, args, arg_origins, env,
+                                       ctx, line)
+        if callable_node[0] in ("var", "ident"):
+            entry = env.get(callable_node[2])
+            if entry and isinstance(entry[2], _Summary):
+                return self._apply_summary(entry[2], args, arg_origins,
+                                           env, ctx, line)
+            if entry and entry[3]:
+                return self._call_named(entry[3].lower(), args,
+                                        arg_origins, env, ctx, line)
+        all_origins = Origins()
+        for origins in arg_origins:
+            all_origins = all_origins.union(origins)
+        return all_origins
+
+
+# --- Source extraction / legacy text scan ------------------------------
+def _extract_scripts(text):
+    scripts = []
+    for m in re.finditer(r"<script\b[^>]*>(.*?)</script\s*>", text,
+                         re.I | re.S):
+        body = m.group(1)
+        # Preserve line numbers.
+        prefix = "\n" * text[:m.start(1)].count("\n")
+        scripts.append(prefix + body)
+    return scripts
+
+
+def _find_php_close(text, start):
+    """Index of the ?> closing a PHP block, ignoring ?> inside
+    quoted strings, heredocs and block comments."""
+    i, n = start, len(text)
+    while i < n:
+        if text.startswith("?>", i):
+            return i
+        c = text[i]
+        if c in ("'", '"', "`"):
+            i += 1
+            while i < n and text[i] != c:
+                if text[i] == "\\":
+                    i += 1
+                i += 1
+            i += 1
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if text.startswith("<<<", i):
+            m = re.match(r"<<<[ \t]*(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\""
+                         r"|([A-Za-z_]\w*))", text[i:])
+            if m:
+                marker = m.group(1) or m.group(2) or m.group(3)
+                endm = re.search(r"(?m)^[ \t]*" + re.escape(marker)
+                                 + r"\b", text[i:])
+                i = i + (endm.end() if endm else n - i)
+                continue
+        i += 1
+    return n
+
+
+def _extract_php(text):
+    """Blank everything outside <?php ... ?> / <?= ... ?>, preserving
+    line numbers, and collect inline <script> bodies separately."""
+    scripts = _extract_scripts(text)
+    out, pos = [], 0
+
+    def blank(segment):
+        return "".join("\n" if ch == "\n" else " " for ch in segment)
+
+    while pos < len(text):
+        start = text.find("<?", pos)
+        if start < 0:
+            out.append(blank(text[pos:]))
+            break
+        out.append(blank(text[pos:start]))
+        if text.startswith("<?xml", start):
+            out.append(blank("<?xml"))
+            pos = start + 5
+            continue
+        short_echo = text.startswith("<?=", start)
+        if short_echo:
+            tag_len = 3
+        elif text.startswith("<?php", start):
+            tag_len = 5
+        elif re.match(r"<\?\s", text[start:start + 3]):
+            tag_len = 2
+        else:
+            out.append("  ")
+            pos = start + 2
+            continue
+        end = _find_php_close(text, start + tag_len)
+        out.append("echo " if short_echo else " " * tag_len)
+        out.append(text[start + tag_len:end])
+        out.append("; " if short_echo else "  ")
+        pos = end + 2 if end < len(text) else len(text)
+    return "".join(out), scripts
+
+def _legacy_scan(path, text, added_lines=None, seed_names=()):
+    """Non-PHP/JS text (Python, YAML, shell, CSS, JSON): a sink and a
+    sensitive identifier on the same logical line fail.  String
+    literals are masked first so pattern tables naming the fields do
+    not false-fail; a sensitive literal used as a key still counts."""
     hits = []
-    # Join statements spanning lines (arrays sent to a sink).
-    stmts, buf, start = [], [], 1
+    seed_bare = {_bare(n) for n in seed_names}
+    lines = text.splitlines()
+    buf, start = [], 1
+    logical = []
     for i, raw in enumerate(lines, 1):
-        line = _strip_comment(raw)
         if not buf:
             start = i
-        buf.append(line)
-        joined = "\n".join(buf)
-        if line.rstrip().endswith((";", "{", "}")) or i == len(lines):
-            stmts.append((start, i, joined))
+        buf.append(raw)
+        if not raw.rstrip().endswith(("\\", ",", "(", "[", "{")):
+            logical.append((start, i, "\n".join(buf)))
             buf = []
-    for start, end, stmt in stmts:
-        if not stmt.strip():
-            continue
-        m = ASSIGN.search(stmt.replace("\n", " "))
+    if buf:
+        logical.append((start, len(lines), "\n".join(buf)))
+    for start, end, stmt in logical:
         sink = _sink_for(path, stmt)
-        sensitive = SENSITIVE_IDENT.search(stmt)
-        tainted_used = [v for v in VAR.findall(stmt) if v in tainted]
-        # The assignment target itself is not a use.
-        if m:
-            tainted_used = [v for v in tainted_used if v != m.group(1)]
-        stripped = _strip_safe(stmt)
-        sensitive = SENSITIVE_IDENT.search(stripped)
-        tainted_used = [v for v in VAR.findall(stripped) if v in tainted]
-        if m:
-            tainted_used = [v for v in tainted_used if v != m.group(1)]
-        whole = bool(WHOLE_PAYLOAD.search(stripped)) and sink in (
-            "public-response", "language-model-tool", "log", "screen")
-        dynamic = bool(DYNAMIC.search(stmt)) and bool(
-            SENSITIVE_IDENT.search(stmt) or tainted_used)
-        if sink and (sensitive or tainted_used or whole or dynamic):
-            src_line = start
-            if tainted_used:
-                src_line = tainted[tainted_used[0]][0]
-            if added_lines is None or src_line in added_lines or \
-                    any(n in added_lines for n in range(start, end + 1)):
-                hits.append({"path": path, "line": start, "sink": sink,
-                             "source_line": src_line})
+        if not sink:
             continue
-        flat = stmt.replace("\n", " ")
-        fe = re.search(r"foreach\s*\(\s*(\$\w+)[^)]*?as\s+"
-                       r"(?:\$\w+\s*=>\s*)?(\$\w+)", flat)
-        if fe and (fe.group(1) in tainted or SENSITIVE_IDENT.search(flat)):
-            tainted[fe.group(2)] = (start, "tainted")
-        li = re.search(r"list\s*\(([^)]*)\)\s*=\s*(.+)", flat)
-        if li and (SENSITIVE_IDENT.search(li.group(2)) or
-                   any(v in tainted for v in VAR.findall(li.group(2)))):
-            for v in VAR.findall(li.group(1)):
-                tainted[v] = (start, "tainted")
-        if m:
-            target, rhs = m.group(1), m.group(2)
-            rhs_clean = _strip_safe(rhs)
-            if SENSITIVE_IDENT.search(rhs_clean) or \
-                    WHOLE_PAYLOAD.search(rhs_clean) or \
-                    any(v in tainted for v in VAR.findall(rhs_clean)):
-                tainted[target] = (start, "tainted")
-            elif target in tainted:
-                del tainted[target]  # reassigned clean / wholly wrapped
-        # Container / property / superglobal writes taint the container.
-        cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+)",
-                       flat)
-        if cm and (SENSITIVE_IDENT.search(_strip_safe(cm.group(2))) or
-                   WHOLE_PAYLOAD.search(_strip_safe(cm.group(2))) or
-                   any(v in tainted
-                       for v in VAR.findall(_strip_safe(cm.group(2))))):
-            tainted[cm.group(1)] = (start, "tainted")
-        # JS: const x = plan.wholesale_cost / fetch payload
-        jm = re.search(r"(?:const|let|var)\s+(\w+)\s*=\s*(.+)", flat)
-        if jm and SENSITIVE_IDENT.search(jm.group(2).replace(".", "->")):
-            tainted["$" + jm.group(1)] = (start, "tainted")
-        if sink and any(("$" + v) in tainted
-                        for v in re.findall(r"\b(\w+)\b", stripped)):
+        masked = re.sub(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"",
+                        lambda m: m.group(0) if _literal_sensitive(
+                            m.group(0)[1:-1]) else "''", stmt)
+        sensitive = SENSITIVE_IDENT.search(masked) or re.search(
+            r"\b(?:" + _SENSITIVE_NAME + r")\w*\b", masked, re.I)
+        seeded = any(re.search(r"\$?" + re.escape(n) + r"\b", masked)
+                     for n in seed_bare if n)
+        if sensitive or seeded:
             if added_lines is None or any(
                     n in added_lines for n in range(start, end + 1)):
-                if not any(h["line"] == start for h in hits):
-                    hits.append({"path": path, "line": start, "sink": sink,
-                                 "source_line": start})
+                hits.append({"path": path, "line": start, "sink": sink,
+                             "source_line": start})
     return hits
 
 
+def scan_text(path, text, added_lines=None, initial_taint=None):
+    """Return leak hits [{path,line,sink,source_line}] for one file."""
+    analyzer = _Analyzer({path: text},
+                         {path: added_lines} if added_lines is not None
+                         else {})
+    analyzer.build_summaries()
+    analyzer.build_seed(initial_taint)
+    return analyzer.scan()
+
 
 def _cross_file_seed(files):
-    """Fixpoint taint seed across changed files, any file order."""
-    seed = {}
-    texts = [t for pth, t in files.items()
-             if not pth.startswith(("tests/", "stories/"))]
-    for text in texts:
-        for v in VAR.findall(text):
-            if SENSITIVE_IDENT.search(v):
-                seed[v] = (1, "tainted")
-    changed = True
-    while changed:
-        changed = False
-        for text in texts:
-            stmts, buf = [], []
-            for raw in text.splitlines():
-                buf.append(raw.strip())
-                if raw.rstrip().endswith((";", "{", "}")):
-                    stmts.append(" ".join(buf)); buf = []
-            if buf:
-                stmts.append(" ".join(buf))
-            for flat in stmts:
-                targets, rhs = [], ""
-                m = ASSIGN.search(flat)
-                cm = re.search(r"(\$\w+)(?:\[[^\]]*\]|->\w+)+\s*(?:\.=|(?<![=!<>])=(?![=>]))\s*(.+)", flat)
-                li = re.search(r"list\s*\(([^)]*)\)\s*=\s*(.+)", flat)
-                fe = re.search(r"foreach\s*\(\s*(\$\w+)[^)]*?as\s+"
-                               r"(?:\$\w+\s*=>\s*)?(\$\w+)", flat)
-                if fe:
-                    targets, rhs = [fe.group(2)], fe.group(1)
-                elif li:
-                    targets, rhs = VAR.findall(li.group(1)), li.group(2)
-                elif cm:
-                    targets, rhs = [cm.group(1)], cm.group(2)
-                elif m:
-                    targets, rhs = [m.group(1)], m.group(2)
-                clean = _strip_safe(rhs)
-                if targets and (SENSITIVE_IDENT.search(clean) or
-                                WHOLE_PAYLOAD.search(clean) or
-                                any(v in seed for v in VAR.findall(clean))):
-                    for t in targets:
-                        if t not in seed:
-                            seed[t] = (1, "tainted"); changed = True
-    return seed
+    analyzer = _Analyzer(files)
+    analyzer.build_summaries()
+    analyzer.build_seed()
+    return {name: (origins.line or 1, "tainted")
+            for name, origins in analyzer.seed.items()}
+
 
 def check(paths, files, labels=(), added=None):
     """files: {path: text}. added: {path: set(line numbers)} or None.
@@ -333,14 +3136,10 @@ def check(paths, files, labels=(), added=None):
     """
     diff_text = "\n".join(files.values())
     tier, reasons = classify(paths, diff_text)
-    hits = []
-    seed = _cross_file_seed(files)
-    for path, text in files.items():
-        if path.startswith(("tests/", "stories/")):
-            continue  # fixtures/contracts name the fields, they do not leak
-        hits.extend(scan_text(path, text,
-                              (added or {}).get(path) if added else None,
-                              initial_taint=seed))
+    scan_files = {p: t for p, t in files.items()
+                  if not p.startswith(("tests/", "stories/"))}
+    analyzer = _Analyzer(scan_files, added or {})
+    hits = analyzer.run()
     ok = not hits
     if tier == "high" and "policy-approved" not in labels:
         ok = False
@@ -409,14 +3208,11 @@ def main(argv=None):
     if a.secrecy_only:
         # Label rule does not apply after merge; leaks still fail.
         tier, reasons = classify(names, "\n".join(files.values()))
-        hits = []
-        seed = _cross_file_seed(files)
-        for path, text in files.items():
-            if path.startswith(("tests/", "stories/")):
-                continue
-            hits.extend(scan_text(path, text,
-                                  None if a.full_tree else added.get(path),
-                                  initial_taint=seed))
+        scan_files = {p: t for p, t in files.items()
+                      if not p.startswith(("tests/", "stories/"))}
+        analyzer = _Analyzer(scan_files,
+                             {} if a.full_tree else added)
+        hits = analyzer.run()
         ok = not hits
     else:
         ok, tier, reasons, hits = check(names, files, labels, added)

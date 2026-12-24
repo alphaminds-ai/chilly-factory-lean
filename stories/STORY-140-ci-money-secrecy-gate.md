@@ -15,6 +15,13 @@ Contract:
 - Detection MUST track taint through assignments and multi-line
   sink statements; simple text search alone is not enough. Prose
   warnings and boolean key-presence checks MUST NOT false-fail.
+- Repair 9 (2026-12-24): detection is a balanced PHP/JS parser and
+  AST taint evaluation, not regex operand stripping. Doubly
+  parenthesised comparison operands containing calls and
+  non-sensitive double-quoted literals in comparisons MUST pass;
+  bareword array interpolation ($plan[wholesale_cost]) and an
+  assignment hidden inside a comparison operand whose target is
+  later sunk, same-file or cross-file, MUST fail.
 - Schema, payout, refund, supplier adapter, wallet, ledger,
   checkout, and provisioning changes are high risk and MUST NOT
   auto-merge without the policy-approved label, which is applied
