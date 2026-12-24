@@ -3890,15 +3890,28 @@ def _read_files(names):
 
 def _base_files(base, extra_names):
     """Deployable tree plus changed paths as they were at base."""
-    names = [n for n in _git("ls-tree", "-r", "--name-only", "-z",
-                             base, "--", "wp-content/plugins",
-                             "wp-content/themes").split("\0") if n]
-    for name in extra_names:
-        if name not in names:
-            names.append(name)
+    import io
+    import tarfile
     files = {}
-    for name in names:
-        if Path(name).suffix.lower() in _BINARY_SUFFIXES:
+    try:
+        archive = subprocess.run(
+            ["git", "archive", base, "--", "wp-content/plugins",
+             "wp-content/themes"], capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            for member in tar.getmembers():
+                if not member.isfile() or Path(
+                        member.name).suffix.lower() in _BINARY_SUFFIXES:
+                    continue
+                handle = tar.extractfile(member)
+                if handle is not None:
+                    files[member.name] = handle.read().decode(
+                        "utf-8", errors="strict")
+    except (subprocess.CalledProcessError, tarfile.TarError,
+            UnicodeDecodeError):
+        files = {}
+    for name in extra_names:
+        if name in files or Path(name).suffix.lower() in \
+                _BINARY_SUFFIXES:
             continue
         try:
             files[name] = _git("show", f"{base}:{name}")
