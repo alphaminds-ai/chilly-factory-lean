@@ -75,10 +75,13 @@ refund or supplier order. No supplier cost or key value anywhere.
   before entering analysed code, or arriving only at runtime, is
   invisible. Blind spots: eval, variable-variables, reflection,
   dynamic calls with runtime-built names, serialised or encoded
-  payloads, file_put_contents and fetch/XHR egress, add_action
-  callback parameters, SQL-string builders judged only at their
-  executing call site, and an HTTP response that echoes a secret
-  back (responses are treated as fresh data). Runtime controls,
+  payloads, file_put_contents and fetch/XHR egress, hook callback
+  parameter values, SQL-string builders judged only at their
+  executing call site, an HTTP response that echoes a secret back
+  (responses are treated as fresh data), a literal-regex match
+  whose captures are literal alternations (treated as constrained),
+  and balance-UPDATE functions in files a change does not touch.
+  Runtime controls,
   independent review and security verdict on the exact head cover
   these; the gate proves only its fixtures.
 - Follow-up slices, not claimed here: file and network egress
@@ -94,9 +97,26 @@ refund or supplier order. No supplier cost or key value anywhere.
   interpolation, assignment-in-comparison cross-file,
   doubly-parenthesised comparison, non-sensitive literal), plus
   the full wp-content tree passing with no findings.
-- CI: npm ci from the committed lockfile, then the gate on
-  changed files with the policy-approved label honoured, before
-  unit tests. This story touches scripts/factory and
+- CI: Node pinned exact (setup-node v4.4.0 by SHA, Node 22.14.0),
+  npm ci --omit=dev from the committed lockfile (gate parsers are
+  runtime dependencies, Playwright stays dev), then the gate as a
+  full scan of the repository with the changed-file list passed
+  NUL-separated for money-path and unscanned-executable checks
+  only; findings are never suppressed by the changed list.
+  local_ci installs gate dependencies if absent and fails closed.
+- Repair1 (reviewer and security FAIL on 3a1245a): whole
+  credential superglobals and aliases, admin-capability allowlist
+  only (read never excuses) with else/ternary/call-site guard
+  forms, branch-join union, closures/callbacks/IIFE/hook and
+  array/Promise/timer callback summaries, sink-function callbacks,
+  fixpoint to convergence or fail, collision union summaries,
+  namespaces, globals, JS import/export, broader sinks and
+  sources, static/property storage, destructuring, extract,
+  out-parameters, float-into-cents and sell-below-buy arithmetic,
+  and idempotency judged by an actual claim pattern in any
+  balance-UPDATE function whose file is touched (pre-existing
+  proof/demo functions are judged when touched, not silently
+  waived). This story touches scripts/factory and
   .github/workflows, so the existing sabotage forbidden-path
   check needs the policy-approved label from the coordinator
   after reviewer and security PASS on the exact head; the builder

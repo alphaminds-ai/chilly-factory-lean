@@ -212,6 +212,8 @@ class Safe(unittest.TestCase):
     def test_idempotent_credit_and_policy_path(self):
         self.assertSafe({"a.php": "<?php function credit_wallet($wpdb, $amt,"
                                   " $idempotency_key) { $wpdb->query("
+                                  "'INSERT IGNORE INTO claims (idempotency_key)"
+                                  " VALUES (%s)'); $wpdb->query("
                                   "'UPDATE w SET balance_cents = balance_cents"
                                   " + %d'); }"})
         rc, out = run_gate({"wallet.php": "<?php echo 'ok';"})
@@ -224,6 +226,247 @@ class Safe(unittest.TestCase):
         proc = subprocess.run(["node", str(GATE)], capture_output=True,
                               text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class Repair1Bad(unittest.TestCase):
+    def assertBad(self, files, rule="secrecy-leak", extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(rule, out)
+
+    def test_whole_superglobals_and_aliases(self):
+        for code in [
+            "<?php print_r($_COOKIE);",
+            "<?php var_dump($_SERVER);",
+            "<?php wp_send_json($_COOKIE);",
+            "<?php $s = $_SERVER; echo $s['PHP_AUTH_PW'];",
+            "<?php echo $_SESSION['x'];",
+            "<?php echo $_ENV['SUPPLIER_KEY'];",
+            "<?php echo $_SERVER['AUTHORIZATION'];",
+            "<?php echo $_GET['token'];",
+            "<?php echo wp_create_nonce('x');",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code})
+
+    def test_weak_capability_never_excuses(self):
+        self.assertBad({"a.php": "<?php if (current_user_can('read'))"
+                                 " { echo $supplier_cost; }"})
+        self.assertBad({"a.php": "<?php if (!current_user_can('edit_posts'))"
+                                 " { exit; } echo $supplier_cost;"})
+
+    def test_branch_join_keeps_taint(self):
+        self.assertBad({"a.php": "<?php $x = $supplier_cost;"
+                                 " if ($c) { $x = 'clean'; } echo $x;"})
+        self.assertBad({"a.js": "let x = supplierCost;"
+                                " if (c) { x = 'clean'; } console.log(x);"})
+        self.assertBad({"a.php": "<?php $a = array('k' => $supplier_cost);"
+                                 " if ($c) { $a['k'] = 'clean'; }"
+                                 " echo $a['k'];"})
+
+    def test_closures_and_callbacks(self):
+        for files in [
+            {"a.php": "<?php $f = function() { echo $supplier_cost; }; $f();"},
+            {"a.php": "<?php $f = fn() => $supplier_cost; echo $f();"},
+            {"a.php": "<?php $c = $supplier_cost;"
+                      " $f = function() use ($c) { echo $c; }; $f();"},
+            {"a.php": "<?php (function() { echo $supplier_cost; })();"},
+            {"a.php": "<?php add_action('init', function() {"
+                      " echo $supplier_cost; });"},
+            {"a.php": "<?php array_map(function($v) { echo $v; },"
+                      " array($supplier_cost));"},
+            {"a.js": "const f = () => console.log(supplierCost); f();"},
+            {"a.js": "(() => console.log(supplierCost))();"},
+            {"a.js": "[supplierCost].forEach((v) => console.log(v));"},
+            {"a.js": "[supplierCost].map((v) => console.log(v));"},
+            {"a.js": "Promise.resolve(supplierCost).then((v) => console.log(v));"},
+            {"a.js": "setTimeout(() => console.log(supplierCost), 1);"},
+            {"a.php": "<?php call_user_func('error_log', $supplier_cost);"},
+            {"a.php": "<?php $f = 'printf'; $f($supplier_cost);"},
+            {"a.js": "let log; log = console.log; log(apiKey);"},
+            {"a.js": "const log = console.log.bind(console); log(apiKey);"},
+        ]:
+            with self.subTest(files=files):
+                self.assertBad(files)
+
+    def test_deep_reverse_chain(self):
+        php = ["<?php function f8($v) { echo $v; }"]
+        for i in range(7, 0, -1):
+            php.append(f"function f{i}($v) {{ f{i+1}($v); }}")
+        php.append("f1($supplier_cost);")
+        self.assertBad({"a.php": " ".join(php)})
+        js = ["function g8(v) { console.log(v); }"]
+        for i in range(7, 0, -1):
+            js.append(f"function g{i}(v) {{ g{i+1}(v); }}")
+        js.append("g1(supplierCost);")
+        self.assertBad({"a.js": " ".join(js)})
+
+    def test_collisions_namespaces_globals_imports(self):
+        self.assertBad({
+            "a.php": "<?php class A { public function show($v) { echo $v; } }"
+                     " class B { public function show($v) { echo 'ok'; } }",
+            "b.php": "<?php $b->show($supplier_cost);",
+        })
+        self.assertBad({"a.php": "<?php namespace X;"
+                                 " function show($v) { echo $v; }"
+                                 " \X\show($supplier_cost);"})
+        self.assertBad({
+            "b.php": "<?php echo $shared_cost;",
+            "a.php": "<?php $shared_cost = $plan['supplier_cost'];",
+        })
+        self.assertBad({"a.php": "<?php $x = $supplier_cost;"
+                                 " function show() { global $x; echo $x; }"
+                                 " show();"})
+        self.assertBad({
+            "a.js": "export const held = plan.supplier_cost;",
+            "b.js": "import { held } from './a.js'; console.log(held);",
+        })
+
+    def test_more_sinks(self):
+        for code in [
+            "<?php mail('a@example.test', 's', $supplier_cost);",
+            "<?php $log->emergency($api_key);",
+            "<?php $log->notice($api_key);",
+            "<?php setcookie('x', $api_key);",
+            "<?php fwrite(STDERR, $api_key);",
+            "<?php fprintf(STDERR, '%s', $api_key);",
+            "<?php echo var_export($api_key);",
+            "<?php throw new Exception($api_key);",
+            "<?php $m->Body = $supplier_cost; $m->send();",
+            "<?php rest_ensure_response($supplier_cost);",
+            "<?php tool_output($supplier_cost);",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code})
+        self.assertBad({"a.php": "<?php function rest_cb() {"
+                                 " return $supplier_cost; }"
+                                 " register_rest_route('x/v1', '/y', array("
+                                 "'callback' => 'rest_cb')); "})
+        for code in [
+            "logger.info(apiKey);",
+            "winston.error(apiKey);",
+            "res.json({ c: supplierCost });",
+            "res.send(supplierCost);",
+            "el.appendChild(document.createTextNode(supplierCost));",
+            "el.replaceChildren(supplierCost);",
+            "el.insertAdjacentText('beforeend', supplierCost);",
+            "el.setAttribute('title', supplierCost);",
+            "el.dataset.cost = supplierCost;",
+            "location.href = supplierCost;",
+            "window.alert(apiKey);",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.js": code})
+
+    def test_more_sources_and_storage(self):
+        for field in ["purchase_cost", "unit_cost", "vendor_cost",
+                      "cost_cents", "provider_price", "access_key",
+                      "refresh_token", "customer_email", "customer_phone",
+                      "billing_address", "qr_payload", "matching_id", "iccid"]:
+            with self.subTest(field=field):
+                self.assertBad({"a.php": f"<?php echo $plan['{field}'];"})
+        self.assertBad({"a.js": "console.log(localStorage.getItem('token'));"})
+        self.assertBad({"a.php": "<?php class C { public static $v; }"
+                                 " C::$v = $supplier_cost; echo C::$v;"})
+        self.assertBad({"a.php": "<?php ['supplier_cost' => $x] = $plan;"
+                                 " echo $x;"})
+        self.assertBad({"a.php": "<?php list($x) = array($supplier_cost);"
+                                 " echo $x;"})
+        self.assertBad({"a.php": "<?php extract($plan); echo $supplier_cost;"})
+        self.assertBad({"a.php": "<?php function fill(&$out) {"
+                                 " $out = $supplier_cost; }"
+                                 " fill($x); echo $x;"})
+        self.assertBad({"a.php": "<?php function put($o) {"
+                                 " $o->held = $supplier_cost; }"
+                                 " put($o); echo $o->held;"})
+        self.assertBad({"a.js": "function put(o) { o.held = supplierCost; }"
+                                " const o = {}; put(o); console.log(o.held);"})
+
+    def test_money_repair(self):
+        for code, rule in [
+            ("<?php $amount_cents = $x * 1.5;", "float-money"),
+            ("<?php $amount_cents = round($x) / 2;", "float-money"),
+            ("<?php $amount_cents = floatval($x);", "float-money"),
+            ("<?php $amount_cents = (float) $x;", "float-money"),
+            ("<?php $retail_price = $supplier_cost / 2;", "sell-below-buy"),
+            ("<?php $retail_price = $supplier_cost - 100;", "sell-below-buy"),
+            ("<?php $retail_price = $supplier_cost * $k;", "sell-below-buy"),
+            ("<?php $retail_price = $supplier_cost * 0.9 + 5;", "sell-below-buy"),
+            ("<?php function top_up($wpdb) { $wpdb->query("
+             "'UPDATE w SET balance_cents = balance_cents + 1'); }",
+             "non-idempotent-money"),
+            ("<?php function adjust($pdo, $idempotency_key) { $pdo->exec("
+             "'UPDATE w SET balance_cents = balance_cents + 1'); }",
+             "non-idempotent-money"),
+            ("<?php function apply_wallet_topup($db) { mysqli_query($db,"
+             " 'UPDATE w SET balance_cents = balance_cents + 1'); }",
+             "non-idempotent-money"),
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code}, rule)
+        self.assertBad({"a.js": "const amountCents = Number(x);"
+                                " const total_cents = parseFloat(y);"},
+                       "float-money")
+
+    def test_changed_malformed_and_unscanned(self):
+        rc, out = run_gate({"a.php": "<?php echo 'ok';"}, extra=())
+        self.assertEqual(rc, 0, out)
+        # Empty --changed must fail, not PASS (direct CLI).
+        import subprocess as sp
+        proc = sp.run(["node", str(GATE), "--changed", "", "wp-content"],
+                      capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("changed-malformed", proc.stdout)
+        # Changed executable under vendor/ is unscanned and fails.
+        self.assertBad({"vendor/leak.php": "<?php echo $supplier_cost;"},
+                       "unscanned-executable")
+        # Root-level leak file is scanned.
+        self.assertBad({"leak.php": "<?php echo $supplier_cost;"})
+        self.assertBad({"leak.inc": "<?php echo $supplier_cost;"})
+        self.assertBad({"leak.jsx": "console.log(supplierCost);"})
+
+    def test_money_path_broadened(self):
+        for name in ["balance.php", "billing.json", "money.yaml",
+                     "credit.xml", "debit.sh", "price.py", "cost.php",
+                     "margin.php", "topup.php", "funds.php",
+                     "package.json", "package-lock.json"]:
+            with self.subTest(name=name):
+                self.assertBad({name: "<?php echo 'ok';" if name.endswith(".php")
+                                else "{}"}, "money-path-needs-policy")
+
+
+class Repair1Safe(unittest.TestCase):
+    def assertSafe(self, files, extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 0, out)
+
+    def test_guard_forms(self):
+        self.assertSafe({"a.php": "<?php if (!current_user_can('manage_options'))"
+                                  " { exit; } else { echo $supplier_cost; }"})
+        self.assertSafe({"a.php": "<?php $x = current_user_can('manage_options')"
+                                  " ? $supplier_cost : ''; echo $x;"})
+        self.assertSafe({"a.php": "<?php function show() {"
+                                  " echo $supplier_cost; }"
+                                  " if (current_user_can('manage_options'))"
+                                  " { show(); }"})
+
+    def test_retail_precision_aliasing(self):
+        self.assertSafe({"a.php": "<?php $a = array('retail_price' => 500,"
+                                  " 'supplier_cost' => 300);"
+                                  " $r = $a['retail_price']; echo $r;"})
+        self.assertSafe({"a.js": "const { retail_price } = plan;"
+                                 " console.log(retail_price);"})
+        self.assertSafe({"a.js": "const p = plan;"
+                                 " console.log(p.retail_price);"})
+        self.assertSafe({"a.php": "<?php $retail_price = $supplier_cost * 2;"
+                                  " echo $retail_price;"})
+        self.assertSafe({"a.php": "<?php $cents = (int) round((float) $price * 100);"
+                                  " echo $cents;"})
+
+    def test_branch_join_both_clean(self):
+        self.assertSafe({"a.php": "<?php $x = $supplier_cost;"
+                                  " if ($c) { $x = 'a'; } else { $x = 'b'; }"
+                                  " echo $x;"})
 
 
 if __name__ == "__main__":

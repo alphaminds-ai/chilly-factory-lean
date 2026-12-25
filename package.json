@@ -6,8 +6,10 @@
     "test:e2e": "node scripts/qa_gate.mjs"
   },
   "devDependencies": {
-    "acorn": "8.19.2",
-    "php-parser": "3.7.0",
     "playwright": "1.49.0"
+  },
+  "dependencies": {
+    "acorn": "8.19.2",
+    "php-parser": "3.7.0"
   }
 }

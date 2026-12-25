@@ -19,6 +19,8 @@ jobs:
         with: {php-version: "8.3", tools: composer}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: {python-version: "3.12"}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: "22.14.0"}
       - name: Sabotage anti-gaming (base diff)
         if: github.event_name == 'pull_request'
         env:
@@ -70,7 +72,7 @@ jobs:
           python3 scripts/factory/acdsp_visual_gate.py
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "no base sha: changed contracts unknown, policy validator above still required";; *) python3 scripts/factory/gates.py changed "$BASE_SHA" "$HEAD_SHA";; esac
       - name: Parser gate dependencies (pinned, lockfile)
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --omit=dev
       - name: Parser/AST money and secrecy gate (Story 158)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -79,9 +81,9 @@ jobs:
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000)
-            node scripts/factory/parser_gate.mjs $POLICY wp-content;;
-            *) FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
-               node scripts/factory/parser_gate.mjs --changed "$FILES" $POLICY wp-content;;
+            node scripts/factory/parser_gate.mjs $POLICY;;
+            *) git diff -z --name-only "$BASE_SHA" "$HEAD_SHA" > /tmp/changed.z
+               node scripts/factory/parser_gate.mjs --changed-file /tmp/changed.z $POLICY;;
           esac
       - name: Unit tests
         run: python3 tests/run.py
