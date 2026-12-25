@@ -80,10 +80,18 @@ refund or supplier order. No supplier cost or key value anywhere.
   executing call site, an HTTP response that echoes a secret back
   (responses are treated as fresh data), a literal-regex match
   whose captures are literal alternations (treated as constrained),
-  and balance-UPDATE functions in files a change does not touch.
-  Runtime controls,
-  independent review and security verdict on the exact head cover
-  these; the gate proves only its fixtures.
+  TypeScript/Python/shell/server-config files (changed ones fail
+  unscanned unless policy-approved inspection, they are not
+  parsed), and identity tracking that unions possible callbacks,
+  classes and container entries rather than proving exact runtime
+  identity (safe-direction over-approximation, some false
+  positives possible). The idempotency claim test is a dominance
+  approximation: an executed idempotency insert/select or claim
+  call before the update and not nested deeper than it; it does
+  not prove the claim and update share a transaction or that the
+  claim key matches. Runtime controls, independent review and
+  security verdict on the exact head cover these; the gate proves
+  only its fixtures.
 - Follow-up slices, not claimed here: file and network egress
   sinks, hook-callback parameter taint, encoded-payload tracking,
   and a nikic/php-parser cross-check if a PHP runtime gate is
@@ -96,14 +104,53 @@ refund or supplier order. No supplier cost or key value anywhere.
   variable callback) and every earlier class (bareword
   interpolation, assignment-in-comparison cross-file,
   doubly-parenthesised comparison, non-sensitive literal), plus
-  the full wp-content tree passing with no findings.
+  the full-tree scan judging every function (one known
+  pre-existing proof finding, above).
 - CI: Node pinned exact (setup-node v4.4.0 by SHA, Node 22.14.0),
   npm ci --omit=dev from the committed lockfile (gate parsers are
   runtime dependencies, Playwright stays dev), then the gate as a
   full scan of the repository with the changed-file list passed
   NUL-separated for money-path and unscanned-executable checks
   only; findings are never suppressed by the changed list.
-  local_ci installs gate dependencies if absent and fails closed.
+  local_ci verifies gate dependency versions and runs
+  npm ci on mismatch, failing closed.
+- Repair2 (reviewer and security FAIL on 5f50e34): branch joins
+  for short-circuit and switch in PHP and JS; callback and class
+  identity union at joins; container closures (PHP/JS array and
+  object), JS exported and default-exported callbacks, PHP and JS
+  generators, namespace use-function aliases; closure captures of
+  parameters, by-reference reassignment, returned closures and JS
+  equivalents; anonymous class, trait, constructor, JS object
+  method, JS constructor and getter; JS container mutation (push,
+  property/index assignment, Object.assign including DOM
+  properties); sources get_post_meta and other meta/option/
+  transient getters, $GLOBALS credential superglobals,
+  filter_input, getallheaders, window/document aliases,
+  vendor_price, billing_email, qr_code, AUTH_SALT,
+  SECURE_AUTH_KEY, authorization server keys, getenv DB_PASS,
+  preg_match/parse_str out-parameters, compact; sinks
+  window.console alias, destructured console assignment,
+  console method call/apply, PHP first-class callables,
+  register_shutdown_function, wp_redirect, location
+  replace/assign and window.location assignment; money literal
+  sell-below-buy variables and cents array keys, idempotency
+  requiring a dominating executed claim (string literal, dead
+  if(false) and merely conditional claims do not waive),
+  concatenated SQL, wallet amount_cents updates; changed
+  .ts/.tsx/.py/.sh/.htaccess/.npmrc fail unscanned unless
+  policy-approved, .PHP/.php5 are parsed as PHP; a full scan with
+  no changed list judges idempotency in every function, and
+  local_ci verifies installed gate dependency versions against
+  package.json and the lockfile, running npm ci on mismatch
+  instead of trusting stale node_modules; safe guard form
+  if(cap){}else{return;} passes. Full scan of the current tree
+  (57 files parsed) finds exactly one pre-existing
+  non-idempotent-money finding, chilly_db_proof() in
+  example-hello-v2.php, which debits before any idempotency
+  claim; it is not waived by name, local_ci therefore reports
+  that finding until a separate money-path story fixes the proof
+  function; changed-list CI judges idempotency in touched files
+  (secrecy findings are always full-scan).
 - Repair1 (reviewer and security FAIL on 3a1245a): whole
   credential superglobals and aliases, admin-capability allowlist
   only (read never excuses) with else/ternary/call-site guard
