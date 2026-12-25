@@ -117,6 +117,7 @@ _SENSITIVE_NAME = (
     r"|encryption[_\-]?key|esim[_\-]?code|full[_\-]?name|card[_\-]?number"
     r"|bank[_\-]?account|national[_\-]?id|email|phone|address"
     r"|authorization|http[_\-]?authorization"
+    r"|php[_\-]?auth\w*|http[_\-]?cookie|session[_\-]?id"
     r"|(?:^|[_\-])(?:eid|imsi|msisdn|dob|iban|otp|ssn)(?:$|[_\-]))"
 )
 SENSITIVE_IDENT = re.compile(
@@ -245,7 +246,8 @@ for _n in ("error_log", "wc_get_logger", "file_put_contents", "var_dump",
            "wp_remote_get", "wp_remote_request", "curl_exec",
            "curl_setopt", "eval", "printf", "vprintf", "exec",
            "shell_exec", "system", "passthru", "proc_open", "popen",
-           "alert", "wp_localize_script", "wp_add_inline_script"):
+           "alert", "prompt", "confirm",
+           "wp_localize_script", "wp_add_inline_script"):
     _SINK_CALLS[_n] = "screen" if _n in (
         "printf", "vprintf", "wp_die", "wp_localize_script",
         "wp_add_inline_script") else "log"
@@ -265,8 +267,15 @@ _SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
                  "alert": "log", "emergency": "log", "notice": "log",
                  "insertadjacenthtml": "screen",
                  "insertadjacenttext": "screen",
+                 "insertadjacentelement": "screen",
                  "append": "screen", "appendchild": "screen",
                  "prepend": "screen", "replacechildren": "screen",
+                 "before": "screen", "after": "screen",
+                 "replacewith": "screen", "insertbefore": "screen",
+                 "replacechild": "screen", "sethtml": "screen",
+                 "appendto": "screen", "prependto": "screen",
+                 "insertafter": "screen", "replaceall": "screen",
+                 "html": "screen", "text": "screen",
                  "writeln": "screen", "writetext": "log",
                  "trace": "log", "pushstate": "log",
                  "replacestate": "log",
@@ -278,6 +287,16 @@ _SINK_METHODS = {"log": "log", "info": "log", "warning": "log",
                  "query": "log", "update": "log", "delete": "log",
                  "replace": "log", "addaddress": "log",
                  "addcc": "log", "addbcc": "log"}
+# DOM insertion methods: the secret may be the argument
+# (el.before(secret)) or the inserted node itself in the
+# jQuery form ($(secret).appendTo(el)).
+_DOM_INSERT_METHODS = {
+    "insertadjacenthtml", "insertadjacenttext",
+    "insertadjacentelement", "append", "appendchild", "prepend",
+    "replacechildren", "before", "after", "replacewith",
+    "insertbefore", "replacechild", "sethtml", "appendto",
+    "prependto", "insertafter", "replaceall", "html", "text",
+}
 _TOOL_KEY = re.compile(
     r"^(?:tool[_\-]?(?:definition|schema|result|call)|function[_\-]?call"
     r"|system[_\-]?prompt|tool_choice)$", re.I)
@@ -291,7 +310,8 @@ _SENSITIVE_PARTS = {
     "secret", "secrets", "token", "password", "passwd", "credential",
     "credentials", "wholesale", "iccid", "eid", "imsi", "msisdn",
     "iban", "dob", "margin", "passport", "email", "phone", "address",
-    "cost", "otp", "ssn", "authorization",
+    "cost", "otp", "ssn", "authorization", "cookie", "cookies",
+    "auth", "pw", "pwd", "bearer", "csrf",
 }
 _SENSITIVE_PAIRS = {
     (a, b) for a in ("supplier", "vendor", "provider", "partner",
@@ -309,7 +329,8 @@ _SENSITIVE_PAIRS = {
     ("activation", "link"), ("esim", "code"), ("qr", "code"),
     ("qr", "payload"), ("full", "name"), ("card", "number"),
     ("bank", "account"), ("national", "id"), ("personal", "data"),
-    ("lpa", "code"), ("lpa", "string"),
+    ("lpa", "code"), ("lpa", "string"), ("session", "id"),
+    ("session", "key"), ("auth", "user"), ("auth", "pw"),
 } | {
     (a, b) for a in ("customer", "user", "billing", "shipping")
     for b in ("email", "phone", "name", "address")
@@ -2648,9 +2669,11 @@ class _Analyzer:
             key_literal = key[2] if key is not None \
                 and key[0] == "str" else None
             if prop in ("innerHTML", "textContent", "innerText",
-                        "outerHTML", "value", "cookie", "title") or \
+                        "outerHTML", "outerText", "srcdoc",
+                        "value", "cookie", "title") or \
                     key_literal in ("innerHTML", "textContent",
                                     "innerText", "outerHTML",
+                                    "outerText", "srcdoc",
                                     "value", "cookie", "title"):
                 # Includes document.title = <secret> (browser chrome
                 # and history) and element title tooltips.
@@ -3412,10 +3435,18 @@ class _Analyzer:
         if node[0] == "closure":
             return [self.closure_summary(ctx.path, node, env)]
         if node[0] == "str" and node[2]:
-            summary = self.functions.get(node[2].lower())
+            name = node[2].strip()
+            if "::" in name:
+                # Static-method string callable, equally valid in
+                # PHP as the array form: 'Class::method',
+                # '\Ns\Class::method', 'self::method'.  Methods are
+                # registered by method name, as for the array form.
+                method = name.rsplit("::", 1)[-1].strip().lower()
+                return list(self.methods.get(method, []))
+            summary = self.functions.get(name.lower())
             if summary is None:
                 summary = self.functions.get(
-                    node[2].lower().rsplit("\\", 1)[-1])
+                    name.lower().rsplit("\\", 1)[-1])
             return [summary] if summary is not None else []
         if node[0] == "array" and len(node[2]) == 2:
             second = node[2][1][1]
@@ -3509,6 +3540,12 @@ class _Analyzer:
         elif func[0] == "access" and func[4]:
             method_name = func[4].lower()
             base_node = func[2]
+        elif func[0] == "access" and func[3] is not None \
+                and func[3][0] == "str" and func[3][2]:
+            # Bracket-notation method call: el['append'](x) and
+            # console['table'](x) are the same sinks as dot form.
+            method_name = func[3][2].lower()
+            base_node = func[2]
         elif func[0] in ("var", "ident"):
             func_name = None
 
@@ -3535,6 +3572,9 @@ class _Analyzer:
             while walk0 is not None and walk0[0] == "access":
                 if walk0[4]:
                     chain.append(walk0[4].lower())
+                elif walk0[3] is not None and walk0[3][0] == "str" \
+                        and walk0[3][2]:
+                    chain.append(walk0[3][2].lower())
                 walk0 = walk0[2]
             if walk0 is not None and walk0[0] in ("var", "ident"):
                 chain.append(walk0[2].lower())
@@ -3546,6 +3586,9 @@ class _Analyzer:
             while walk0 is not None and walk0[0] == "access":
                 if walk0[4]:
                     chain.append(walk0[4].lower())
+                elif walk0[3] is not None and walk0[3][0] == "str" \
+                        and walk0[3][2]:
+                    chain.append(walk0[3][2].lower())
                 walk0 = walk0[2]
             if "clipboard" in chain:
                 sink = "log"
@@ -3559,9 +3602,17 @@ class _Analyzer:
         while walk is not None and walk[0] == "access":
             if walk[4]:
                 chain_names.append(walk[4].lower())
+            elif walk[3] is not None and walk[3][0] == "str" \
+                    and walk[3][2]:
+                chain_names.append(walk[3][2].lower())
             walk = walk[2]
         if walk is not None and walk[0] in ("var", "ident"):
-            chain_names.append(walk[2].lower())
+            chain_names.append(walk[2].lower().lstrip("$"))
+        if method_name and "console" in chain_names:
+            # Every console method writes to the log: table, dir,
+            # group, assert, count, time and the rest, not only
+            # log/info/warn/error/debug/trace.
+            sink = "log"
         if any(w in chain_names for w in ("axios", "jquery", "$")) \
                 and method_name in ("get", "post", "put", "patch",
                                     "delete", "request", "ajax"):
@@ -3584,6 +3635,11 @@ class _Analyzer:
                 and args[1][1][0] == "ident" \
                 and args[1][1][2].lower() == "true":
             sink = None  # returning form; taint flows to the result
+        if sink == "screen" and method_name in _DOM_INSERT_METHODS \
+                and base_node is not None \
+                and base_node[0] not in ("var", "ident"):
+            all_arg_origins = all_arg_origins.union(
+                self.eval_expr(base_node, env, ctx))
         if sink:
             ctx.hit(line, sink, all_arg_origins)
         # Registered callback returns are framework-exposed sinks.
@@ -4004,8 +4060,16 @@ class _Analyzer:
             return Origins()
         if name in _SAFE_CALLS or name.startswith(("redact", "mask")):
             return Origins()
+        if "::" in name:
+            method = name.rsplit("::", 1)[-1].strip()
+            return self._call_method_named(method, args, arg_origins,
+                                           env, ctx, line)
         if name in self.functions:
             return self._apply_summary(self.functions[name], args,
+                                       arg_origins, env, ctx, line)
+        short = name.rsplit("\\", 1)[-1]
+        if short in self.functions:
+            return self._apply_summary(self.functions[short], args,
                                        arg_origins, env, ctx, line)
         return all_origins
 
@@ -4029,8 +4093,8 @@ class _Analyzer:
         if callable_node is None:
             return Origins()
         if callable_node[0] == "str" and callable_node[2]:
-            return self._call_named(callable_node[2].lower(), args,
-                                    arg_origins, env, ctx, line)
+            return self._call_named(callable_node[2].strip().lower(),
+                                    args, arg_origins, env, ctx, line)
         if callable_node[0] == "array" and len(callable_node[2]) == 2:
             second = callable_node[2][1][1]
             if second[0] == "str" and second[2]:
@@ -4045,8 +4109,8 @@ class _Analyzer:
             if entry and isinstance(entry[2], _Summary):
                 return self._apply_summary(entry[2], args, arg_origins,
                                            env, ctx, line)
-            if entry and entry[3]:
-                return self._call_named(entry[3].lower(), args,
+            if entry and entry[3] and isinstance(entry[3], str):
+                return self._call_named(entry[3].strip().lower(), args,
                                         arg_origins, env, ctx, line)
         all_origins = Origins()
         for origins in arg_origins:
@@ -4293,7 +4357,76 @@ def _scan(files, added):
 
 
 _TRUTHY = r"(?:true|1|yes|on|enabled)"
-def _enabling_hits(analyzer, files, added, head_hits=()):
+_FALSY = r"(?:false|0|no|off|disabled)"
+_GUARD_KEYWORDS = {
+    "if", "elseif", "else", "while", "return", "exit", "die",
+    "throw", "continue", "break", "true", "false", "null", "new",
+    "function", "define",
+}
+
+
+def _guard_line_kind(line):
+    """Kind of guard a single line is, or None.  Deleting such a
+    line above a pre-existing leak switches that leak on, even
+    though no added line names it and hit counts do not change."""
+    s = line.strip()
+    if not s or s.startswith(("//", "#", "*", "/*")):
+        return None
+    if "permission_callback" in s \
+            and "__return_true" not in s:
+        return "permission"
+    if re.search(r"\b(?:check_admin_referer|check_ajax_referer)\s*\(",
+                 s):
+        return "permission"
+    if "__return_false" in s or re.search(
+            r"\b(?:remove_action|remove_filter)\s*\(", s):
+        return "disable-hook"
+    if re.match(r"(?:if|elseif|while)\s*\(.*\)\s*\{?\s*"
+                r"(?:return\b|exit\b|die\b|wp_die\s*\(|throw\b"
+                r"|continue\b|break\b)", s):
+        return "conditional-exit"
+    if re.match(r"(?:if|elseif|while)\s*\(.+\)\s*\{?\s*:?\s*$", s):
+        return "condition"
+    if re.match(r"\}?\s*else\s*(?:if\s*\(.+\))?\s*\{?\s*:?\s*$", s):
+        return "condition"
+    if re.match(r"(?:return(?:\s+[^;]*)?|exit(?:\s*\(.*\))?"
+                r"|die(?:\s*\(.*\))?|wp_die\s*\(.*\)"
+                r"|throw\b.*|continue|break)\s*;?\s*$", s):
+        return "early-exit"
+    if re.search(r"(?:\$[A-Za-z_]\w*(?:\s*\[[^\]]*\]"
+                 r"|\s*->\s*[A-Za-z_]\w*)?\s*=(?![=>])"
+                 r"|define\s*\([^,]+,|['\"][A-Za-z_]\w*['\"]\s*=>)"
+                 r"\s*['\"]?" + _FALSY + r"['\"]?\s*[;,)]", s, re.I):
+        return "false-assignment"
+    return None
+
+
+def _guard_equivalent(deleted_line, added_line):
+    """An added guard replaces a deleted one when it is the same
+    kind of guard over a shared condition/name, so a refactor that
+    keeps the guard passes while a bare deletion fails."""
+    kind = _guard_line_kind(deleted_line)
+    if kind is None or _guard_line_kind(added_line) is None:
+        return False
+    if " ".join(deleted_line.split()) == \
+            " ".join(added_line.split()):
+        return True
+    if kind == "permission" and "permission_callback" in added_line:
+        return True
+    deleted_names = {w.lower() for w in
+                     re.findall(r"[A-Za-z_]\w*", deleted_line)} \
+        - _GUARD_KEYWORDS
+    added_names = {w.lower() for w in
+                   re.findall(r"[A-Za-z_]\w*", added_line)} \
+        - _GUARD_KEYWORDS
+    if deleted_names & added_names:
+        return True
+    # A bare early exit replaced by another bare early exit.
+    return kind == "early-exit" and not deleted_names \
+        and _guard_line_kind(added_line) == "early-exit"
+
+
+def _enabling_hits(analyzer, files, added, head_hits=(), deleted=None):
     """Enabling a pre-existing leak touches that leak, even when the
     added line does not name the leak function:
 
@@ -4303,11 +4436,15 @@ def _enabling_hits(analyzer, files, added, head_hits=()):
       or an added if (true) condition) where the guard name is used
       in a condition in a file holding a hit or calling a leak;
     - adding include/require of a file whose top level leaks
-      (transitively through literal includes).
+      (transitively through literal includes);
+    - deleting a guard: removing a conditional early exit, an
+      early return, a wrapping condition, a permission_callback, a
+      disabling hook or a false assignment above a pre-existing
+      leak, with no equivalent guard added back in that file.
 
-    A safe flip/include, or a flip whose name guards no hit, passes.
-    Fully dynamic include targets with no literal name are the
-    documented neutral-name residual."""
+    A safe flip/include/deletion, or one whose name guards no hit,
+    passes.  Fully dynamic include targets with no literal name are
+    the documented neutral-name residual."""
     added_text = {}
     for path, lines in added.items():
         # Only deployable code can enable a leak.  Fixture strings
@@ -4467,6 +4604,66 @@ def _enabling_hits(analyzer, files, added, head_hits=()):
             if hit["path"] in visited and (
                     hit["path"], hit["line"]) not in definition_lines:
                 report(hit["path"], hit["line"], hit["sink"])
+
+    # --- enabling by deletion ---------------------------------------
+    # deleted: {path: [(base_line_number, text), ...]}.  A guard
+    # deleted above a leak that still exists at head, with no
+    # equivalent guard added back in the same file, enables it.
+    # Deleting a guard in a file with no remaining hit, deleting
+    # the leak as well, or replacing the guard, all pass.
+    for path, entries in (deleted or {}).items():
+        if not path.startswith("wp-content/"):
+            continue
+        guards = [(number, text, _guard_line_kind(text))
+                  for number, text in entries
+                  if _guard_line_kind(text) is not None
+                  and not any(_guard_equivalent(text, added_line)
+                              for added_line
+                              in added_text.get(path, []))]
+        if not guards:
+            continue
+
+        def base_line(head_line):
+            # Map a head line back to its approximate base line so
+            # a guard deleted after the leak (a trailing return)
+            # is not treated as enabling it, while a guard deleted
+            # above it is, however many lines moved.
+            estimate = head_line
+            for _ in range(len(entries) + 2):
+                mapped = head_line \
+                    + sum(1 for number, _t in entries
+                          if number <= estimate) \
+                    - sum(1 for number in added.get(path, ())
+                          if number <= head_line)
+                if mapped == estimate:
+                    break
+                estimate = mapped
+            return estimate
+
+        def enables(head_line):
+            # A permission_callback sits inside the registration
+            # statement, after the line the hit is reported on, so
+            # its position relative to that line proves nothing.
+            return any(kind in ("permission", "disable-hook")
+                       or number <= base_line(head_line)
+                       for number, _text, kind in guards)
+
+        for hit in head_hits:
+            if hit["path"] == path and enables(hit["line"]):
+                report(hit["path"], hit["line"], hit["sink"])
+        # Guard deleted in a file that calls/references a leak
+        # defined elsewhere: that call is what the guard held back.
+        head_lines = files.get(path, "").splitlines()
+        for name, summary in leak_summaries:
+            if summary.path == path:
+                continue
+            reference = next(
+                (i for i, raw in enumerate(head_lines, 1)
+                 if re.search(r"\b" + re.escape(name) + r"\b", raw)),
+                None)
+            if reference is not None and enables(reference):
+                for hit_line, sink in summary.unconditional:
+                    report(summary.path or "?", hit_line, sink)
     return hits
 
 
@@ -4692,16 +4889,35 @@ def main(argv=None):
     except subprocess.CalledProcessError as exc:
         print(f"money-secrecy-gate: FAIL unknown diff: {exc}")
         return 1
-    added, current = {}, None
+    added, deleted, current, current_old = {}, {}, None, None
+    old_line = None
     for line in diff.splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("--- a/"):
+            current_old = line[6:]
+            deleted.setdefault(current_old, [])
+        elif line.startswith("--- "):
+            current_old = None
+        elif line.startswith("+++ b/"):
             current = line[6:]
             added.setdefault(current, set())
-        elif line.startswith("@@") and current:
-            m = re.search(r"\+(\d+)(?:,(\d+))?", line)
+        elif line.startswith("+++ "):
+            current = None
+        elif line.startswith("@@"):
+            m = re.search(r"-(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?",
+                          line)
             if m:
-                first, count = int(m.group(1)), int(m.group(2) or 1)
-                added[current].update(range(first, first + count))
+                old_line = int(m.group(1))
+                if current:
+                    first = int(m.group(3))
+                    count = int(m.group(4) or 1)
+                    added[current].update(range(first, first + count))
+        elif line.startswith("-") and current_old \
+                and old_line is not None:
+            # Deleted line with its base line number: removing a
+            # guard above a pre-existing leak is an enabling change
+            # even though nothing was added.
+            deleted[current_old].append((old_line, line[1:]))
+            old_line += 1
     try:
         changed_files = _read_files(names)
         context_names = sorted(set(names) | set(_deployable_names()))
@@ -4763,7 +4979,8 @@ def main(argv=None):
                     hits.append(hit)
                     seen.add((hit["path"], hit["line"], hit["sink"]))
                     excess -= 1
-        for hit in _enabling_hits(analyzer, files, added, head_hits):
+        for hit in _enabling_hits(analyzer, files, added, head_hits,
+                                  deleted):
             key = (hit["path"], hit["line"], hit["sink"])
             if key not in seen:
                 hits.append(hit)

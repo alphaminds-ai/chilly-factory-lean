@@ -94,6 +94,26 @@ Contract:
   0 passes and index 1 fails, same-file and cross-file. Each class
   has bad and safe fixtures through check(), and dependents,
   enabling and dispatch fixtures through main().
+- Repair 13 (2026-12-25): DOM insertion sinks are the whole
+  class (before, after, replaceWith, insertBefore,
+  insertAdjacentElement, replaceChild, bracket-notation calls and
+  the jQuery html/text/appendTo forms), every console method is a
+  log sink (table, dir, group and the rest, dot and bracket form),
+  and credential sources include the basic-auth and cookie
+  server/header keys and a session-id cookie, while safe server
+  keys, author names and boolean presence pass. A static-method
+  string callback ('Class::method', namespaced, held in a
+  variable, or passed to call_user_func) resolves to the method
+  summary like the array form, for add_filter, add_shortcode and
+  register_rest_route, same-file and cross-file. Enabling by
+  deletion fails through main(): deleting a conditional early
+  exit, an early return, a wrapping condition, a
+  permission_callback, a disabling hook or a false assignment
+  above a pre-existing leak, with no equivalent guard added back
+  in that file, touches that leak even though no line was added
+  and hit counts are unchanged; deleting a guard over retail
+  only, deleting a comment, deleting guard and leak together,
+  replacing the guard, and deleting a trailing return pass.
 - Neutral-name residual: the gate keys on named signals. A secret
   renamed to a neutral field carries no signal and can pass, for
   example $r['amount'] decoded from JSON, and a money operation

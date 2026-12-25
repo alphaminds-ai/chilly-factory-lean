@@ -1022,6 +1022,207 @@ class Story140(unittest.TestCase):
              "--secrecy-only"], cwd=R, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout)
 
+    def test_repair13_dom_console_credential_static_callback(self):
+        js_bad = [
+            "el.before(plan.supplier_cost);",
+            "el.after(plan.supplier_cost);",
+            "el.replaceWith(plan.supplier_cost);",
+            "el.insertBefore(plan.supplier_cost, x);",
+            "el.insertAdjacentElement('beforeend',"
+            " plan.supplier_cost);",
+            "el.replaceChild(plan.supplier_cost, x);",
+            "el['before'](plan.supplier_cost);",
+            "$(el).html(plan.supplier_cost);",
+            "$(el).text(plan.supplier_cost);",
+            "$(plan.supplier_cost).appendTo(el);",
+            "console.table(supplierCost);",
+            "console.dir(supplierCost);",
+            "console.group(supplierCost);",
+            "console['table'](supplierCost);",
+            "window.console.dir(supplierCost);",
+        ]
+        php_bad = [
+            "<?php echo $_SERVER['PHP_AUTH_PW'];",
+            "<?php echo $_SERVER['PHP_AUTH_USER'];",
+            "<?php echo $_SERVER['PHP_AUTH_DIGEST'];",
+            "<?php echo $_SERVER['HTTP_COOKIE'];",
+            "<?php $h = getallheaders(); echo $h['Cookie'];",
+            "<?php echo $_COOKIE['session_id'];",
+            "<?php class C { static function cb($c) {"
+            " return $c . $supplier_cost; } }"
+            " add_filter('the_content', 'C::cb');",
+            "<?php class C { static function cb() {"
+            " return array('v' => $supplier_cost); } }"
+            " register_rest_route('x', '/y',"
+            " array('callback' => 'C::cb'));",
+            "<?php class C { static function cb() {"
+            " return $supplier_cost; } }"
+            " add_shortcode('x', 'C::cb');",
+            "<?php class C { static function cb($c) {"
+            " return $supplier_cost; } }"
+            " $cb = 'C::cb'; add_filter('the_content', $cb);",
+            "<?php class C { static function cb() {"
+            " return $supplier_cost; } }"
+            " echo call_user_func('C::cb');",
+        ]
+        for path, texts in (("wp-content/plugins/x/app.js", js_bad),
+                            ("wp-content/plugins/x/a.php", php_bad)):
+            for text in texts:
+                files = {path: text}
+                ok, _, _, hits = gate.check(
+                    list(files), files, labels=("policy-approved",))
+                self.assertFalse(ok, text)
+                self.assertTrue(hits, text)
+        cross_bad = [
+            ("<?php class C { static function cb($c) {"
+             " return $supplier_cost; } }",
+             "<?php add_filter('the_content', 'C::cb');"),
+            ("<?php class C { static function cb() {"
+             " return array('v' => $supplier_cost); } }",
+             "<?php register_rest_route('x', '/y',"
+             " array('callback' => 'C::cb'));"),
+            ("<?php $v = $_SERVER['PHP_AUTH_PW'];",
+             "<?php echo $v;"),
+            ("<?php $v = $_SERVER['HTTP_COOKIE'];",
+             "<?php error_log($v);"),
+        ]
+        for source, sink in cross_bad:
+            files = {"wp-content/plugins/x/a.php": source,
+                     "wp-content/plugins/x/b.php": sink}
+            ok, _, _, hits = gate.check(
+                list(files), files, labels=("policy-approved",))
+            self.assertFalse(ok, (source, sink))
+            self.assertTrue(hits, (source, sink))
+        safe = [
+            ("wp-content/plugins/x/app.js",
+             "el.before(plan.retail_price); el.after(plan.name);"
+             " el.replaceWith(plan.name);"
+             " el.insertBefore(plan.name, x);"),
+            ("wp-content/plugins/x/app.js",
+             "console.table(retailPrice); console.dir(plan.name);"),
+            ("wp-content/plugins/x/a.php",
+             "<?php echo $_SERVER['REQUEST_METHOD'];"
+             " echo $_SERVER['HTTP_USER_AGENT'];"
+             " echo $_SERVER['HTTP_HOST'];"),
+            ("wp-content/plugins/x/a.php",
+             "<?php echo isset($_SERVER['PHP_AUTH_USER'])"
+             " ? 'set' : 'unset';"),
+            ("wp-content/plugins/x/a.php",
+             "<?php echo $author_name; echo $post_author;"),
+            ("wp-content/plugins/x/a.php",
+             "<?php class C { static function cb($c) {"
+             " return $c . $retail_price; } }"
+             " add_filter('the_content', 'C::cb');"),
+            ("wp-content/plugins/x/a.php",
+             "<?php class C { static function cb($c) {"
+             " return $c; } }"
+             " add_filter('the_content', 'C::cb');"),
+            ("wp-content/plugins/x/a.php",
+             "<?php class C { static function cb() {"
+             " return array('v' => $retail_price); } }"
+             " register_rest_route('x', '/y',"
+             " array('callback' => 'C::cb',"
+             " 'permission_callback' => '__return_true'));"),
+        ]
+        for path, text in safe:
+            files = {path: text}
+            ok, _, _, hits = gate.check(
+                list(files), files, labels=("policy-approved",))
+            self.assertTrue(ok, (text, hits))
+
+    def test_repair13_enabling_by_deletion_main(self):
+        import subprocess, tempfile
+        gate_py = str(R / "scripts/factory/money_secrecy_gate.py")
+
+        def run(base_files, change):
+            with tempfile.TemporaryDirectory() as d:
+                def sh(*args):
+                    subprocess.run(args, cwd=d, check=True,
+                                   capture_output=True)
+                sh("git", "init", "-q")
+                sh("git", "config", "user.email", "t@t")
+                sh("git", "config", "user.name", "t")
+
+                def write(files):
+                    for rel, text in files.items():
+                        p = pathlib.Path(d, rel)
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text(text)
+                write(base_files)
+                sh("git", "add", "-A")
+                sh("git", "commit", "-qm", "base")
+                base = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                    capture_output=True, text=True).stdout.strip()
+                write(change)
+                sh("git", "add", "-A")
+                sh("git", "commit", "-qm", "head", "--allow-empty")
+                head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=d, check=True,
+                    capture_output=True, text=True).stdout.strip()
+                return subprocess.run(
+                    ["python3", gate_py, "--base", base, "--head", head,
+                     "--changed-dependents", "--secrecy-only"],
+                    cwd=d, capture_output=True, text=True).returncode
+
+        plugin = "wp-content/plugins/x/a.php"
+        other = "wp-content/plugins/x/b.php"
+        # Deletion-only enabling: no added line names the leak and
+        # base/head hit counts are equal.
+        self.assertEqual(1, run(
+            {plugin: "<?php\nif (!$enabled) { return; }\n"
+                     "echo $api_key;\n"},
+            {plugin: "<?php\necho $api_key;\n"}))
+        self.assertEqual(1, run(
+            {plugin: "<?php\nfunction show() {\n return;\n"
+                     " echo $api_key;\n}\n"},
+            {plugin: "<?php\nfunction show() {\n"
+                     " echo $api_key;\n}\n"}))
+        self.assertEqual(1, run(
+            {plugin: "<?php\nif ($enabled) {\n echo $api_key;\n}\n"},
+            {plugin: "<?php\necho $api_key;\n"}))
+        self.assertEqual(1, run(
+            {plugin: "<?php\nfunction cb() {"
+                     " return array('v' => $supplier_cost); }\n"
+                     "register_rest_route('x', '/y', array(\n"
+                     " 'callback' => 'cb',\n"
+                     " 'permission_callback' => function() {"
+                     " return current_user_can('manage_options'); },\n"
+                     "));\n"},
+            {plugin: "<?php\nfunction cb() {"
+                     " return array('v' => $supplier_cost); }\n"
+                     "register_rest_route('x', '/y', array(\n"
+                     " 'callback' => 'cb',\n));\n"}))
+        self.assertEqual(1, run(
+            {plugin: "<?php\nfunction show() {\n"
+                     " if (!$enabled) { return; }\n leak();\n}\n",
+             other: "<?php\nfunction leak() { echo $api_key; }\n"},
+            {plugin: "<?php\nfunction show() {\n leak();\n}\n"}))
+        # Safe deletions pass: retail only, comment only, guard and
+        # leak both removed, guard replaced by an equivalent guard,
+        # and a trailing return after the leak.
+        self.assertEqual(0, run(
+            {plugin: "<?php\nif (!$enabled) { return; }\n"
+                     "echo $retail_price;\n"},
+            {plugin: "<?php\necho $retail_price;\n"}))
+        self.assertEqual(0, run(
+            {plugin: "<?php\n// hello\necho $api_key;\n"},
+            {plugin: "<?php\necho $api_key;\n"}))
+        self.assertEqual(0, run(
+            {plugin: "<?php\nif (!$enabled) { return; }\n"
+                     "echo $api_key;\n"},
+            {plugin: "<?php\necho $retail_price;\n"}))
+        self.assertEqual(0, run(
+            {plugin: "<?php\nif (!$enabled) { return; }\n"
+                     "echo $api_key;\n"},
+            {plugin: "<?php\nif (!$enabled) { return false; }\n"
+                     "echo $api_key;\n"}))
+        self.assertEqual(0, run(
+            {plugin: "<?php\nfunction show() {\n echo $api_key;\n"
+                     " return;\n}\n"},
+            {plugin: "<?php\nfunction show() {\n"
+                     " echo $api_key;\n}\n"}))
+
     def test_high_risk_content_tame_path(self):
         ok, tier, _, _ = gate.check(["wp-content/plugins/x/helper.php"],
             {"wp-content/plugins/x/helper.php": "<?php process_refund($id);"})
