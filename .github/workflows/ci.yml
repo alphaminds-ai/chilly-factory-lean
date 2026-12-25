@@ -21,7 +21,16 @@ jobs:
         with: {python-version: "3.12"}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: "22.14.0"}
-      - name: Sabotage anti-gaming (base diff)
+      # Pre-install dependency gate: this step runs before any
+      # npm ci or composer install, with only the runner python.
+      # package.json, package-lock.json and .npmrc are
+      # forbidden-path in the sabotage suite, so a dependency
+      # change without the policy-approved label fails here,
+      # before anything is fetched or installed from it. The
+      # label waives only forbidden-path here (money-path and
+      # unscanned in the parser gate); linter, assertion, test
+      # and contract weakening fail even with the label.
+      - name: Sabotage anti-gaming + pre-install dependency gate (base diff)
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

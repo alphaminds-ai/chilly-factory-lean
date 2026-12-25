@@ -268,7 +268,6 @@ for (const { file, lang, ast } of parsed) {
           byref: n.arguments.map((a) => !!a.byref), body: n.body, file,
           lang, node: n, namespace: ns.replace(/\\$/, "") };
         registerFunction("php:" + ns + n.name.name.toLowerCase(), fn);
-        if (ns) registerFunction("php:" + n.name.name.toLowerCase(), fn);
       }
       if ((n.kind === "class" || n.kind === "trait" || n.kind === "interface") &&
           Array.isArray(n.body)) {
@@ -276,7 +275,8 @@ for (const { file, lang, ast } of parsed) {
           if (m.kind === "method" && m.name?.name) {
             const fn = { params: m.arguments.map((a) => a.name?.name),
               byref: m.arguments.map((a) => !!a.byref), body: m.body, file,
-              lang, node: m, namespace: ns.replace(/\\$/, "") };
+              lang, node: m, namespace: ns.replace(/\\$/, ""),
+              className: n.name?.name ? n.name.name.toLowerCase() : null };
             if (n.name?.name)
               registerFunction(`php:${n.name.name.toLowerCase()}::${m.name.name.toLowerCase()}`, fn);
             registerFunction("phpmethod:" + m.name.name.toLowerCase(), fn);
@@ -310,6 +310,14 @@ for (const { file, lang, ast } of parsed) {
       if (n.type === "FunctionDeclaration" && n.id)
         registerFunction("js:" + n.id.name,
           { params: n.params.map((p) => p.name), body: n.body, file, lang, node: n });
+      if ((n.type === "ClassDeclaration" || n.type === "ClassExpression") &&
+          n.id?.name)
+        for (const m of n.body?.body || [])
+          if (m.type === "MethodDefinition" && (m.key?.name || m.key?.value))
+            registerFunction(`js:${n.id.name}::${m.key.name || m.key.value}`,
+              { params: m.value.params.map((p) => p.name),
+                body: m.value.body, file, lang, node: m.value,
+                className: n.id.name });
       if (n.type === "MethodDefinition" && (n.key?.name || n.key?.value))
         registerFunction("jsmethod:" + (n.key.name || n.key.value),
           { params: n.value.params.map((p) => p.name), body: n.value.body, file, lang, node: n.value });
@@ -355,6 +363,40 @@ for (const { file, lang, ast } of parsed) {
       }
   });
   phpUseAlias.set(file, m);
+}
+// A WordPress core function name counts only when it really is
+// the global one: a locally or namespaced-defined wp_die() or
+// current_user_can(), a qualified Evil\wp_die(), or a
+// use-function alias to another namespace is impersonation and
+// never excuses a sink or counts as an exit.
+function isGlobalWpFunction(file, namespace, rawName, target) {
+  const raw = String(rawName || "").toLowerCase();
+  const globalDefined = (functions.get("php:" + target) || [])
+    .some((f) => !f.namespace);
+  if (globalDefined) return false;
+  if (raw === "\\" + target) return true;
+  if (raw.includes("\\")) return false;
+  const alias = phpUseAlias.get(file)?.get(raw);
+  if (alias) return alias === target;
+  if (raw !== target) return false;
+  const ns = String(namespace || "").toLowerCase();
+  if (ns && (functions.get(`php:${ns}\\${target}`) || []).length)
+    return false;
+  return true;
+}
+// Resolve an unqualified PHP function call the way PHP does:
+// use-function alias first, then a same-namespace definition,
+// then the global function. Qualified names resolve exactly.
+function resolvePhpFunctionKey(file, namespace, rawName) {
+  const raw = String(rawName || "").toLowerCase().replace(/^\\/, "");
+  if (!raw) return null;
+  if (raw.includes("\\")) return "php:" + raw;
+  const alias = phpUseAlias.get(file)?.get(raw);
+  if (alias) return "php:" + alias;
+  const ns = String(namespace || "").toLowerCase();
+  if (ns && functions.has(`php:${ns}\\${raw}`))
+    return `php:${ns}\\${raw}`;
+  return "php:" + raw;
 }
 const asSet = (v) => v instanceof Set ? v : v ? new Set([v]) : new Set();
 function sink(ctx, node, taint, what) {
@@ -598,7 +640,7 @@ function newCtx(file, lang) {
     windowAlias: new Set(["window", "globalThis", "self"]),
     guarded: false, summary: null, ownLabels: new Map(),
     returns: new Set(), returnCb: new Set(), returnKeyCb: new Map(),
-    topLevel: false, fnKey: null, namespace: "",
+    topLevel: false, fnKey: null, namespace: "", className: null,
     lastClosure: null, lastCallCb: new Set(), lastReturnKeyCb: new Map(),
     globalVars: new Set(), extracted: null, paramNames: [] };
 }
@@ -971,6 +1013,7 @@ function phpEval(ctx, n) {
         byref: n.arguments.map((a) => !!a.byref),
         body: n.kind === "arrowfunc" ? [{ kind: "return", expr: n.body, loc: n.loc }] : n.body,
         file: ctx.file, lang: "php", node: n, captures, captureRefs,
+        namespace: ctx.namespace || "", className: ctx.className || null,
       });
       if (isNewPhpClosure)
         for (const fn of functions.get(key))
@@ -1397,7 +1440,10 @@ function phpCall(ctx, n) {
     }
     return t;
   }
-  if (PHP_SINK_FUNCS.has(short) || /(^|_)(log|debug|trace)(_|$)/.test(short) ||
+  if ((PHP_SINK_FUNCS.has(short) &&
+       !(short === "wp_die" &&
+         !isGlobalWpFunction(ctx.file, ctx.namespace, what.name, "wp_die"))) ||
+      /(^|_)(log|debug|trace)(_|$)/.test(short) ||
       /(tool_output|tool_result|llm_output)/.test(short))
     argTaints.forEach((t) => sink(ctx, n, t, `${short}() output/log/email/response`));
   if (short === "print_r" || short === "var_dump" || short === "var_export") {
@@ -1423,11 +1469,9 @@ function phpCall(ctx, n) {
       report(ctx.file, line(n), "float-money", `${short}() on a sensitive money value`);
     return argTaints[0] || new Set();
   }
-  const alias = !name.includes("\\")
-    ? phpUseAlias.get(ctx.file)?.get(short) : null;
-  const via = (alias ? callSummary(ctx, n, "php:" + alias, argTaints, `${short}()`, args) : null) ??
-    callSummary(ctx, n, "php:" + name, argTaints, `${short}()`, args) ??
-    (name !== short ? callSummary(ctx, n, "php:" + short, argTaints, `${short}()`, args) : null);
+  const fnKey = resolvePhpFunctionKey(ctx.file, ctx.namespace, what.name);
+  const via = fnKey
+    ? callSummary(ctx, n, fnKey, argTaints, `${short}()`, args) : null;
   if (via) return via;
   if (PHP_BOOL_FUNCS.has(short)) return new Set();
   if (/^wp_remote_(get|post|request|retrieve_)/.test(short) ||
@@ -1452,48 +1496,160 @@ function capPolarity(ctx, n) {
     return p === "pos" ? "neg" : p === "neg" ? "pos" : null;
   }
   if (n.kind === "call" && n.what?.kind === "name") {
-    // Only the global WordPress current_user_can() excuses a sink.
-    // A namespaced, use-function-aliased or locally defined
-    // current_user_can is impersonation and never excuses.
-    const raw = String(n.what.name || "");
-    const lower = raw.toLowerCase();
-    let isGlobalWp = false;
-    if (lower === "\\current_user_can" || lower === "current_user_can") {
-      const alias = phpUseAlias.get(ctx.file)?.get("current_user_can");
-      const shadowed = functions.has("php:current_user_can") ||
-        (ctx.namespace &&
-         functions.has(`php:${ctx.namespace}\\current_user_can`));
-      isGlobalWp = !shadowed && (!alias || alias === "current_user_can");
-      if (lower.startsWith("\\")) isGlobalWp = !functions.has("php:current_user_can");
-    } else {
-      const alias = phpUseAlias.get(ctx.file)?.get(lower);
-      isGlobalWp = alias === "current_user_can" &&
-        !functions.has("php:current_user_can");
-    }
-    if (!isGlobalWp) return null;
+    if (!isGlobalWpFunction(ctx.file, ctx.namespace, n.what.name,
+                            "current_user_can")) return null;
     const cap = constStringPhp(n.arguments?.[0]);
     return cap && ADMIN_CAPS.has(cap) ? "pos" : null; // 'read' never excuses
   }
   return null;
 }
-const isExitStmt = (n) =>
-  Array.isArray(n) ? n.some(isExitStmt)
-  : n && (n.kind === "exit" || n.kind === "die" || n.kind === "return" ||
-        n.kind === "throw" ||
-        (n.kind === "expressionstatement" &&
-         (n.expression?.kind === "exit" || n.expression?.kind === "die" ||
-          (n.expression?.kind === "call" &&
-           ["wp_die", "exit", "die"].includes((n.expression.what.name || "").toLowerCase())))) ||
-        (n.kind === "block" && (n.children || []).some(isExitStmt)));
+// Definite exit: every path through the statement leaves, not
+// merely some nested conditional return. "exit" leaves the
+// function/request; "loop" is break/continue, which only skips
+// the rest of a loop body. A call counts only when it is the
+// global wp_die() or a helper whose every candidate body
+// definitely exits (a local wp_die() impersonation, or a helper
+// that only conditionally exits, never counts).
+function exitKindPhp(scope, n, returnCounts, seen = new Set()) {
+  if (Array.isArray(n)) {
+    for (const s of n) {
+      const k = exitKindPhp(scope, s, returnCounts, seen);
+      if (k) return k;
+    }
+    return null;
+  }
+  if (!n || typeof n !== "object" || !n.kind) return null;
+  if (n.kind === "block" || n.kind === "program")
+    return exitKindPhp(scope, n.children || [], returnCounts, seen);
+  if (n.kind === "return") return returnCounts ? "exit" : null;
+  if (["throw", "exit", "die"].includes(n.kind)) return "exit";
+  if (["break", "continue"].includes(n.kind)) return "loop";
+  if (n.kind === "if") {
+    if (n.test?.kind === "boolean")
+      return exitKindPhp(scope, n.test.value ? n.body : n.alternate,
+                         returnCounts, seen);
+    const a = exitKindPhp(scope, n.body, returnCounts, seen);
+    const b = n.alternate
+      ? exitKindPhp(scope, n.alternate, returnCounts, seen) : null;
+    if (!a || !b) return null;
+    return a === "loop" || b === "loop" ? "loop" : "exit";
+  }
+  if (n.kind === "try") {
+    const fin = n.always
+      ? exitKindPhp(scope, n.always, returnCounts, seen) : null;
+    if (fin === "exit") return "exit";
+    const a = exitKindPhp(scope, n.body, returnCounts, seen);
+    const catches = (n.catches || []).map((c) =>
+      exitKindPhp(scope, c.body, returnCounts, seen));
+    if (a && catches.every(Boolean))
+      return a === "loop" || catches.includes("loop") ? "loop" : "exit";
+    return fin;
+  }
+  if (["while", "do", "for", "foreach", "switch"].includes(n.kind)) {
+    const body = n.kind === "switch"
+      ? (n.body?.children || []).map((c) => c.body) : n.body;
+    const always = n.kind === "do" ||
+      (n.test?.kind === "boolean" && n.test.value);
+    if (!always) return null;
+    const k = exitKindPhp(scope, body, returnCounts, seen);
+    return k === "exit" ? "exit" : null; // break only leaves the loop
+  }
+  if (n.kind === "expressionstatement") {
+    const e = n.expression;
+    if (e?.kind === "exit" || e?.kind === "die") return "exit";
+    if (e?.kind === "call") {
+      if (e.what?.kind === "name" &&
+          isGlobalWpFunction(scope.file, scope.namespace, e.what.name,
+                             "wp_die")) return "exit";
+      const keys = helperKeysForCall({ ...scope, lang: "php" }, e);
+      const candidates = keys.flatMap((k) => functions.get(k) || []);
+      if (candidates.length && candidates.every((fn) =>
+            definiteExitFn(fn, seen)))
+        return "exit";
+    }
+  }
+  return null;
+}
+function exitKindJs(scope, n, returnCounts, seen = new Set()) {
+  if (Array.isArray(n)) {
+    for (const s of n) {
+      const k = exitKindJs(scope, s, returnCounts, seen);
+      if (k) return k;
+    }
+    return null;
+  }
+  if (!n || typeof n.type !== "string") return null;
+  if (n.type === "BlockStatement")
+    return exitKindJs(scope, n.body || [], returnCounts, seen);
+  if (n.type === "ReturnStatement") return returnCounts ? "exit" : null;
+  if (n.type === "ThrowStatement") return "exit";
+  if (["BreakStatement", "ContinueStatement"].includes(n.type))
+    return "loop";
+  if (n.type === "IfStatement") {
+    if (n.test?.type === "Literal")
+      return exitKindJs(scope, n.test.value ? n.consequent : n.alternate,
+                        returnCounts, seen);
+    const a = exitKindJs(scope, n.consequent, returnCounts, seen);
+    const b = n.alternate
+      ? exitKindJs(scope, n.alternate, returnCounts, seen) : null;
+    if (!a || !b) return null;
+    return a === "loop" || b === "loop" ? "loop" : "exit";
+  }
+  if (n.type === "TryStatement") {
+    const fin = n.finalizer
+      ? exitKindJs(scope, n.finalizer, returnCounts, seen) : null;
+    if (fin === "exit") return "exit";
+    const a = exitKindJs(scope, n.block, returnCounts, seen);
+    const b = n.handler
+      ? exitKindJs(scope, n.handler.body, returnCounts, seen) : "exit";
+    if (a && b) return a === "loop" || b === "loop" ? "loop" : "exit";
+    return fin;
+  }
+  if (["WhileStatement", "DoWhileStatement", "ForStatement",
+       "ForOfStatement", "ForInStatement", "SwitchStatement"]
+      .includes(n.type)) {
+    const always = n.type === "DoWhileStatement" ||
+      (n.test?.type === "Literal" && n.test.value) ||
+      (n.type === "ForStatement" && !n.test);
+    if (!always) return null;
+    const body = n.type === "SwitchStatement"
+      ? n.cases.flatMap((c) => c.consequent) : n.body;
+    const k = exitKindJs(scope, body, returnCounts, seen);
+    return k === "exit" ? "exit" : null;
+  }
+  if (n.type === "ExpressionStatement" &&
+      n.expression?.type === "CallExpression") {
+    const keys = helperKeysForCall({ ...scope, lang: "js" }, n.expression);
+    const candidates = keys.flatMap((k) => functions.get(k) || []);
+    if (candidates.length && candidates.every((fn) =>
+          definiteExitFn(fn, seen)))
+      return "exit";
+  }
+  return null;
+}
+const definiteExitCache = new Map();
+function definiteExitFn(fn, seen = new Set()) {
+  if (definiteExitCache.has(fn)) return definiteExitCache.get(fn);
+  if (seen.has(fn)) return false;
+  const next = new Set([...seen, fn]);
+  const out = fn.lang === "php"
+    ? exitKindPhp(fn, fn.body, false, next) === "exit"
+    : exitKindJs(fn, fn.body, false, next) === "exit";
+  definiteExitCache.set(fn, out);
+  return out;
+}
+const isExitStmt = (ctx, n) => exitKindPhp(
+  { file: ctx.file, namespace: ctx.namespace, className: ctx.className },
+  n, true) === "exit";
 function phpBlock(ctx, stmts) {
   let guarded = ctx.guarded;
   for (const s of stmts || []) {
     phpStmt({ ...ctx, guarded }, s);
     if (s.kind === "if" && capPolarity(ctx, s.test) === "neg" &&
-        isExitStmt(s.body))
+        isExitStmt(ctx, s.body))
       guarded = true; // non-admin path exits; fallthrough is admin
     if (s.kind === "if" && capPolarity(ctx, s.test) === "pos" &&
-        s.alternate && isExitStmt(s.alternate))
+        s.alternate && isExitStmt(ctx, s.alternate))
       guarded = true; // if (cap) {} else { return; } echo ...
   }
 }
@@ -1901,6 +2057,7 @@ function jsEval(ctx, n) {
           : { type: "BlockStatement", loc: n.loc,
               body: [{ type: "ReturnStatement", argument: n.body, loc: n.loc }] },
         file: ctx.file, lang: "js", node: n, captures: new Map(ctx.env),
+        className: ctx.className || null,
       });
       if (isNewJsClosure)
         for (const fn of functions.get(key))
@@ -2529,11 +2686,119 @@ function exprHasNonCostSecret(ctx, n) {
 function isProvableMarkup(ctx, n, taint) {
   if (!n || !taint?.has("cost") || exprHasNonCostSecret(ctx, n))
     return false;
+  // Affine form: sum of coeff * cost-atom plus a constant, or
+  // unknown. The net coefficient decides, so (cost * 0.1) * 2
+  // is a factor of 0.2 and fails however it is nested, and
+  // cost + discount fails because the sign of the added value
+  // is unproven. Only a net factor above 1 with a non-negative
+  // constant, or cost plus a provably positive constant (a
+  // positive literal, or a variable holding only positive
+  // literals), declassifies.
   const lit = (y) => y?.kind === "number" ? Number(y.value)
     : y?.type === "Literal" && typeof y.value === "number" ? y.value
     : y?.kind === "unary" && y.type === "-" ? -lit(y.what)
     : y?.type === "UnaryExpression" && y.operator === "-"
       ? -lit(y.argument) : null;
+  const constOf = (y) => {
+    const k = lit(y);
+    if (k !== null && Number.isFinite(k)) return k;
+    const name = y?.kind === "variable" && typeof y.name === "string"
+      ? y.name : y?.type === "Identifier" ? y.name : null;
+    if (name && ctx.numEnv?.has(name)) {
+      const vals = [...ctx.numEnv.get(name)];
+      if (vals.length && vals.every((v) => Number.isFinite(v)))
+        return Math.min(...vals); // lower bound is what is proven
+    }
+    return null;
+  };
+  const atomKey = (y) => {
+    if (y.kind === "variable" && typeof y.name === "string")
+      return "var:" + y.name;
+    if (y.type === "Identifier") return "var:" + y.name;
+    const key = y.kind === "offsetlookup" && y.offset?.kind === "string"
+      ? y.offset.value
+      : y.kind === "propertylookup" ||
+        y.kind === "nullsafepropertylookup" ? y.offset?.name
+      : y.type === "MemberExpression" ? jsPropName(y) : null;
+    const base = y.what?.kind === "variable" ? y.what.name
+      : y.object?.type === "Identifier" ? y.object.name
+      : y.what?.name || y.object?.name || "?";
+    if (key) return "prop:" + base + "." + key;
+    if (y.kind === "call" || y.type === "CallExpression") {
+      const nm = (y.what?.name || y.callee?.name || "").toLowerCase();
+      if (nm) return "call:" + nm;
+    }
+    return null;
+  };
+  const isCostAtom = (y) => {
+    const name = y.kind === "variable" && typeof y.name === "string"
+      ? y.name : y.type === "Identifier" ? y.name : null;
+    if (name) {
+      const t = ctx.lang === "php" ? phpVarTaint(ctx, name)
+        : jsVarTaint(ctx, name);
+      return t.has("cost") || isCostName(name);
+    }
+    const key = y.kind === "offsetlookup" && y.offset?.kind === "string"
+      ? y.offset.value
+      : y.kind === "propertylookup" ||
+        y.kind === "nullsafepropertylookup" ? y.offset?.name
+      : y.type === "MemberExpression" ? jsPropName(y) : null;
+    if (key && isCostName(key)) return true;
+    const base = y.what?.kind === "variable" ? y.what.name
+      : y.object?.type === "Identifier" ? y.object.name : null;
+    if (base && key) {
+      const t = ctx.lang === "php" ? phpVarTaint(ctx, base)
+        : jsVarTaint(ctx, base);
+      if (t.has("cost")) return true;
+    }
+    const nm = (y.what?.name || y.callee?.name || "");
+    return !!nm && isCostName(nm.split("\\").pop());
+  };
+  const affine = (x) => {
+    if (!x) return null;
+    const k = constOf(x);
+    if (k !== null) return { coeff: new Map(), constant: k };
+    if (x.kind === "cast") return affine(x.expr);
+    if ((x.kind === "unary" && x.type === "-") ||
+        (x.type === "UnaryExpression" && x.operator === "-")) {
+      const a = affine(x.what || x.argument);
+      if (!a) return null;
+      return { coeff: new Map([...a.coeff].map(([m, v]) => [m, -v])),
+               constant: -a.constant };
+    }
+    if ((x.kind === "unary" && x.type === "+") ||
+        (x.type === "UnaryExpression" && x.operator === "+"))
+      return affine(x.what || x.argument);
+    const op = x.type === "BinaryExpression" ? x.operator
+      : x.kind === "bin" ? x.type : null;
+    if (op && ["+", "-", "*", "/"].includes(op)) {
+      const a = affine(x.left), b = affine(x.right);
+      if (!a || !b) return null;
+      if (op === "+" || op === "-") {
+        const sign = op === "+" ? 1 : -1;
+        const coeff = new Map(a.coeff);
+        for (const [m, v] of b.coeff)
+          coeff.set(m, (coeff.get(m) || 0) + sign * v);
+        return { coeff, constant: a.constant + sign * b.constant };
+      }
+      if (op === "*") {
+        if (!a.coeff.size) return scale(b, a.constant);
+        if (!b.coeff.size) return scale(a, b.constant);
+        return null; // cost times cost: sign and size unproven
+      }
+      if (!b.coeff.size && b.constant !== 0)
+        return scale(a, 1 / b.constant);
+      return null;
+    }
+    const key = atomKey(x);
+    if (key && isCostAtom(x))
+      return { coeff: new Map([[key, 1]]), constant: 0 };
+    return null; // unproven sign or value: never a markup
+  };
+  const scale = (a, k) => ({
+    coeff: new Map([...a.coeff].map(([m, v]) => [m, v * k])),
+    constant: a.constant * k,
+  });
   const check = (x) => {
     if (!x) return false;
     if (x.kind === "cast") return check(x.expr);
@@ -2541,23 +2806,12 @@ function isProvableMarkup(ctx, n, taint) {
       return check(x.trueExpr || x.test) && check(x.falseExpr);
     if (x.type === "ConditionalExpression")
       return check(x.consequent) && check(x.alternate);
-    const op = x.type === "BinaryExpression" ? x.operator : x.type;
-    if ((x.kind === "bin" || x.type === "BinaryExpression") && op === "*") {
-      const k = lit(x.left) ?? lit(x.right);
-      return k !== null && k > 1; // factor 1 is exact cost: fails
-    }
-    if ((x.kind === "bin" || x.type === "BinaryExpression") && op === "+") {
-      const k = lit(x.left) ?? lit(x.right);
-      const other = lit(x.left) !== null ? x.right : x.left;
-      const isAtom = (y) => y && y.kind !== "bin" &&
-        y.type !== "BinaryExpression";
-      // cost + 5 and (cost * 2) + 5 are markups; (cost * 0.9) + 5
-      // is not, however large the addition.
-      if (k !== null && k > 0) return isAtom(other) || check(other);
-      return (isAtom(x.left) && isAtom(x.right)) ||
-        check(x.left) || check(x.right);
-    }
-    return false;
+    const a = affine(x);
+    if (!a || !a.coeff.size) return false;
+    const coeffs = [...a.coeff.values()];
+    if (coeffs.some((v) => !(v >= 1))) return false;
+    if (coeffs.some((v) => v > 1)) return a.constant >= 0;
+    return a.constant > 0; // exact cost plus a positive constant
   };
   return check(n);
 }
@@ -2621,19 +2875,26 @@ function moneyLiteralPairCheck(ctx, node) {
 }
 // Idempotency: an executed money UPDATE needs a dominating
 // executed idempotency claim that actually gates it. A claim is
-// an INSERT of an idempotency/unique key (a SELECT never waives,
-// a string literal never waives, a short-circuit/ternary/conditional
-// claim never waives). INSERT IGNORE plus an unconditional update
-// does not waive: the update must be guarded by an affected-rows
-// check on the claim (early return/rollback, or update inside the
-// positive branch), or the claim must land inside the same
-// transaction after the update with an affected-rows rollback
-// guard before COMMIT, or the UPDATE itself must be an atomic
-// state/idempotency transition. Claim helpers are resolved by
-// body, whatever their name: an empty claim_idempotency() waives
-// nothing, a helper that returns its affected-rows result or
-// exits on a duplicate claim waives when the caller honours it.
-// Every function and the top level are judged, changed list or not.
+// an INSERT whose column list (or SET clause) carries an
+// idempotency/claim key column: the word idempotent inside a
+// log note, a SELECT, a string literal, or a
+// short-circuit/ternary/conditional claim never waives.
+// INSERT IGNORE plus an unconditional update does not waive:
+// the update must be guarded by an affected-rows check on the
+// claim (a definite early exit/rollback on failure, or the
+// update inside the branch the check proves won), or the claim
+// must land inside the same transaction after the update with
+// an affected-rows rollback guard before COMMIT, or the UPDATE
+// itself must be an atomic transition to a different state
+// (pending to pending, or a bare WHERE idempotency_key, never
+// waives). Claim helpers are resolved by body and class scope,
+// whatever their name: an empty claim helper, or an unused
+// claim method on another class, waives nothing; every
+// candidate implementation must claim, and return its
+// affected-rows result or definitely exit on a duplicate.
+// Every function and the top level are judged in every run,
+// changed list or not: CI judges the whole tree, so an
+// untouched non-idempotent money function still fails.
 function sqlStringsPhp(n, vars) {
   if (!n) return new Set();
   const direct = constStringPhp(n);
@@ -2702,22 +2963,82 @@ function sqlVerb(sql) {
 }
 const isMoneySql = (sql) => {
   const verb = sqlVerb(sql);
-  const money = /(balance|amount_cents|wallet|ledger|held_cents)/i.test(sql);
+  const money = /(balance|amount_cents|wallet|ledger|held_cents|available_cents|reserved_cents|funds_cents|\bcredits?\b)/i
+    .test(sql);
   if (!money) return false;
   if (verb === "update" || verb === "replace") return true;
   if (verb === "insert" && /on\s+duplicate\s+key\s+update/i.test(sql))
     return true;
   return false;
 };
-const isClaimSql = (sql) => sqlVerb(sql) === "insert" &&
-  (/idempot/i.test(sql) ||
-   (/insert\s+ignore/i.test(sql) && /claim/i.test(sql)));
-const isAtomicSql = (sql) =>
-  (/not\s+exists\s*\([^)]*idempot/i.test(sql) ||
-   /where[^;]*idempotency_key\s*=/i.test(sql) ||
-   // Atomic state transition: SET state='x' WHERE state='y'
-   (/\bset\b[^;]*\b(state|status)\s*=/i.test(sql) &&
-    /\bwhere\b[^;]*\b(state|status)\s*=/i.test(sql)));
+// Claim shape: INSERT INTO t (..., idempotency_key, ...) or
+// INSERT INTO t SET idempotency_key = ... . A log insert that
+// merely contains the word idempotent in a value or a note
+// column is not a claim, whatever table it writes to.
+const CLAIM_KEY_COLUMN =
+  "(?:idempotency_key|idempotent_key|claim_key|dedupe_key|dedup_key|unique_key)";
+const isClaimSql = (sql) => {
+  if (sqlVerb(sql) !== "insert") return false;
+  const s = normalizeSql(sql);
+  const cols = s.match(
+    /^\s*(?:with\b[\s\S]*?\)\s*)?insert\s+(?:ignore\s+)?into\s+[`"\w.$?]+\s*\(([^)]*)\)/i);
+  if (cols && new RegExp(`(^|[,\\s])\`?${CLAIM_KEY_COLUMN}\`?\\s*(,|$)`, "i")
+        .test(cols[1])) return true;
+  return new RegExp(
+    `insert\\s+(?:ignore\\s+)?into\\s+[\`"\\w.$?]+\\s+set\\b[^;]*\\b${CLAIM_KEY_COLUMN}\\s*=`,
+    "i").test(s);
+};
+const isAtomicSql = (sql) => {
+  const s = normalizeSql(sql);
+  // Guarded by absence of a prior claim row, in one statement.
+  if (new RegExp(
+        `not\\s+exists\\s*\\(\\s*select\\b[\\s\\S]*?\\b${CLAIM_KEY_COLUMN}\\s*=`,
+        "i").test(s)) return true;
+  // Atomic state transition: SET status='done' WHERE
+  // status='pending'. Same value on both sides is replayable
+  // and never waives; a bare WHERE idempotency_key on a money
+  // update proves nothing about a prior claim either.
+  const setAt = s.search(/\bset\b/i), whereAt = s.search(/\bwhere\b/i);
+  if (setAt < 0 || whereAt < setAt) return false;
+  const grab = (part) => {
+    const out = new Map();
+    for (const m of part.matchAll(
+           /\b(state|status)\s*=\s*'([^']*)'/gi))
+      out.set(m[1].toLowerCase(), m[2].toLowerCase());
+    return out;
+  };
+  const setPart = s.slice(setAt, whereAt), wherePart = s.slice(whereAt);
+  const setVals = grab(setPart);
+  const whereVals = grab(wherePart);
+  for (const [col, v] of setVals) {
+    if (whereVals.has(col) && whereVals.get(col) !== v) return true;
+    // WHERE state <> 'claimed' / state IN ('a','b') excluding
+    // the value being set is the same atomic transition.
+    for (const m of wherePart.matchAll(
+           new RegExp(`\\b${col}\\s*(?:<>|!=)\\s*'([^']*)'`, "gi")))
+      if (m[1].toLowerCase() === v) return true;
+    for (const m of wherePart.matchAll(
+           new RegExp(`\\b${col}\\s+in\\s*\\(([^)]*)\\)`, "gi"))) {
+      const vals = [...m[1].matchAll(/'([^']*)'/g)]
+        .map((x) => x[1].toLowerCase());
+      if (vals.length && !vals.includes(v)) return true;
+    }
+  }
+  // Claim-reference transition: SET claim_reference = ?,
+  // state = 'claimed', amount_cents = ? WHERE state = ? .
+  // Absolute assignments only: a self-referential increment
+  // (credits = credits + 1) replayed on the same row would
+  // move money twice and never waives, and a same-literal
+  // state on both sides never waives either.
+  const selfIncrement = /\b(\w+)\s*=\s*\1\s*[+-]/i.test(setPart);
+  if (!selfIncrement &&
+      new RegExp(`\\b(?:${CLAIM_KEY_COLUMN}|claim_reference)\\s*=`, "i")
+        .test(setPart))
+    for (const [col, v] of setVals)
+      if (new RegExp(`\\b${col}\\s*=`, "i").test(wherePart) &&
+          whereVals.get(col) !== v) return true;
+  return false;
+};
 const isTxSql = (sql) => /^(start\s+transaction|begin)\b/i.test(normalizeSql(sql));
 const isCommitSql = (sql) => /^commit\b/i.test(normalizeSql(sql));
 const isRollbackSql = (sql) => /^rollback\b/i.test(normalizeSql(sql));
@@ -2749,123 +3070,15 @@ function guardTokensJs(n, out = new Set()) {
   }
   return out;
 }
-// Is this test a "claim failed" check (1 !== $r, !$r, $r === 0,
-// empty($r), result.affectedRows !== 1)? Or a "claim won" check?
-function guardPolarityPhp(n) {
-  if (!n) return null;
-  if (n.kind === "unary" && n.type === "!") {
-    const p = guardPolarityPhp(n.what);
-    return p === "won" ? "failed" : p === "failed" ? "won" : "failed";
-  }
-  if (n.kind === "call" && (n.what?.name || "").toLowerCase() === "empty")
-    return "failed";
-  if (n.kind === "bin") {
-    const lit = (x) => x?.kind === "number" ? Number(x.value)
-      : x?.kind === "boolean" ? x.value : null;
-    const k = lit(n.left) ?? lit(n.right);
-    if (["!==", "!=", "<", "<="].includes(n.type) && (k === 1 || k === true))
-      return "failed";
-    if (["===", "=="].includes(n.type) && (k === 0 || k === false))
-      return "failed";
-    if (["===", "==", ">=", ">"].includes(n.type) && (k === 1 || k === true))
-      return "won";
-    if (n.type === "&&") {
-      const a = guardPolarityPhp(n.left), b = guardPolarityPhp(n.right);
-      return a === "failed" || b === "failed" ? "failed"
-        : a === "won" || b === "won" ? "won" : null;
-    }
-    if (n.type === "||") {
-      const a = guardPolarityPhp(n.left), b = guardPolarityPhp(n.right);
-      return a === "failed" && b === "failed" ? "failed" : null;
-    }
-  }
-  if (n.kind === "variable" || n.kind === "propertylookup" ||
-      n.kind === "call") return "won";
-  return null;
-}
-function guardPolarityJs(n) {
-  if (!n) return null;
-  if (n.type === "UnaryExpression" && n.operator === "!") {
-    const p = guardPolarityJs(n.argument);
-    return p === "won" ? "failed" : p === "failed" ? "won" : "failed";
-  }
-  if (n.type === "BinaryExpression") {
-    const lit = (x) => x?.type === "Literal" ? x.value : null;
-    const k = lit(n.left) ?? lit(n.right);
-    if (["!==", "!="].includes(n.operator) && (k === 1 || k === true))
-      return "failed";
-    if (["===", "=="].includes(n.operator) && (k === 0 || k === false))
-      return "failed";
-    if (["===", "==", ">=", ">"].includes(n.operator) && (k === 1 || k === true))
-      return "won";
-  }
-  if (n.type === "LogicalExpression" && n.operator === "&&") {
-    const a = guardPolarityJs(n.left), b = guardPolarityJs(n.right);
-    return a === "failed" || b === "failed" ? "failed"
-      : a === "won" || b === "won" ? "won" : null;
-  }
-  if (n.type === "Identifier" || n.type === "MemberExpression" ||
-      n.type === "CallExpression") return "won";
-  return null;
-}
-const branchExitsPhp = (n) => {
-  let found = false;
-  walkPhp(n || {}, (x) => {
-    if (["return", "throw", "exit", "die", "break", "continue"].includes(x.kind))
-      found = true;
-    if (x.kind === "call") {
-      const sqls = sqlStringsPhp(x.arguments?.[0], new Map());
-      for (const sql of sqls) if (isRollbackSql(sql)) found = true;
-      if ((x.what?.name || "").toLowerCase() === "wp_die") found = true;
-    }
-  });
-  return found;
-};
-const branchRollsBackPhp = (n) => {
-  let found = false;
-  walkPhp(n || {}, (x) => {
-    if (x.kind === "call")
-      for (const sql of sqlStringsPhp(x.arguments?.[0], new Map()))
-        if (isRollbackSql(sql)) found = true;
-  });
-  return found;
-};
-
-// Resolve a claim helper by body: does calling it execute a
-// dominating claim insert, and does it return the affected-rows
-// result or exit/throw on a duplicate?
-const claimHelperCache = new Map();
-function claimHelperInfo(keys, seen = new Set()) {
-  for (const key of keys) {
-    if (claimHelperCache.has(key)) {
-      const hit = claimHelperCache.get(key);
-      if (hit) return hit;
-      continue;
-    }
-    if (seen.has(key)) continue;
-    seen.add(key);
-    let info = null;
-    for (const fn of functions.get(key) || []) {
-      const { events, guards } = fn.lang === "php"
-        ? moneyEventsPhp(fn, seen) : moneyEventsJs(fn, seen);
-      const claims = events.filter((e) => e.claim && !e.dead);
-      if (!claims.length) continue;
-      // The claim must dominate the helper body (not conditional).
-      const claim = claims.find((e) => e.depth === 0) || claims[0];
-      if (claim.depth > 0) continue;
-      const tokens = claimTokens(claim);
-      const exitsOnFail = guards.some((g) => g.kind === "after" &&
-        g.polarity === "failed" && g.exits &&
-        [...g.tokens].some((t) => tokens.has(t)));
-      const returnsGuard = fnReturnsClaimResult(fn, claim);
-      info = { claim: true, exitsOnFail, returnsGuard };
-      break;
-    }
-    claimHelperCache.set(key, info);
-    if (info) return info;
-  }
-  return null;
-}
+// Guard polarity, relative to one claim: won means the test
+// being true proves the claim won (update may run inside the
+// branch); failed means a failed claim makes the test true
+// (a definite exit in the branch means fallthrough won).
+// Compound tests compose soundly: 1 !== $r && $flag does not
+// exit on every failure, and $flag || 1 === $r does not prove
+// the claim won. Atoms are only claim-result tokens, affected
+// rows properties, or the claim call itself; any other value
+// in the test is unknown, never a claim check.
 function claimTokens(ev) {
   const out = new Set();
   if (ev.resultVar) out.add(ev.resultVar);
@@ -2873,49 +3086,300 @@ function claimTokens(ev) {
   out.add("affected:?");
   return out;
 }
-function fnReturnsClaimResult(fn, claim) {
-  let found = false;
-  const checkExpr = (n, lang) => {
-    if (!n || found) return;
-    const tokens = lang === "php" ? guardTokensPhp(n) : guardTokensJs(n);
-    const ct = claimTokens(claim);
-    if ([...tokens].some((t) => ct.has(t))) found = true;
-    // return $db->query('INSERT IGNORE ... idempotency ...')
-    const sqls = lang === "php"
+function guardPolarity(test, lang, claim, aliases) {
+  const tokens = claimTokens(claim);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [name, src] of aliases || [])
+      if (!tokens.has(name) && [...src].some((t) => tokens.has(t))) {
+        tokens.add(name); grew = true;
+      }
+  }
+  const UNKNOWN = { won: false, failed: false };
+  const atom = (n) => {
+    if (!n) return false;
+    if (claim.node && n === claim.node) return true;
+    if (n.kind === "cast") return atom(n.expr);
+    if ((n.kind === "unary" && n.type === "+") ||
+        (n.type === "UnaryExpression" && n.operator === "+"))
+      return atom(n.what || n.argument);
+    const simple = lang === "php"
+      ? ["variable", "propertylookup", "nullsafepropertylookup"]
+          .includes(n.kind)
+      : ["Identifier", "MemberExpression"].includes(n.type);
+    if (!simple) return false;
+    const ts = lang === "php" ? guardTokensPhp(n) : guardTokensJs(n);
+    return [...ts].some((t) => tokens.has(t));
+  };
+  const litOf = (n) => lang === "php"
+    ? (n?.kind === "number" ? Number(n.value)
+       : n?.kind === "boolean" ? n.value : null)
+    : (n?.type === "Literal" &&
+       (typeof n.value === "number" || typeof n.value === "boolean")
+       ? n.value : null);
+  const flip = { "<": ">", ">": "<", "<=": ">=", ">=": "<=",
+                 "===": "===", "==": "==", "!==": "!==", "!=": "!=" };
+  const compare = (op, k) => {
+    if ((["===", "=="].includes(op) && (k === 1 || k === true)) ||
+        (op === ">=" && k === 1) || (op === ">" && k === 0) ||
+        (["!==", "!="].includes(op) && (k === 0 || k === false)))
+      return { won: true, failed: false };
+    if ((["!==", "!="].includes(op) && (k === 1 || k === true)) ||
+        (["===", "=="].includes(op) && (k === 0 || k === false)) ||
+        (op === "<" && k === 1) || (op === "<=" && k === 0))
+      return { won: false, failed: true };
+    return UNKNOWN;
+  };
+  const evalTest = (n) => {
+    if (!n) return UNKNOWN;
+    if (atom(n)) return { won: true, failed: false };
+    if (lang === "php") {
+      if (n.kind === "unary" && n.type === "!") {
+        const p = evalTest(n.what);
+        return { won: p.failed, failed: p.won };
+      }
+      if (n.kind === "call" &&
+          (n.what?.name || "").toLowerCase() === "empty" &&
+          atom(n.arguments?.[0]))
+        return { won: false, failed: true };
+      if (n.kind === "assign") return evalTest(n.right);
+      if (n.kind === "bin" && ["&&", "and", "||", "or"].includes(n.type)) {
+        const a = evalTest(n.left), b = evalTest(n.right);
+        return ["&&", "and"].includes(n.type)
+          ? { won: a.won || b.won, failed: a.failed && b.failed }
+          : { won: a.won && b.won, failed: a.failed || b.failed };
+      }
+      if (n.kind === "bin" && flip[n.type]) {
+        if (atom(n.left) && litOf(n.right) !== null)
+          return compare(n.type, litOf(n.right));
+        if (atom(n.right) && litOf(n.left) !== null)
+          return compare(flip[n.type], litOf(n.left));
+      }
+      return UNKNOWN;
+    }
+    if (n.type === "UnaryExpression" && n.operator === "!") {
+      const p = evalTest(n.argument);
+      return { won: p.failed, failed: p.won };
+    }
+    if (n.type === "AssignmentExpression") return evalTest(n.right);
+    if (n.type === "LogicalExpression" &&
+        ["&&", "||"].includes(n.operator)) {
+      const a = evalTest(n.left), b = evalTest(n.right);
+      return n.operator === "&&"
+        ? { won: a.won || b.won, failed: a.failed && b.failed }
+        : { won: a.won && b.won, failed: a.failed || b.failed };
+    }
+    if (n.type === "BinaryExpression" && flip[n.operator]) {
+      if (atom(n.left) && litOf(n.right) !== null)
+        return compare(n.operator, litOf(n.right));
+      if (atom(n.right) && litOf(n.left) !== null)
+        return compare(flip[n.operator], litOf(n.left));
+    }
+    return UNKNOWN;
+  };
+  return evalTest(test);
+}
+const guardBranchPolarity = (guard, claim) => {
+  const p = guardPolarity(guard.test, guard.lang, claim, guard.aliases);
+  return guard.negated ? { won: p.failed, failed: p.won } : p;
+};
+// Exit/rollback of a guard branch is computed lazily, only
+// when the branch polarity actually matches a claim.
+const guardExits = (g) => {
+  if (!("exits" in g))
+    g.exits = g.lang === "php"
+      ? exitKindPhp(g.scopeFn, g.branch, true)
+      : exitKindJs(g.scopeFn, g.branch, true);
+  return g.exits;
+};
+const guardRollsBack = (g) => {
+  if (!("rollsBack" in g))
+    g.rollsBack = g.lang === "php"
+      ? definiteRollbackPhp(g.branch) : definiteRollbackJs(g.branch);
+  return g.rollsBack;
+};
+// Definite rollback: an unconditional rollback statement in the
+// branch, not one nested inside a further condition.
+function definiteRollbackPhp(n) {
+  if (Array.isArray(n)) return n.some(definiteRollbackPhp);
+  if (!n || typeof n !== "object" || !n.kind) return false;
+  if (n.kind === "block" || n.kind === "program")
+    return definiteRollbackPhp(n.children || []);
+  if (n.kind === "if") {
+    if (n.test?.kind === "boolean")
+      return definiteRollbackPhp(n.test.value ? n.body : n.alternate);
+    return definiteRollbackPhp(n.body) &&
+      !!n.alternate && definiteRollbackPhp(n.alternate);
+  }
+  if (n.kind === "try")
+    return definiteRollbackPhp(n.always) ||
+      (definiteRollbackPhp(n.body) &&
+       (n.catches || []).every((c) => definiteRollbackPhp(c.body)));
+  if (n.kind === "expressionstatement" && n.expression?.kind === "call") {
+    const e = n.expression;
+    if ((e.what?.offset?.name || "").toLowerCase() === "rollback")
+      return true;
+    for (const sql of sqlStringsPhp(e.arguments?.[0], new Map()))
+      if (isRollbackSql(sql)) return true;
+    const fname = (e.what?.name || "").toLowerCase().split("\\").pop();
+    if (["mysqli_query", "pg_query"].includes(fname))
+      for (const sql of sqlStringsPhp(e.arguments?.[1], new Map()))
+        if (isRollbackSql(sql)) return true;
+  }
+  return false;
+}
+function definiteRollbackJs(n) {
+  if (Array.isArray(n)) return n.some(definiteRollbackJs);
+  if (!n || typeof n.type !== "string") return false;
+  if (n.type === "BlockStatement") return definiteRollbackJs(n.body || []);
+  if (n.type === "IfStatement") {
+    if (n.test?.type === "Literal")
+      return definiteRollbackJs(n.test.value ? n.consequent : n.alternate);
+    return definiteRollbackJs(n.consequent) &&
+      !!n.alternate && definiteRollbackJs(n.alternate);
+  }
+  if (n.type === "TryStatement")
+    return definiteRollbackJs(n.finalizer) ||
+      (definiteRollbackJs(n.block) &&
+       (!n.handler || definiteRollbackJs(n.handler.body)));
+  if (n.type === "ExpressionStatement" &&
+      n.expression?.type === "CallExpression") {
+    const e = n.expression;
+    if (e.callee?.type === "MemberExpression" &&
+        (jsPropName(e.callee) || "").toLowerCase() === "rollback")
+      return true;
+    for (const sql of sqlStringsJs(e.arguments?.[0], new Map()))
+      if (isRollbackSql(sql)) return true;
+  }
+  return false;
+}
+
+// Resolve a claim helper by body and class scope: calling it
+// must execute a dominating claim insert in every candidate
+// implementation (an unused claim method on another class, or
+// an empty same-named method that could be the real dispatch,
+// waives nothing), and every candidate must return its
+// affected-rows result or definitely exit on a duplicate.
+const claimHelperCache = new Map();
+const claimHelperInProgress = new Set();
+function claimHelperInfo(keys, seen = new Set()) {
+  const uniq = [...new Set(keys || [])];
+  const candidates = uniq.flatMap((k) => functions.get(k) || []);
+  if (!candidates.length) return null;
+  const cacheKey = uniq.join("|");
+  if (claimHelperCache.has(cacheKey))
+    return claimHelperCache.get(cacheKey);
+  if (claimHelperInProgress.has(cacheKey)) return null;
+  claimHelperInProgress.add(cacheKey);
+  let info = { claim: true, exitsOnFail: true, returnsGuard: true };
+  for (const fn of candidates) {
+    if (seen.has(fn)) { info = null; break; }
+    const { events, guards, aliases } = fn.lang === "php"
+      ? moneyEventsPhp(fn, new Set([...seen, fn]))
+      : moneyEventsJs(fn, new Set([...seen, fn]));
+    const claim = events.find((e) => e.claim && !e.dead && e.depth === 0);
+    if (!claim) { info = null; break; }
+    const exits = guards.some((g) => g.seq > claim.seq &&
+      guardBranchPolarity(g, claim).failed && guardExits(g) === "exit");
+    const returns = fnReturnsClaimResult(
+      fn, claim, aliases, new Set([...seen, fn]));
+    if (!exits && !returns) { info = null; break; }
+    info.exitsOnFail = info.exitsOnFail && exits;
+    info.returnsGuard = info.returnsGuard && (exits || returns);
+  }
+  claimHelperInProgress.delete(cacheKey);
+  claimHelperCache.set(cacheKey, info);
+  return info;
+}
+function fnReturnsClaimResult(fn, claim, aliases, seen = new Set()) {
+  const checkExpr = (n) => {
+    if (!n) return false;
+    if (claim.node && n === claim.node) return true;
+    const sqls = fn.lang === "php"
       ? sqlStringsPhp(n.arguments?.[0], new Map())
       : sqlStringsJs(n.arguments?.[0], new Map());
-    for (const sql of sqls) if (isClaimSql(sql)) found = true;
-    // return reserve_once(...) nested helper
+    for (const sql of sqls) if (isClaimSql(sql)) return true;
     const keys = helperKeysForCall(fn, n);
-    if (keys.length && claimHelperInfo(keys)?.returnsGuard) found = true;
+    if (keys.length && claimHelperInfo(keys, seen)?.returnsGuard)
+      return true;
+    const p = guardPolarity(n, fn.lang, claim, aliases);
+    return p.won && !p.failed;
   };
-  if (fn.lang === "php")
-    walkPhp(fn.body || {}, (x) => {
-      if (x.kind === "return" && x.expr) checkExpr(x.expr, "php");
-    });
-  else
-    walkJs(fn.body || {}, (x) => {
-      if (x.type === "ReturnStatement" && x.argument)
-        checkExpr(x.argument, "js");
-    });
-  return found;
+  // Only an unconditional return counts: a conditional early
+  // return of a constant could report success on a duplicate.
+  const stmts = fn.lang === "php"
+    ? (Array.isArray(fn.body) ? fn.body : fn.body?.children || [])
+    : (fn.body?.body || []);
+  for (const s of stmts) {
+    if (fn.lang === "php" && s.kind === "return")
+      return checkExpr(s.expr);
+    if (fn.lang === "js" && s.type === "ReturnStatement")
+      return checkExpr(s.argument);
+    let nestedReturn = false;
+    if (fn.lang === "php")
+      walkPhp(s, (x) => { if (x.kind === "return") nestedReturn = true; });
+    else
+      walkJs(s, (x) => {
+        if (x.type === "ReturnStatement") nestedReturn = true;
+      });
+    if (nestedReturn) return false;
+  }
+  return false;
 }
-function helperKeysForCall(fn, n) {
+function helperKeysForCall(fn, n, varClasses = null) {
   if (!n) return [];
   if (fn.lang === "php" && n.kind === "call") {
-    const method = (n.what?.offset?.name || "").toLowerCase();
-    if (method) return ["phpmethod:" + method];
-    const name = (n.what?.name || "").toLowerCase().replace(/^\\/, "");
-    if (!name) return [];
-    const short = name.split("\\").pop();
-    const alias = phpUseAlias.get(fn.file)?.get(short);
-    return ["php:" + (alias || name), "php:" + short];
+    const what = n.what;
+    if (["propertylookup", "nullsafepropertylookup", "staticlookup"]
+        .includes(what?.kind)) {
+      const method = (what.offset?.name ||
+        constStringPhp(what.offset) || "").toLowerCase();
+      if (!method) return [];
+      let classes = null;
+      if (what.kind === "staticlookup") {
+        const cls = String(what.what?.name || "").toLowerCase();
+        if (["self", "static"].includes(cls) && fn.className)
+          classes = new Set([fn.className]);
+        else if (cls && cls !== "parent")
+          classes = new Set([cls.split("\\").pop()]);
+      } else if (what.what?.kind === "variable" &&
+                 typeof what.what.name === "string") {
+        if (what.what.name === "this" && fn.className)
+          classes = new Set([fn.className]);
+        else if (varClasses?.get(what.what.name)?.size)
+          classes = varClasses.get(what.what.name);
+      } else if (what.what?.kind === "new" && what.what.what?.name) {
+        classes = new Set([
+          String(what.what.what.name).toLowerCase().split("\\").pop()]);
+      }
+      if (classes?.size)
+        return [...classes].map((c) => `php:${c}::${method}`);
+      return ["phpmethod:" + method];
+    }
+    const key = resolvePhpFunctionKey(fn.file, fn.namespace, what?.name);
+    return key ? [key] : [];
   }
   if (fn.lang === "js" && n.type === "CallExpression") {
     if (n.callee?.type === "Identifier") return ["js:" + n.callee.name];
     if (n.callee?.type === "MemberExpression") {
       const prop = jsPropName(n.callee);
-      return prop ? ["jsmethod:" + prop, "js:" + prop] : [];
+      if (!prop) return [];
+      const obj = n.callee.object;
+      let classes = null;
+      if (obj?.type === "ThisExpression" && fn.className)
+        classes = new Set([fn.className]);
+      else if (obj?.type === "Identifier" &&
+               varClasses?.get(obj.name)?.size)
+        classes = varClasses.get(obj.name);
+      else if (obj?.type === "NewExpression" && obj.callee?.name)
+        classes = new Set([obj.callee.name]);
+      else if (obj?.type === "Identifier" &&
+               functions.has(`js:${obj.name}::${prop}`))
+        classes = new Set([obj.name]);
+      if (classes?.size)
+        return [...classes].map((c) => `js:${c}::${prop}`);
+      return ["jsmethod:" + prop];
     }
   }
   return [];
@@ -2925,13 +3389,18 @@ function moneyEventsPhp(fn, seen = new Set()) {
   const events = [], guards = [];
   let vars = new Map();       // var -> Set of possible SQL strings
   let prepared = new Map();   // stmt var -> Set of SQL strings
+  let varClasses = new Map(); // var -> Set of class names from new
   const aliases = new Map();  // guard var -> Set of source tokens
   let seq = 0;
+  const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
-    vars: new Map([...vars].map(([k, v]) => [k, new Set(v)])),
-    prepared: new Map([...prepared].map(([k, v]) => [k, new Set(v)])),
+    vars: cloneMap(vars), prepared: cloneMap(prepared),
+    varClasses: cloneMap(varClasses),
   });
-  const restoreVars = (snap) => { vars = snap.vars; prepared = snap.prepared; };
+  const restoreVars = (snap) => {
+    vars = snap.vars; prepared = snap.prepared;
+    varClasses = snap.varClasses || new Map();
+  };
   const mergeVars = (a, b) => {
     const merge = (x, y) => {
       const out = new Map(x);
@@ -2940,10 +3409,11 @@ function moneyEventsPhp(fn, seen = new Set()) {
     };
     vars = merge(a.vars, b.vars);
     prepared = merge(a.prepared, b.prepared);
+    varClasses = merge(a.varClasses || new Map(), b.varClasses || new Map());
   };
-  const pushSql = (sqls, depth, dead, resultVar, objectVar) => {
+  const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
     for (const sql of sqls)
-      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
+      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
         claim: isClaimSql(sql), money: isMoneySql(sql),
         tx: isTxSql(sql), commit: isCommitSql(sql),
         rollback: isRollbackSql(sql) });
@@ -2966,6 +3436,15 @@ function moneyEventsPhp(fn, seen = new Set()) {
           sqlStringsPhp(n.right.arguments?.[1], vars));
       const tokens = guardTokensPhp(n.right);
       if (tokens.size) aliases.set(n.left.name, tokens);
+      if (n.operator === "=") {
+        if (n.right?.kind === "new" && n.right.what?.name)
+          varClasses.set(n.left.name, new Set([
+            String(n.right.what.name).toLowerCase().split("\\").pop()]));
+        else if (n.right?.kind === "variable" &&
+                 varClasses.has(n.right.name))
+          varClasses.set(n.left.name, new Set(varClasses.get(n.right.name)));
+        else varClasses.delete(n.left.name);
+      }
       visitExpr(n.right, depth, dead, n.left.name);
       return;
     }
@@ -3002,9 +3481,9 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const pre = snapshotVars();
       let joined = pre;
       for (const arm of n.arms || []) {
-        restoreVars(snapshotVars.call(null) && {
-          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
-          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+        restoreVars({
+          vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
+          varClasses: cloneMap(pre.varClasses),
         });
         visitExpr(arm.body, depth + 1, dead, resultVar);
         const armSnap = snapshotVars();
@@ -3027,43 +3506,54 @@ function moneyEventsPhp(fn, seen = new Set()) {
         const sqlArg = fname.startsWith("mysqli") || fname.startsWith("pg_")
           ? n.arguments?.[1] : n.arguments?.[0];
         pushSql(sqlStringsPhp(sqlArg, vars), depth, dead,
-          resultVar, objectVar);
+          resultVar, objectVar, n);
       }
       if (method === "execute" && objectVar && prepared.has(objectVar))
-        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar);
+        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar, n);
       if (fname === "mysqli_stmt_execute" &&
           n.arguments?.[0]?.kind === "variable" &&
           prepared.has(n.arguments[0].name))
         pushSql(prepared.get(n.arguments[0].name), depth, dead,
-          resultVar, null);
-      if ((method === "update" || method === "replace") &&
+          resultVar, null, n);
+      if (["update", "replace", "insert"].includes(method) &&
           n.arguments?.[1]?.kind === "array") {
-        // $wpdb->update(table, data, where) / $wpdb->replace(...)
-        const keysOf = (arr) => (arr?.items || []).filter(Boolean)
-          .map((i) => i.key?.kind === "string" ? i.key.value : null)
-          .filter(Boolean);
-        const dataKeys = keysOf(n.arguments[1]);
-        const whereKeys = keysOf(n.arguments[2]);
+        // $wpdb->update(table, data, where), ->replace(...) and
+        // ->insert(table, data) with a key column as claim.
+        const entriesOf = (arr) => (arr?.items || []).filter(Boolean)
+          .map((i) => {
+            const k = i.key?.kind === "string" ? i.key.value : null;
+            if (!k) return null;
+            const v = i.value?.kind === "string"
+              ? "'" + String(i.value.value).replace(/'/g, "''") + "'"
+              : i.value?.kind === "number" ? String(i.value.value) : "?";
+            return [k, v];
+          }).filter(Boolean);
+        const dataEntries = entriesOf(n.arguments[1]);
+        const whereEntries = entriesOf(n.arguments[2]);
+        const dataKeys = dataEntries.map(([k]) => k);
         const table = constStringPhp(n.arguments[0]) || " ? ";
-        const sql = `UPDATE ${table} SET ${dataKeys.map((k) => k + " = ?").join(", ")}` +
-          (whereKeys.length
-            ? ` WHERE ${whereKeys.map((k) => k + " = ?").join(" AND ")}` : "");
-        if (method === "replace")
-          events.push({ sql: `REPLACE INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`,
-            depth, dead, seq: seq++, resultVar, objectVar,
-            claim: false, money: isMoneySql(
-              `REPLACE INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`),
+        const sql = `UPDATE ${table} SET ${dataEntries.map(([k, v]) => k + " = " + v).join(", ")}` +
+          (whereEntries.length
+            ? ` WHERE ${whereEntries.map(([k, v]) => k + " = " + v).join(" AND ")}` : "");
+        if (method === "replace" || method === "insert") {
+          const verb = method === "replace" ? "REPLACE" : "INSERT";
+          const isql = `${verb} INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`;
+          events.push({ sql: isql, depth, dead, seq: seq++, resultVar,
+            objectVar, node: n, claim: isClaimSql(isql),
+            money: isMoneySql(isql),
             tx: false, commit: false, rollback: false });
-        else
+        } else
           events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
-            claim: false, money: isMoneySql(sql),
+            node: n, claim: false, money: isMoneySql(sql),
             tx: false, commit: false, rollback: false });
       }
-      // Claim helper resolved by body, whatever its name.
-      const info = claimHelperInfo(helperKeysForCall(fn, n), seen);
+      // Claim helper resolved by body and class scope.
+      const info = claimHelperInfo(
+        helperKeysForCall(fn, n, varClasses), seen);
       if (info)
         events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
-          seq: seq++, resultVar, objectVar, claim: true, money: false,
+          seq: seq++, resultVar, objectVar, node: n, claim: true,
+          money: false,
           tx: false, commit: false, rollback: false,
           helperExits: info.exitsOnFail,
           helperReturns: info.returnsGuard });
@@ -3102,7 +3592,6 @@ function moneyEventsPhp(fn, seen = new Set()) {
           e.resultVar = "\0guardcall" + testStart;
           tokens.add(e.resultVar);
         }
-      const polarity = guardPolarityPhp(n.test);
       const testDead = n.test?.kind === "boolean" && !n.test.value;
       const elseDead = n.test?.kind === "boolean" && !!n.test.value;
       const bodyDepth = n.test?.kind === "boolean" && n.test.value
@@ -3112,21 +3601,18 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const pre = snapshotVars();
       const startSeq = seq;
       visitStmt(n.body, bodyDepth, dead || testDead);
-      if (tokens.size && polarity)
-        guards.push({ kind: polarity === "won" ? "inside" : "after",
-          polarity, tokens, depth, seq: startSeq, endSeq: seq,
-          exits: branchExitsPhp(n.body),
-          rollsBack: branchRollsBackPhp(n.body), aliases });
+      if (tokens.size)
+        guards.push({ test: n.test, lang: "php", negated: false, tokens,
+          depth, seq: startSeq, endSeq: seq, branch: n.body, scopeFn: fn,
+          aliases });
       const thenSnap = snapshotVars();
       restoreVars(pre);
       const elseStart = seq;
       if (n.alternate) visitStmt(n.alternate, elseDepth, dead || elseDead);
-      if (n.alternate && tokens.size && polarity)
-        guards.push({ kind: polarity === "failed" ? "inside" : "after",
-          polarity: polarity === "failed" ? "won" : "failed",
-          tokens, depth, seq: elseStart, endSeq: seq,
-          exits: branchExitsPhp(n.alternate),
-          rollsBack: branchRollsBackPhp(n.alternate), aliases });
+      if (n.alternate && tokens.size)
+        guards.push({ test: n.test, lang: "php", negated: true, tokens,
+          depth, seq: elseStart, endSeq: seq, branch: n.alternate,
+          scopeFn: fn, aliases });
       mergeVars(thenSnap, snapshotVars());
       return;
     }
@@ -3146,8 +3632,8 @@ function moneyEventsPhp(fn, seen = new Set()) {
       let joined = pre;
       for (const c of n.body?.children || []) {
         restoreVars({
-          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
-          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+          vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
+          varClasses: cloneMap(pre.varClasses),
         });
         visitStmt(c.body, depth + 1, dead);
         const caseSnap = snapshotVars();
@@ -3171,14 +3657,18 @@ function moneyEventsPhp(fn, seen = new Set()) {
 }
 function moneyEventsJs(fn, seen = new Set()) {
   const events = [], guards = [];
-  let vars = new Map(), prepared = new Map();
+  let vars = new Map(), prepared = new Map(), varClasses = new Map();
   const aliases = new Map();
   let seq = 0;
+  const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
-    vars: new Map([...vars].map(([k, v]) => [k, new Set(v)])),
-    prepared: new Map([...prepared].map(([k, v]) => [k, new Set(v)])),
+    vars: cloneMap(vars), prepared: cloneMap(prepared),
+    varClasses: cloneMap(varClasses),
   });
-  const restoreVars = (snap) => { vars = snap.vars; prepared = snap.prepared; };
+  const restoreVars = (snap) => {
+    vars = snap.vars; prepared = snap.prepared;
+    varClasses = snap.varClasses || new Map();
+  };
   const mergeVars = (a, b) => {
     const merge = (x, y) => {
       const out = new Map(x);
@@ -3187,33 +3677,14 @@ function moneyEventsJs(fn, seen = new Set()) {
     };
     vars = merge(a.vars, b.vars);
     prepared = merge(a.prepared, b.prepared);
+    varClasses = merge(a.varClasses || new Map(), b.varClasses || new Map());
   };
-  const pushSql = (sqls, depth, dead, resultVar, objectVar) => {
+  const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
     for (const sql of sqls)
-      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
+      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
         claim: isClaimSql(sql), money: isMoneySql(sql),
         tx: isTxSql(sql), commit: isCommitSql(sql),
         rollback: isRollbackSql(sql) });
-  };
-  const branchExitsJs = (n) => {
-    let found = false;
-    walkJs(n || {}, (x) => {
-      if (["ReturnStatement", "ThrowStatement", "BreakStatement",
-           "ContinueStatement"].includes(x.type)) found = true;
-      if (x.type === "CallExpression")
-        for (const sql of sqlStringsJs(x.arguments?.[0], new Map()))
-          if (isRollbackSql(sql)) found = true;
-    });
-    return found;
-  };
-  const branchRollsBackJs = (n) => {
-    let found = false;
-    walkJs(n || {}, (x) => {
-      if (x.type === "CallExpression")
-        for (const sql of sqlStringsJs(x.arguments?.[0], new Map()))
-          if (isRollbackSql(sql)) found = true;
-    });
-    return found;
   };
   const visit = (n, depth, dead, resultVar = null) => {
     if (!n || typeof n.type !== "string") return;
@@ -3228,7 +3699,6 @@ function moneyEventsJs(fn, seen = new Set()) {
           e.resultVar = "\0guardcall" + testStart;
           tokens.add(e.resultVar);
         }
-      const polarity = guardPolarityJs(n.test);
       const testDead = n.test?.type === "Literal" && !n.test.value;
       const elseDead = n.test?.type === "Literal" && !!n.test.value;
       const bodyDepth = n.test?.type === "Literal" && n.test.value
@@ -3238,21 +3708,18 @@ function moneyEventsJs(fn, seen = new Set()) {
       const pre = snapshotVars();
       const startSeq = seq;
       visit(n.consequent, bodyDepth, dead || testDead);
-      if (tokens.size && polarity)
-        guards.push({ kind: polarity === "won" ? "inside" : "after",
-          polarity, tokens, depth, seq: startSeq, endSeq: seq,
-          exits: branchExitsJs(n.consequent),
-          rollsBack: branchRollsBackJs(n.consequent), aliases });
+      if (tokens.size)
+        guards.push({ test: n.test, lang: "js", negated: false, tokens,
+          depth, seq: startSeq, endSeq: seq, branch: n.consequent,
+          scopeFn: fn, aliases });
       const thenSnap = snapshotVars();
       restoreVars(pre);
       const elseStart = seq;
       if (n.alternate) visit(n.alternate, elseDepth, dead || elseDead);
-      if (n.alternate && tokens.size && polarity)
-        guards.push({ kind: polarity === "failed" ? "inside" : "after",
-          polarity: polarity === "failed" ? "won" : "failed",
-          tokens, depth, seq: elseStart, endSeq: seq,
-          exits: branchExitsJs(n.alternate),
-          rollsBack: branchRollsBackJs(n.alternate), aliases });
+      if (n.alternate && tokens.size)
+        guards.push({ test: n.test, lang: "js", negated: true, tokens,
+          depth, seq: elseStart, endSeq: seq, branch: n.alternate,
+          scopeFn: fn, aliases });
       mergeVars(thenSnap, snapshotVars());
       return;
     }
@@ -3271,8 +3738,8 @@ function moneyEventsJs(fn, seen = new Set()) {
       let joined = pre;
       for (const c of n.cases) {
         restoreVars({
-          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
-          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+          vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
+          varClasses: cloneMap(pre.varClasses),
         });
         c.consequent.forEach((stmt) => visit(stmt, depth + 1, dead));
         const caseSnap = snapshotVars();
@@ -3306,6 +3773,11 @@ function moneyEventsJs(fn, seen = new Set()) {
         prepared.set(n.id.name, sqlStringsJs(n.init.arguments?.[0], vars));
       const tokens = guardTokensJs(n.init);
       if (tokens.size) aliases.set(n.id.name, tokens);
+      if (n.init?.type === "NewExpression" && n.init.callee?.name)
+        varClasses.set(n.id.name, new Set([n.init.callee.name]));
+      else if (n.init?.type === "Identifier" &&
+               varClasses.has(n.init.name))
+        varClasses.set(n.id.name, new Set(varClasses.get(n.init.name)));
       visit(n.init, depth, dead, n.id.name);
       return;
     }
@@ -3318,6 +3790,14 @@ function moneyEventsJs(fn, seen = new Set()) {
         prepared.set(n.left.name, sqlStringsJs(n.right.arguments?.[0], vars));
       const tokens = guardTokensJs(n.right);
       if (tokens.size) aliases.set(n.left.name, tokens);
+      if (n.operator === "=") {
+        if (n.right?.type === "NewExpression" && n.right.callee?.name)
+          varClasses.set(n.left.name, new Set([n.right.callee.name]));
+        else if (n.right?.type === "Identifier" &&
+                 varClasses.has(n.right.name))
+          varClasses.set(n.left.name, new Set(varClasses.get(n.right.name)));
+        else varClasses.delete(n.left.name);
+      }
       visit(n.right, depth, dead, n.left.name);
       return;
     }
@@ -3329,15 +3809,17 @@ function moneyEventsJs(fn, seen = new Set()) {
       if (["query", "exec", "execute", "run", "all", "get"].includes(prop) &&
           n.arguments?.length)
         pushSql(sqlStringsJs(n.arguments[0], vars), depth, dead,
-          resultVar, objectVar);
+          resultVar, objectVar, n);
       if (["run", "execute", "all", "get"].includes(prop) &&
           objectVar && prepared.has(objectVar) &&
           !sqlStringsJs(n.arguments?.[0], vars).size)
-        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar);
-      const info = claimHelperInfo(helperKeysForCall(fn, n), seen);
+        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar, n);
+      const info = claimHelperInfo(
+        helperKeysForCall(fn, n, varClasses), seen);
       if (info)
         events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
-          seq: seq++, resultVar, objectVar, claim: true, money: false,
+          seq: seq++, resultVar, objectVar, node: n, claim: true,
+          money: false,
           tx: false, commit: false, rollback: false,
           helperExits: info.exitsOnFail,
           helperReturns: info.returnsGuard });
@@ -3353,17 +3835,11 @@ function moneyEventsJs(fn, seen = new Set()) {
   visit(fn.body, 0, false);
   return { events, guards, aliases };
 }
-function guardMatchesClaim(guard, claim, aliases) {
-  const tokens = claimTokens(claim);
-  const expanded = new Set(guard.tokens);
-  for (const t of guard.tokens)
-    for (const src of aliases?.get(t) || []) expanded.add(src);
-  return [...expanded].some((t) => tokens.has(t));
-}
 function moneyFunctionCheck(key, fn) {
-  if (changed && !changed.has(fn.file.replace(/^\.\//, "")) &&
-      !changed.has(fn.file)) return;
-  const { events, guards, aliases } = fn.lang === "php"
+  // Every money function in the tree is judged in every run,
+  // changed list or not. The changed list only adds money-path
+  // and unscanned checks; it never suppresses a finding.
+  const { events, guards } = fn.lang === "php"
     ? moneyEventsPhp(fn) : moneyEventsJs(fn);
   for (const ev of events) {
     if (!ev.money || ev.dead) continue;
@@ -3376,13 +3852,15 @@ function moneyFunctionCheck(key, fn) {
       if (claim.seq < ev.seq && claim.depth <= ev.depth) {
         if (claim.helperExits) waived = true;
         for (const g of guards) {
-          if (!guardMatchesClaim(g, claim, aliases)) continue;
-          if (g.kind === "after" && g.polarity === "failed" && g.exits &&
-              g.seq > claim.seq && g.endSeq <= ev.seq &&
-              g.depth <= ev.depth) waived = true;
-          if (g.kind === "inside" && g.polarity === "won" &&
-              ev.seq >= g.seq && ev.seq < g.endSeq &&
-              g.seq > claim.seq) waived = true;
+          if (g.seq <= claim.seq) continue;
+          const p = guardBranchPolarity(g, claim);
+          const exitKind = p.failed ? guardExits(g) : null;
+          const definiteExit = exitKind === "exit" ||
+            (exitKind === "loop" && ev.depth >= g.depth);
+          if (p.failed && definiteExit &&
+              g.endSeq <= ev.seq && g.depth <= ev.depth) waived = true;
+          if (p.won && ev.seq >= g.seq && ev.seq < g.endSeq)
+            waived = true;
         }
       }
       // Pattern B: same-transaction claim after the update with
@@ -3393,10 +3871,9 @@ function moneyFunctionCheck(key, fn) {
         const commit = events.find((e) => e.commit && !e.dead &&
           e.seq > claim.seq);
         const rollbackGuard = guards.some((g) =>
-          g.kind === "after" && g.polarity === "failed" &&
-          (g.rollsBack || g.exits) && g.seq > claim.seq &&
-          (!commit || g.seq < commit.seq) &&
-          guardMatchesClaim(g, claim, aliases));
+          g.seq > claim.seq && (!commit || g.seq < commit.seq) &&
+          guardBranchPolarity(g, claim).failed &&
+          (guardRollsBack(g) || guardExits(g) === "exit"));
         if (tx && commit && rollbackGuard) waived = true;
       }
       if (waived) break;
@@ -3413,6 +3890,7 @@ function analyseFunction(key, fn, summary) {
   ctx.summary = summary;
   ctx.fnKey = key;
   ctx.namespace = fn.namespace || "";
+  ctx.className = fn.className || null;
   ctx.paramNames = fn.params;
   if (fn.captures) for (const [k, v] of fn.captures) ctx.env.set(k, v);
   fn.params.forEach((p, i) => {

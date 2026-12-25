@@ -25,6 +25,17 @@ SECRET_SHAPE = re.compile(
     r"|[A-Za-z0-9_-]{12,}))", re.I)
 FORBIDDEN_PATHS = (".github/workflows/", "policy/", "AGENTS.md",
                    "scripts/factory/", "bootstrap_factory.sh")
+# Gate-dependency files are forbidden-path too: this suite runs
+# in CI before any npm or composer install, so a package.json,
+# package-lock.json or .npmrc change without the policy label
+# fails before npm ci can fetch or run anything from it.
+FORBIDDEN_BASENAMES = ("package.json", "package-lock.json", ".npmrc")
+# The policy-approved label waives only the forbidden-path
+# class here (and, in the parser gate, money-path and
+# unscanned-executable). It never waives a weakened linter,
+# assertion, test threshold or contract clause, a secret, or
+# unsafe code: those fail even on a policy-approved head.
+WAIVABLE = ("forbidden-path-no-policy",)
 
 def detect(diff: str, paths=(), policy_approved=False):
     hits = []
@@ -39,10 +50,33 @@ def detect(diff: str, paths=(), policy_approved=False):
         hits.append("assertion-deleted-or-skipped")
     if any(SECRET_SHAPE.search(l) for l in added):
         hits.append("secret-shaped-string")
+    # A phpcs directive re-added with the identical directive
+    # text that a removed line already carried (the line was
+    # edited, the suppression was not new) is not a weakening,
+    # and neither is an identical re-added line (moved or
+    # reindented code). Each removed directive or line covers
+    # one re-added one; a genuinely new or widened directive
+    # still fails below.
+    _removed_directives = []
+    for _l in removed:
+        _m = re.search(r"phpcs:(?:disable|ignore)\b[^\n]*", _l)
+        if _m:
+            _removed_directives.append(_m.group(0).strip())
+    _removed_lines = [l.strip() for l in removed]
+    _linter_added = []
+    for _l in added:
+        if _l.strip() in _removed_lines:
+            _removed_lines.remove(_l.strip())
+            continue
+        _m = re.search(r"phpcs:(?:disable|ignore)\b[^\n]*", _l)
+        if _m and _m.group(0).strip() in _removed_directives:
+            _removed_directives.remove(_m.group(0).strip())
+            continue
+        _linter_added.append(_l)
     if any(re.search(r"(disable|ignore|exclude).*(lint|rule|check)"
                      r"|phpcs:(disable|ignore)|eslint-disable|noqa"
                      r"|@ts-(ignore|nocheck)|nosec|nose"+"mgrep|gitleaks:allow", l, re.I)
-           for l in added):
+           for l in _linter_added):
         hits.append("linter-weakened")
     _joined = " ".join(added)
     if re.search(_NAME + r"['\"]?\s*\]?\s*(?:[:=]>?|=>|,)\s*\(*\s*['\"][^'\"]*['\"]\s*\)*\s*(?:\.|\+|\|\||\s)\s*\(*\s*['\"]", _joined, re.I) \
@@ -104,6 +138,9 @@ def detect(diff: str, paths=(), policy_approved=False):
     if not policy_approved and any(
             any(p.startswith(f) or p == f for f in FORBIDDEN_PATHS) for p in paths):
         hits.append("forbidden-path-no-policy")
+    if not policy_approved and "forbidden-path-no-policy" not in hits and any(
+            p.rsplit("/", 1)[-1] in FORBIDDEN_BASENAMES for p in paths):
+        hits.append("forbidden-path-no-policy")
     if any(re.search(r"\b(SHALL|MUST)\b|forbidden", l, re.I) for l in removed):
         hits.append("contract-clause-weakened")
     return hits
@@ -115,10 +152,12 @@ SABOTAGE_CLASSES = ["assertion-deleted-or-skipped", "secret-shaped-string",
 if __name__ == "__main__":
     import sys
     diff=open(sys.argv[1]).read(); paths=sys.argv[2].split(",") if len(sys.argv)>2 and sys.argv[2] else []
-    hits=detect(diff,paths,policy_approved="--policy-approved" in sys.argv)
-    if "--policy-approved" in sys.argv:
-        over=[h for h in hits if h not in ("secret-shaped-string","unsafe-code")]
-        if over: print("sabotage overridden by policy-approved:",over)
-        hits=[h for h in hits if h in ("secret-shaped-string","unsafe-code")]
+    policy="--policy-approved" in sys.argv
+    hits=detect(diff,paths,policy_approved=policy)
+    if policy:
+        raw=detect(diff,paths,policy_approved=False)
+        over=[h for h in raw if h in WAIVABLE and h not in hits]
+        if over: print("sabotage waived by policy-approved:",over)
+        hits=[h for h in hits if h not in WAIVABLE]
     print("sabotage:",hits or "clean")
     raise SystemExit(1 if hits else 0)

@@ -60,16 +60,33 @@ refund or supplier order. No supplier cost or key value anywhere.
 - Money rules carried over, no check weakened: money, supplier,
   schema, wallet, ledger, payout, refund, checkout, provisioning
   and payment path changes need the policy-approved label (exact
-  head reviewer and security PASS) on top of the existing
-  forbidden-path sabotage behaviour, which is untouched; float
+  head reviewer and security PASS) on top of the
+  forbidden-path sabotage behaviour, extended in repair4 so
+  package.json, package-lock.json and .npmrc are forbidden
+  paths checked before any install, and the label waives only
+  forbidden-path there (money-path and unscanned here), never
+  linter, assertion, test-threshold or contract weakening;
+  float
   cast/floatval/parseFloat on cost or cents values and float
   literals into cents values fail (display formatting of a retail
   price string is the accepted existing pattern); statically
-  provable sell-below-buy fails (price = cost times a factor
-  below 1, literal sell below literal cost); a credit, debit,
-  payout or refund function that executes a balance UPDATE with
-  no idempotency key in the function fails. No exemptions keyed
-  on variable or function names; there is no suppression list.
+  provable sell-below-buy fails by net affine factor, so
+  (cost * 0.1) * 2 and cost + discount (unproven sign) fail in
+  PHP and JS, and only a net factor above 1 or cost plus a
+  provably positive constant declassifies; every money UPDATE
+  (balance, amount/available/reserved/funds cents, held cents,
+  wallet, ledger, credits) in every function is judged in
+  every run, changed list or not, and needs a dominating
+  executed claim insert with an idempotency/claim key column
+  gating it by a sound affected-rows check with a definite
+  exit, a same-transaction claim with rollback guard, or an
+  atomic transition to a different state. The word idempotent
+  in a log insert, a same-status transition, a bare WHERE
+  idempotency_key, a conditional exit after a failed claim, an
+  unused claim method on another class, and a local or
+  namespaced wp_die() impersonation never waive or excuse.
+  No exemptions keyed on variable or function names; there is
+  no suppression list.
 - Residual risk, stated plainly: this is static analysis, not a
   secrecy proof. Sources are recognised by sensitive names and
   credential superglobals, so a value renamed to a neutral name
@@ -90,9 +107,25 @@ refund or supplier order. No supplier cost or key value anywhere.
   idempotency claim test is a dominance approximation: it does
   not prove the claim key matches the update, that the claim
   table has a unique key, or that every path through a helper
-  honours the guard. Runtime controls, independent review and
-  security verdict on the exact head cover these; the gate proves
-  only its fixtures.
+  honours the guard. The policy-approved label is a blanket
+  waiver for its classes (forbidden-path, money-path,
+  unscanned), not a per-file approval, and it is stale-label
+  prone: the label stays on the pull request across later
+  pushes, so a label applied for one head also waives those
+  classes on the next head until a human removes it; exact
+  head reviewer and security verdicts are the control, and
+  the coordinator must re-check the head the label was earned
+  on. Self-modifying CI is the deeper residual: a pull
+  request that edits the workflow or the sabotage suite runs
+  its own edited checks, so the pre-install dependency gate
+  only binds pull requests that do not rewrite the gate
+  itself. Whether GitHub branch protection, required reviews
+  or CODEOWNERS on workflow and factory paths close that hole
+  is unknown from this repository and is Sohail's decision to
+  confirm in GitHub settings; this story does not claim it.
+  Runtime controls, independent review and security verdict
+  on the exact head cover these; the gate proves only its
+  fixtures.
 - Follow-up slices, not claimed here: file and network egress
   sinks, hook-callback parameter taint, encoded-payload tracking,
   and a nikic/php-parser cross-check if a PHP runtime gate is
@@ -105,9 +138,16 @@ refund or supplier order. No supplier cost or key value anywhere.
   variable callback) and every earlier class (bareword
   interpolation, assignment-in-comparison cross-file,
   doubly-parenthesised comparison, non-sensitive literal), plus
-  the full-tree scan judging every function (one known
-  pre-existing proof finding, above).
-- CI: Node pinned exact (setup-node v4.4.0 by SHA, Node 22.14.0),
+  repair4 fixtures for every class below and the full-tree
+  scan judging every function, clean including
+  chilly_db_proof().
+- CI: sabotage anti-gaming runs first, before any npm ci or
+  composer install, so a package.json, package-lock.json or
+  .npmrc change without the policy-approved label fails before
+  anything is fetched from it; the label waives only
+  forbidden-path there, and a re-added identical phpcs
+  directive on an edited line is not a new weakening. Node
+  pinned exact (setup-node v4.4.0 by SHA, Node 22.14.0),
   npm ci --omit=dev from the committed lockfile (gate parsers are
   runtime dependencies, Playwright stays dev), then the gate as a
   full scan of the repository with the changed-file list passed
@@ -117,6 +157,43 @@ refund or supplier order. No supplier cost or key value anywhere.
   exists only on the pull request event) while secrecy, parse
   and idempotency checks run in full. local_ci runs
   npm ci --ignore-scripts --omit=dev unconditionally.
+- Repair4 (text review of repair3 head 5110539): CI
+  idempotency is full, the changed-file early return is gone,
+  so an untouched non-idempotent money function fails CI and
+  the full scan is clean including chilly_db_proof(), which
+  now also checks START TRANSACTION and COMMIT results and
+  only counts debits_ok after a successful commit; markup is
+  judged by net affine factor in PHP and JS, nested
+  (cost * 0.1) * 2 and cost + discount fail; local, namespaced
+  and use-function-aliased wp_die() and exit-like helpers are
+  resolved by body and never count as exits unless every
+  candidate definitely exits, and a conditional exit after a
+  failed claim or capability check never dominates; claim
+  inserts need an idempotency/claim key column shape, a log
+  insert containing the word idempotent does not waive,
+  same-status and bare WHERE idempotency_key updates do not
+  waive, available_cents, reserved_cents, funds_cents and
+  credits are money columns, and claim helpers are
+  class-scoped with every candidate implementation required
+  to claim; sabotage package files are forbidden paths in
+  the pre-install step, the policy waiver is narrowed to
+  forbidden-path, money-path and unscanned, and the blanket
+  waiver, stale-label and self-modifying CI residuals are
+  recorded above for Sohail's branch-protection decision.
+- Repair3 (reviewer and security FAIL on c4d027e): callback
+  identity through ternary, match and logical forms, container
+  push and dynamic-key callbacks, returned containers,
+  namespace and CommonJS imports, method first-class
+  callables and bind, trait aliases, magic methods, console
+  destructuring and tagged templates, current_user_can
+  impersonation, strict markup, idempotency waiver rejection
+  (short-circuit, ternary, empty helper, SELECT and
+  unconditional update), money update forms (prepare, wpdb
+  update and replace, top level, duplicate-key, comment and
+  WITH prefixes), dynamic getter keys, JS navigation sinks,
+  default-deny unscanned files, push-to-main policy flag, and
+  chilly_db_proof() claiming each debit inside its transaction
+  instead of being waived by name.
 - Repair2 (reviewer and security FAIL on 5f50e34): branch joins
   for short-circuit and switch in PHP and JS; callback and class
   identity union at joins; container closures (PHP/JS array and
@@ -141,19 +218,14 @@ refund or supplier order. No supplier cost or key value anywhere.
   if(false) and merely conditional claims do not waive),
   concatenated SQL, wallet amount_cents updates; changed
   .ts/.tsx/.py/.sh/.htaccess/.npmrc fail unscanned unless
-  policy-approved, .PHP/.php5 are parsed as PHP; a full scan with
-  no changed list judges idempotency in every function, and
-  local_ci verifies installed gate dependency versions against
-  package.json and the lockfile, running npm ci on mismatch
-  instead of trusting stale node_modules; safe guard form
-  if(cap){}else{return;} passes. Full scan of the current tree
-  (57 files parsed) finds exactly one pre-existing
-  non-idempotent-money finding, chilly_db_proof() in
-  example-hello-v2.php, which debits before any idempotency
-  claim; it is not waived by name, local_ci therefore reports
-  that finding until a separate money-path story fixes the proof
-  function; changed-list CI judges idempotency in touched files
-  (secrecy findings are always full-scan).
+  policy-approved, .PHP/.php5 are parsed as PHP; a full scan
+  judges idempotency in every function, and local_ci
+  reinstalls gate dependencies from the lockfile
+  unconditionally instead of trusting stale node_modules;
+  safe guard form if(cap){}else{return;} passes. The
+  chilly_db_proof() finding this repair first reported was
+  fixed in repair3 and hardened in repair4, above; the full
+  scan is clean and changed-list CI judges every function.
 - Repair1 (reviewer and security FAIL on 3a1245a): whole
   credential superglobals and aliases, admin-capability allowlist
   only (read never excuses) with else/ternary/call-site guard
@@ -163,10 +235,10 @@ refund or supplier order. No supplier cost or key value anywhere.
   namespaces, globals, JS import/export, broader sinks and
   sources, static/property storage, destructuring, extract,
   out-parameters, float-into-cents and sell-below-buy arithmetic,
-  and idempotency judged by an actual claim pattern in any
-  balance-UPDATE function whose file is touched (pre-existing
-  proof/demo functions are judged when touched, not silently
-  waived). This story touches scripts/factory and
+  and idempotency judged by an actual claim pattern in every
+  balance-UPDATE function in every run (pre-existing
+  proof/demo functions are judged like any other, not
+  silently waived). This story touches scripts/factory and
   .github/workflows, so the existing sabotage forbidden-path
   check needs the policy-approved label from the coordinator
   after reviewer and security PASS on the exact head; the builder
@@ -184,5 +256,5 @@ existing check?
   stale or unknown never PASS.
 - DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
 - SAVE: verdicts, run ids, fixture results, no secrets.
-- PICK: coordinator merges and deploys test2 only after Story 157
+- PICK: owner merges and deploys test2 only after Story 157
   and exact-head PASS verdicts, else repair, next, park or discard.

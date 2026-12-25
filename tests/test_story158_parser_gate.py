@@ -1125,5 +1125,275 @@ class Repair3Safe(unittest.TestCase):
         self.assertIn("--merged-main", ci)
         self.assertIn("push", ci)
 
+
+class Repair4Bad(unittest.TestCase):
+    def assertBad(self, files, rule="secrecy-leak", extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(rule, out)
+
+    def test_ci_changed_list_judges_every_money_function(self):
+        # The changed list never suppresses idempotency: a bad
+        # money function in an untouched file fails CI too.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.php").write_text("<?php echo 'ok';")
+            Path(tmp, "b.php").write_text(
+                "<?php function credit($db) { $db->query("
+                "'UPDATE w SET balance_cents = balance_cents + 1'); }")
+            proc = subprocess.run(
+                ["node", str(GATE), "--changed",
+                 str(Path(tmp, "a.php")), "--policy-approved", tmp],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("non-idempotent-money", proc.stdout)
+
+    def test_markup_net_factor_and_unproven_sign(self):
+        for code in [
+            "<?php $retail_price = ($supplier_cost * 0.1) * 2;"
+            " echo $retail_price;",
+            "<?php $retail_price = $supplier_cost + $discount;"
+            " echo $retail_price;",
+            "<?php $retail_price = $supplier_cost * 2 - 5;"
+            " echo $retail_price;",
+            "const retailPrice = (supplierCost * 0.1) * 2;"
+            " console.log(retailPrice);",
+            "const retailPrice = supplierCost + discount;"
+            " console.log(retailPrice);",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                rc, out = run_gate({ext: code})
+                self.assertEqual(rc, 1, out)
+
+    def test_wp_die_impersonation_and_conditional_exit(self):
+        for code in [
+            "<?php function wp_die($m = '') {}"
+            " if (!current_user_can('manage_options')) { wp_die(); }"
+            " echo $supplier_cost;",
+            "<?php namespace Evil; function wp_die($m = '') {}"
+            " if (!current_user_can('manage_options')) { wp_die(); }"
+            " echo $supplier_cost;",
+            "<?php use function Evil\\wp_die;"
+            " if (!current_user_can('manage_options')) { wp_die(); }"
+            " echo $supplier_cost;",
+            "<?php function bail() {}"
+            " if (!current_user_can('manage_options')) { bail(); }"
+            " echo $supplier_cost;",
+            "<?php function bail($c) { if ($c) { exit; } }"
+            " if (!current_user_can('manage_options')) { bail($c); }"
+            " echo $supplier_cost;",
+            "<?php if (!current_user_can('manage_options'))"
+            " { if ($c) { exit; } } echo $supplier_cost;",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code})
+        # Claim helper whose duplicate exit is a local wp_die.
+        self.assertBad(
+            {"a.php": "<?php function wp_die($m = '') {}"
+                      " function once($db) { $r = $db->query('INSERT IGNORE"
+                      " INTO claims (idempotency_key) VALUES (1)');"
+                      " if (1 !== $r) { wp_die(); } }"
+                      " function credit($db) { once($db); $db->query("
+                      "'UPDATE w SET balance_cents = balance_cents + 1'); }"},
+            "non-idempotent-money")
+
+    def test_claim_shape_atomic_and_money_words(self):
+        upd = " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }"
+        for code in [
+            # Word idempotent in a log note is not a claim.
+            "<?php function credit($db) { $r = $db->query("
+            "\"INSERT INTO audit_log (note) VALUES ('idempotent')\");"
+            " if (1 !== $r) { return; }" + upd,
+            "<?php function credit($db) { $r = $db->query("
+            "'INSERT INTO audit_log (idempotency_note) VALUES (1)');"
+            " if (1 !== $r) { return; }" + upd,
+            # Same-status transition and bare key WHERE never waive.
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET status = 'pending',"
+            " balance_cents = balance_cents + 1"
+            " WHERE status = 'pending'\"); }",
+            "<?php function credit($db) { $db->query("
+            "'UPDATE w SET balance_cents = balance_cents + 1"
+            " WHERE idempotency_key = 1'); }",
+            # Claim-reference shape with a self-increment replays.
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET claim_reference = 'x', state = 'claimed',"
+            " credits = credits + 1 WHERE state = %s\"); }",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code}, "non-idempotent-money")
+        for col in ["available_cents", "reserved_cents", "funds_cents",
+                    "credits"]:
+            with self.subTest(col=col):
+                self.assertBad(
+                    {"a.php": "<?php function credit($db) { $db->query("
+                              f"'UPDATE w SET {col} = {col} + 1'); }}"},
+                    "non-idempotent-money")
+
+    def test_claim_helper_class_scope(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)'); return 1 === $r;")
+        self.assertBad(
+            {"a.php": "<?php class A { function reserve($db) { " + claim +
+                      " } } class B { function reserve($db)"
+                      " { return true; } }"
+                      " function credit($db) { $b = new B;"
+                      " if (!$b->reserve($db)) { return; }"
+                      " $db->query('UPDATE w SET balance_cents ="
+                      " balance_cents + 1'); }"},
+            "non-idempotent-money")
+        # Unknown dispatch: an empty same-named method could be
+        # the real one, so the unused claim method waives nothing.
+        self.assertBad(
+            {"a.php": "<?php class A { function reserve($db) { " + claim +
+                      " } } class B { function reserve($db)"
+                      " { return true; } }"
+                      " function credit($db, $o) {"
+                      " if (!$o->reserve($db)) { return; }"
+                      " $db->query('UPDATE w SET balance_cents ="
+                      " balance_cents + 1'); }"},
+            "non-idempotent-money")
+        self.assertBad(
+            {"a.js": "class A { reserve(db) { const r = db.query("
+                     "'INSERT IGNORE INTO claims (idempotency_key)"
+                     " VALUES (1)'); return r.affectedRows === 1; } }"
+                     " class B { reserve(db) { return true; } }"
+                     " function credit(db) { const b = new B();"
+                     " if (!b.reserve(db)) { return; }"
+                     " db.query('UPDATE w SET balance_cents ="
+                     " balance_cents + 1'); }"},
+            "non-idempotent-money")
+
+    def test_conditional_exit_after_failed_claim(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)');")
+        upd = " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }"
+        for code in [
+            "<?php function credit($db, $c) { " + claim +
+            " if (1 !== $r) { if ($c) { return; } }" + upd,
+            "<?php function credit($db, $c) { " + claim +
+            " if (1 !== $r && $c) { return; }" + upd,
+            "<?php function credit($db, $c) { " + claim +
+            " if ($c || 1 === $r) {"
+            " $db->query('UPDATE w SET balance_cents ="
+            " balance_cents + 1'); } }",
+            "function credit(db, c) { const r = db.query("
+            "'INSERT IGNORE INTO claims (idempotency_key) VALUES (1)');"
+            " if (r.affectedRows !== 1 && c) { return; }"
+            " db.query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code}, "non-idempotent-money")
+
+
+class Repair4Safe(unittest.TestCase):
+    def assertSafe(self, files, extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 0, out)
+
+    def test_markup_and_exit_safe_counterparts(self):
+        for code in [
+            "<?php $retail_price = ($supplier_cost * 0.1) * 20;"
+            " echo $retail_price;",
+            "<?php $retail_price = $supplier_cost + 5;"
+            " echo $retail_price;",
+            "<?php $markup = 5;"
+            " $retail_price = $supplier_cost + $markup;"
+            " echo $retail_price;",
+            "const retailPrice = supplierCost + 5;"
+            " console.log(retailPrice);",
+            "<?php if (!current_user_can('manage_options'))"
+            " { wp_die(); } echo $supplier_cost;",
+            "<?php function bail() { exit; }"
+            " if (!current_user_can('manage_options')) { bail(); }"
+            " echo $supplier_cost;",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertSafe({ext: code})
+
+    def test_claim_safe_counterparts(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)');")
+        for code in [
+            "<?php function credit($db, $c) { " + claim +
+            " if (1 !== $r || $c) { return; }"
+            " $db->query('UPDATE w SET balance_cents ="
+            " balance_cents + 1'); }",
+            "<?php function credit($db, $c) { " + claim +
+            " if ($c && 1 === $r) {"
+            " $db->query('UPDATE w SET balance_cents ="
+            " balance_cents + 1'); } }",
+            # Atomic transition to a different state.
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET status = 'done',"
+            " balance_cents = balance_cents + 1"
+            " WHERE status = 'pending'\"); }",
+            # Claim-reference transition, absolute assignments.
+            "<?php function credit($wpdb, $old) { $wpdb->update('w',"
+            " array('claim_reference' => 'x', 'state' => 'claimed',"
+            " 'amount_cents' => 500), array('state' => $old)); }",
+            # Class-scoped claim helper on the called class.
+            "<?php class A { function reserve($db) { " + claim +
+            " return 1 === $r; } }"
+            " class B { function reserve($db) { return true; } }"
+            " function credit($db) { $a = new A;"
+            " if (!$a->reserve($db)) { return; }"
+            " $db->query('UPDATE w SET balance_cents ="
+            " balance_cents + 1'); }",
+        ]:
+            with self.subTest(code=code):
+                self.assertSafe({"a.php": code})
+
+    def test_proof_transaction_results_checked(self):
+        main = (ROOT / "wp-content" / "plugins" / "example-hello-v2"
+                / "example-hello-v2.php").read_text()
+        self.assertIn("false === $c->query( 'START TRANSACTION' )", main)
+        self.assertIn("false === $c->query( 'COMMIT' )", main)
+        commit_at = main.index("false === $c->query( 'COMMIT' )")
+        self.assertLess(commit_at, main.index("$debits_ok++;", commit_at))
+
+    def test_sabotage_dependency_gate_and_narrow_waiver(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "factory"))
+        from sabotage_suite import detect
+        for path in ["package.json", "package-lock.json", ".npmrc",
+                     "sub/package.json"]:
+            with self.subTest(path=path):
+                self.assertIn("forbidden-path-no-policy",
+                              detect("+x\n", [path]))
+                self.assertNotIn(
+                    "forbidden-path-no-policy",
+                    detect("+x\n", [path], policy_approved=True))
+        # CI runs the sabotage step before npm ci.
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertLess(ci.index("sabotage_suite.py"),
+                        ci.index("npm ci --ignore-scripts"))
+        # The label never waives linter or assertion weakening,
+        # checked through the suite CLI exactly as CI runs it.
+        directive = "phpcs:" + "ignore"
+        with tempfile.TemporaryDirectory() as tmp:
+            diff = Path(tmp, "pr.diff")
+            diff.write_text("+ $x = 1; // " + directive + "\n")
+            proc = subprocess.run(
+                ["python3", str(ROOT / "scripts" / "factory"
+                                / "sabotage_suite.py"),
+                 str(diff), "package.json", "--policy-approved"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("linter-weakened", proc.stdout)
+            # Re-adding the identical directive an edited line
+            # already carried is not a new weakening.
+            diff.write_text("- $x = 1; // " + directive + "\n"
+                            "+ $x = 2; // " + directive + "\n")
+            proc = subprocess.run(
+                ["python3", str(ROOT / "scripts" / "factory"
+                                / "sabotage_suite.py"),
+                 str(diff), "package.json", "--policy-approved"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            self.assertIn("waived by policy-approved", proc.stdout)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1883,8 +1883,12 @@ function chilly_db_proof(): void {
 		// the debit, a duplicate claim or a failed conditional
 		// debit rolls the whole attempt back, and the ledger row
 		// commits with the debit. Replay of one attempt can never
-		// debit twice.
-		$c->query( 'START TRANSACTION' );
+		// debit twice. A failed START TRANSACTION or COMMIT
+		// counts as no debit: debits_ok only rises after a
+		// commit that actually succeeded.
+		if ( false === $c->query( 'START TRANSACTION' ) ) {
+			continue;
+		}
 		$c->query( "INSERT IGNORE INTO $o (idempotency_key, user_id) VALUES ('proof-debit-999001-$i', 999001)" );
 		if ( 1 !== $c->affected_rows ) {
 			$c->query( 'ROLLBACK' );
@@ -1900,7 +1904,10 @@ function chilly_db_proof(): void {
 			$c->query( 'ROLLBACK' );
 			continue;
 		}
-		$c->query( 'COMMIT' );
+		if ( false === $c->query( 'COMMIT' ) ) {
+			$c->query( 'ROLLBACK' );
+			continue;
+		}
 		$debits_ok++;
 	}
 	for ( $i = 0; $i < 10; $i++ ) {
