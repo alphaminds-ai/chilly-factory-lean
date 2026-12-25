@@ -33,13 +33,21 @@ const roots = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--changed") {
     const v = args[++i];
-    if (!v || !v.split(",").filter(Boolean).length)
-      changedMalformed = "--changed given but empty";
-    else changed = new Set(v.split(",").filter(Boolean));
+    const parts = v ? v.split(",") : [];
+    if (!parts.length || parts.some((x) => !x || x !== x.trim() ||
+        x.includes('"') || x.includes("\n")))
+      changedMalformed = "--changed empty, quoted or malformed entry";
+    else changed = new Set(parts);
   } else if (args[i] === "--changed-file") {
     const f = args[++i];
     if (!f || !existsSync(f)) changedMalformed = "--changed-file missing";
-    else changed = new Set(readFileSync(f, "utf8").split("\0").filter(Boolean));
+    else {
+      const parts = readFileSync(f, "utf8").split("\0").filter(Boolean);
+      if (!parts.length || parts.some((x) =>
+          x.startsWith('"') && x.endsWith('"') && x.length > 1))
+        changedMalformed = "--changed-file empty or quoted entry";
+      else changed = new Set(parts);
+    }
   } else if (args[i] !== "--policy-approved") roots.push(args[i]);
 }
 if (!roots.length) roots.push(".");
@@ -120,9 +128,9 @@ for (const file of files) {
 if (changed) {
   const scanned = new Set(files.map((f) => f.replace(/^\.\//, "")));
   for (const f of changed) {
-    const ext = extname(f);
+    const ext = extname(f.replace(/["']+$/, ""));
     if ([...PHP_EXT, ...JS_EXT, ".html", ".htm"].includes(ext) &&
-        !scanned.has(f.replace(/^\.\//, "")))
+        existsSync(f) && !scanned.has(f.replace(/^\.\//, "")))
       report(f, 1, "unscanned-executable",
         "changed executable file was not scanned (vendor/node_modules/html or outside scan roots)");
   }
@@ -334,7 +342,7 @@ function phpVarTaint(ctx, name) {
   if (ctx.env.has(name)) return ctx.env.get(name);
   if (globalEnv.has(name)) return globalEnv.get(name);
   if (isSensitiveName(name)) return SRC;
-  if (ctx.extracted) return ctx.extracted;
+  if (ctx.env.has("\0extracted")) return ctx.env.get("\0extracted");
   return new Set();
 }
 function resolvePhpCallback(ctx, n) {
@@ -664,7 +672,14 @@ function phpCall(ctx, n) {
         const k = item.key?.kind === "string" ? item.key.value : null;
         if (k) ctx.env.set(k, phpEval(ctx, item.value));
       }
-    else ctx.extracted = argTaints[0] || new Set();
+    else {
+      if (args[0]?.kind === "variable" && typeof args[0].name === "string")
+        for (const [k, v] of ctx.keyEnv)
+          if (k.startsWith(args[0].name + "\0"))
+            ctx.env.set(k.slice(args[0].name.length + 1), v);
+      ctx.env.set("\0extracted",
+        union(ctx.env.get("\0extracted"), argTaints[0] || []));
+    }
     return new Set();
   }
   if (PHP_SINK_FUNCS.has(short) || /(^|_)(log|debug|trace)(_|$)/.test(short) ||
@@ -1159,26 +1174,29 @@ function jsStmt(ctx, n) {
 // ---------- money rules ----------
 function rhsHasFloatOp(n) {
   let found = false;
-  const visit = (x) => {
+  const visit = (x, intWrapped = false) => {
     if (!x || typeof x !== "object" || found) return;
-    if (x.kind === "cast" && (x.type === "float" || x.type === "double")) found = true;
-    if (x.kind === "call" && ["floatval", "doubleval"].includes(
+    if (x.kind === "cast" && (x.type === "int" || x.type === "integer")) {
+      visit(x.expr, true); return; // (int) round((float) $price * 100)
+    }
+    if (!intWrapped && x.kind === "cast" &&
+        (x.type === "float" || x.type === "double")) found = true;
+    if (!intWrapped && x.kind === "call" &&
+        ["floatval", "doubleval", "round", "floor", "ceil"].includes(
         (x.what?.name || "").toLowerCase())) found = true;
-    if (x.kind === "call" && (x.what?.name || "").toLowerCase() === "round")
-      return; // (int) round((float) $price * 100) exact conversion
     if (x.type === "CallExpression" && ["parseFloat", "Number"].includes(x.callee?.name))
       found = true;
     if ((x.kind === "bin" || x.type === "BinaryExpression")) {
       const op = x.type === "BinaryExpression" ? x.operator : x.type;
       const lit = (y) => y?.kind === "number" ? Number(y.value)
         : y?.type === "Literal" && typeof y.value === "number" ? y.value : null;
-      if (op === "/") found = true;
-      if (op === "*" && [lit(x.left), lit(x.right)].some(
+      if (!intWrapped && op === "/") found = true;
+      if (!intWrapped && op === "*" && [lit(x.left), lit(x.right)].some(
           (v) => v !== null && !Number.isInteger(v))) found = true;
     }
     for (const v of Object.values(x)) {
-      if (Array.isArray(v)) v.forEach(visit);
-      else if (v && typeof v === "object") visit(v);
+      if (Array.isArray(v)) v.forEach((c) => visit(c, intWrapped));
+      else if (v && typeof v === "object") visit(v, intWrapped);
     }
   };
   visit(n);
@@ -1246,8 +1264,11 @@ function moneyArrayCheck(ctx, n, lang) {
     if (key && num !== null) entries[norm(key)] = num;
   }
   const cost = entries.suppliercost ?? entries.costprice ?? entries.wholesale ??
-    entries.purchasecost ?? entries.unitcost ?? entries.vendorcost;
-  const sell = entries.retailprice ?? entries.sellprice ?? entries.price;
+    entries.purchasecost ?? entries.unitcost ?? entries.vendorcost ??
+    entries.costcents ?? entries.providerprice ?? entries.cost;
+  const sell = entries.retailprice ?? entries.sellprice ?? entries.price ??
+    entries.pricecents ?? entries.retailcents ?? entries.sellcents ??
+    entries.retail;
   if (cost !== undefined && sell !== undefined && sell < cost)
     report(ctx.file, line(n), "sell-below-buy",
       `literal sell price ${sell} is below literal supplier cost ${cost}`);

@@ -386,6 +386,9 @@ class Repair1Bad(unittest.TestCase):
         for code, rule in [
             ("<?php $amount_cents = $x * 1.5;", "float-money"),
             ("<?php $amount_cents = round($x) / 2;", "float-money"),
+            ("<?php $amount_cents = round($x * 100);", "float-money"),
+            ("<?php $p = array('cost_cents' => 500,"
+             " 'price_cents' => 400);", "sell-below-buy"),
             ("<?php $amount_cents = floatval($x);", "float-money"),
             ("<?php $amount_cents = (float) $x;", "float-money"),
             ("<?php $retail_price = $supplier_cost / 2;", "sell-below-buy"),
@@ -420,6 +423,14 @@ class Repair1Bad(unittest.TestCase):
         # Changed executable under vendor/ is unscanned and fails.
         self.assertBad({"vendor/leak.php": "<?php echo $supplier_cost;"},
                        "unscanned-executable")
+        # Neutral-key extract still carries the value.
+        self.assertBad({"a.php": "<?php $a = array('held' => $supplier_cost);"
+                                 " extract($a); echo $held;"})
+        # Quoted changed entry fails closed, never suppresses.
+        proc = sp.run(["node", str(GATE), "--changed", '"a,b.php"',
+                       "wp-content"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("changed-malformed", proc.stdout)
         # Root-level leak file is scanned.
         self.assertBad({"leak.php": "<?php echo $supplier_cost;"})
         self.assertBad({"leak.inc": "<?php echo $supplier_cost;"})
