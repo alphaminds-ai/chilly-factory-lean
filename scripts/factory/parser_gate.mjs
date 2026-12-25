@@ -17,16 +17,27 @@
 // encoded payloads are blind spots for review/security/runtime.
 //
 // Usage: node scripts/factory/parser_gate.mjs [--policy-approved]
-//          [--changed a.php,b.js | --changed-file list.z] [paths...]
+//          [--skip-money-path] [--changed a.php,b.js |
+//          --changed-file list.z] [paths...]
+// --skip-money-path / --merged-main are for push-to-main CI
+// only: the merged head already passed the policy checks on its
+// pull request (the policy-approved label exists only on the PR
+// event), so the policy-dependent rules (money-path, and for
+// --merged-main also unscanned-executable) are skipped; secrecy,
+// parse and idempotency checks run in full.
 // Paths default to the repository root (vendor/node_modules/.git
 // excluded from scanning; a changed executable file there fails).
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, extname } from "node:path";
 import * as acorn from "acorn";
+import jsx from "acorn-jsx";
 import PhpParser from "php-parser";
 
 const args = process.argv.slice(2);
 const policyApproved = args.includes("--policy-approved");
+const skipMoneyPath = args.includes("--skip-money-path") ||
+  args.includes("--merged-main");
+const mergedMain = args.includes("--merged-main");
 let changed = null;
 let changedMalformed = null;
 const roots = [];
@@ -48,7 +59,9 @@ for (let i = 0; i < args.length; i++) {
         changedMalformed = "--changed-file empty or quoted entry";
       else changed = new Set(parts);
     }
-  } else if (args[i] !== "--policy-approved") roots.push(args[i]);
+  } else if (args[i] !== "--policy-approved" &&
+             args[i] !== "--skip-money-path" &&
+             args[i] !== "--merged-main") roots.push(args[i]);
 }
 if (!roots.length) roots.push(".");
 
@@ -82,6 +95,19 @@ const isSensitiveName = (s) => {
     : k === "token" ? n === "token" || n.endsWith("token")
     : n.includes(k));
 };
+// Supplier-cost-derived values carry a second label so markup
+// declassification can tell cost*2 (retail) from api_key*2 (leak).
+const isCostName = (s) => {
+  if (!s) return false;
+  const n = norm(s);
+  return ["suppliercost", "costprice", "wholesale", "buyprice",
+    "purchaseprice", "purchasecost", "unitcost", "vendorcost",
+    "costcents", "providerprice", "vendorprice", "supplierprice"]
+    .some((k) => n.includes(k)) || n === "cost" || n.endsWith("cost") ||
+    n.endsWith("costcents");
+};
+const taintForName = (s) => !isSensitiveName(s) ? new Set()
+  : isCostName(s) ? new Set(["src", "cost"]) : SRC;
 const MONEY_PATH =
   /(wallet|ledger|payout|refund|checkout|provision|supplier|schema|migration|payment|balance|billing|money|credit|debit|price|cost|margin|topup|top_up|funds)/i;
 const ADMIN_CAPS = new Set([
@@ -95,20 +121,29 @@ const union = (...sets) => new Set(sets.flatMap((s) => [...(s || [])]));
 const line = (node) => node?.loc?.start?.line || 1;
 
 // ---------- collect + parse ----------
-const PHP_EXT = [".php", ".php5", ".php7", ".phps", ".inc", ".phtml"];
+const PHP_EXT = [".php", ".php4", ".php5", ".php7", ".php8", ".phps",
+  ".inc", ".phtml", ".pht"];
 const JS_EXT = [".js", ".mjs", ".cjs", ".jsx"];
-function collect(path, out) {
+function collect(path, out, isRoot = false) {
   let st;
-  try { st = statSync(path); } catch { return; }
+  try { st = statSync(path); } catch {
+    if (isRoot)
+      report(path, 1, "scan-root-missing",
+        "scan root does not exist; failing closed, never PASS");
+    return;
+  }
   if (st.isDirectory()) {
     for (const e of readdirSync(path).sort()) {
       if (["node_modules", "vendor", ".git"].includes(e)) continue;
-      collect(join(path, e), out);
+      collect(join(path, e), out, false);
     }
   } else if ([...PHP_EXT, ...JS_EXT].includes(extname(path).toLowerCase())) out.push(path);
 }
 const files = [];
-for (const r of roots) collect(r, files);
+for (const r of roots) collect(r, files, true);
+if (!files.length)
+  report("(gate)", 1, "zero-file-scan",
+    "scan found zero parseable PHP/JS files; failing closed, never PASS");
 const phpEngine = new PhpParser.Engine({
   parser: { php7: true, debug: false, extractDoc: false },
   ast: { withPositions: true },
@@ -120,32 +155,51 @@ for (const file of files) {
     if (PHP_EXT.includes(extname(file).toLowerCase()))
       parsed.push({ file, lang: "php", ast: phpEngine.parseCode(code, file) });
     else
-      parsed.push({ file, lang: "js", ast: acorn.parse(code,
+      parsed.push({ file, lang: "js", ast: acorn.Parser.extend(jsx()).parse(code,
         { ecmaVersion: "latest", sourceType: "module", locations: true }) });
   } catch (e) {
     report(file, e.lineNumber || e.loc?.line, "parse-failure",
       `file does not parse, gate fails closed: ${String(e.message).split("\n")[0]}`);
   }
 }
-// Changed executable files that were not scanned fail closed.
+// Changed files default-deny: anything this gate cannot parse
+// fails closed unless it is a known safe doc/asset or the change
+// is policy-approved (reviewer + security inspected it). Parsed
+// PHP/JS files that were not scanned (vendor/node_modules or
+// outside the roots) also fail.
+const SAFE_CHANGED_EXT = new Set([".md", ".markdown", ".rst", ".txt",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".bmp",
+  ".pdf", ".csv", ".css", ".woff", ".woff2", ".ttf", ".otf", ".eot",
+  ".mp3", ".mp4", ".webm", ".mov"]);
+const SAFE_CHANGED_BASE = new Set(["license", "licence", "readme",
+  "notice", "authors", "changelog", "copying"]);
 if (changed) {
   const scanned = new Set(files.map((f) => f.replace(/^\.\//, "")));
   for (const f of changed) {
+    if (!existsSync(f)) continue; // deleted file: nothing to scan
     const ext = extname(f.replace(/["']+$/, "")).toLowerCase();
     const base = f.split("/").pop().toLowerCase();
-    // Executable/config files this gate cannot parse fail closed
-    // unless policy-approved (reviewer + security inspected them):
-    // TypeScript, Python, shell, server and npm config.
-    const unscannable = [".ts", ".tsx", ".mts", ".cts", ".py", ".sh",
-      ".bash", ".zsh", ".html", ".htm"].includes(ext) ||
-      [".htaccess", ".npmrc", ".env"].includes(base);
-    if (existsSync(f) && unscannable && !policyApproved)
+    if ([...PHP_EXT, ...JS_EXT].includes(ext)) {
+      if (!scanned.has(f.replace(/^\.\//, "")))
+        report(f, 1, "unscanned-executable",
+          "changed executable file was not scanned (vendor/node_modules or outside scan roots)");
+      continue;
+    }
+    let safe = SAFE_CHANGED_EXT.has(ext) && base !== "requirements.txt";
+    if (!ext) {
+      // No-extension files are safe only as named docs with no
+      // executable bit and no shebang; Dockerfile/Makefile and
+      // friends are executable/config and fail closed.
+      let executable = false;
+      try {
+        executable = (statSync(f).mode & 0o111) !== 0 ||
+          readFileSync(f, "utf8").startsWith("#!");
+      } catch { executable = true; }
+      safe = SAFE_CHANGED_BASE.has(base) && !executable;
+    }
+    if (!safe && !policyApproved && !mergedMain)
       report(f, 1, "unscanned-executable",
-        "changed executable/config file this gate cannot parse (TypeScript/Python/shell/server/npm config); needs policy-approved inspection");
-    else if ([...PHP_EXT, ...JS_EXT].includes(ext) &&
-        existsSync(f) && !scanned.has(f.replace(/^\.\//, "")))
-      report(f, 1, "unscanned-executable",
-        "changed executable file was not scanned (vendor/node_modules or outside scan roots)");
+        "changed executable/config file this gate cannot parse (default-deny; only known safe docs/assets are allowlisted); needs policy-approved inspection");
   }
 }
 
@@ -171,7 +225,8 @@ function registerFunction(key, fn) {
   if (!summaries.has(key))
     summaries.set(key, { returns: new Set(), sinkParams: new Set(),
       sinkLabels: new Set(), sinkSource: false, sinkAt: null,
-      outParams: new Map(), returnCb: new Set() });
+      outParams: new Map(), returnCb: new Set(),
+      returnKeyCb: new Map() });
   return key;
 }
 function walkPhp(node, fn) {
@@ -190,41 +245,92 @@ function walkJs(node, fn) {
     else if (v && typeof v === "object" && v.type) walkJs(v, fn);
   }
 }
+const phpConstStrings = new Map(); // CONST name -> string value
+const jsConstStrings = new Map(); // name -> Set of literal strings
+const traitAdaptations = [];
 for (const { file, lang, ast } of parsed) {
   if (lang === "php") {
-    let ns = "";
-    walkPhp(ast, (n) => {
-      if (n.kind === "namespace" && n.name) ns = n.name.toLowerCase() + "\\";
+    const visit = (n, ns) => {
+      if (!n || typeof n !== "object" || !n.kind) return;
+      if (n.kind === "namespace") {
+        const inner = n.name ? n.name.toLowerCase() + "\\" : "";
+        (n.children || []).forEach((c) => visit(c, inner));
+        return;
+      }
+      if (n.kind === "const" || n.kind === "constantstatement")
+        for (const item of n.items || n.constants || []) {
+          const nm = item.name?.name || item.name;
+          const val = item.value?.kind === "string" ? item.value.value : null;
+          if (nm && val !== null) phpConstStrings.set(nm, val);
+        }
       if (n.kind === "function" && n.name?.name) {
         const fn = { params: n.arguments.map((a) => a.name?.name),
-          byref: n.arguments.map((a) => !!a.byref), body: n.body, file, lang, node: n };
+          byref: n.arguments.map((a) => !!a.byref), body: n.body, file,
+          lang, node: n, namespace: ns.replace(/\\$/, "") };
         registerFunction("php:" + ns + n.name.name.toLowerCase(), fn);
-        registerFunction("php:" + n.name.name.toLowerCase(), fn);
+        if (ns) registerFunction("php:" + n.name.name.toLowerCase(), fn);
       }
       if ((n.kind === "class" || n.kind === "trait" || n.kind === "interface") &&
-          Array.isArray(n.body))
-        for (const m of n.body)
+          Array.isArray(n.body)) {
+        for (const m of n.body) {
           if (m.kind === "method" && m.name?.name) {
             const fn = { params: m.arguments.map((a) => a.name?.name),
-              byref: m.arguments.map((a) => !!a.byref), body: m.body, file, lang, node: m };
+              byref: m.arguments.map((a) => !!a.byref), body: m.body, file,
+              lang, node: m, namespace: ns.replace(/\\$/, "") };
             if (n.name?.name)
               registerFunction(`php:${n.name.name.toLowerCase()}::${m.name.name.toLowerCase()}`, fn);
             registerFunction("phpmethod:" + m.name.name.toLowerCase(), fn);
           }
-    });
+          if (m.kind === "traituse" && n.name?.name)
+            for (const ad of m.adaptations || [])
+              if (ad.kind === "traitalias" && ad.method && ad.as?.name)
+                traitAdaptations.push({ cls: n.name.name.toLowerCase(),
+                  method: String(ad.method).toLowerCase(),
+                  alias: ad.as.name.toLowerCase(),
+                  trait: (ad.trait?.name || m.traits?.[0]?.name || "")
+                    .split("\\").pop().toLowerCase() });
+        }
+      }
+      for (const v of Object.values(n)) {
+        if (Array.isArray(v)) v.forEach((c) => visit(c, ns));
+        else if (v && typeof v === "object" && v.kind) visit(v, ns);
+      }
+    };
+    visit(ast, "");
   } else {
     walkJs(ast, (n) => {
+      if (n.type === "VariableDeclarator" && n.id?.type === "Identifier" &&
+          n.init) {
+        const v = n.init.type === "Literal" &&
+          typeof n.init.value === "string" ? n.init.value : null;
+        if (v !== null)
+          jsConstStrings.set(n.id.name,
+            union(jsConstStrings.get(n.id.name) || [], [v]));
+      }
       if (n.type === "FunctionDeclaration" && n.id)
         registerFunction("js:" + n.id.name,
           { params: n.params.map((p) => p.name), body: n.body, file, lang, node: n });
       if (n.type === "MethodDefinition" && (n.key?.name || n.key?.value))
         registerFunction("jsmethod:" + (n.key.name || n.key.value),
           { params: n.value.params.map((p) => p.name), body: n.value.body, file, lang, node: n.value });
-      if (n.type === "Property" && n.value?.type === "FunctionExpression" &&
+      if (n.type === "Property" && (n.value?.type === "FunctionExpression" ||
+          n.value?.type === "ArrowFunctionExpression") &&
           (n.key?.name || n.key?.value))
         registerFunction("jsmethod:" + (n.key.name || n.key.value),
           { params: n.value.params.map((p) => p.name), body: n.value.body, file, lang, node: n.value });
     });
+  }
+}
+// Trait method aliases: use T { run as run2; } makes run2 the same
+// body as T::run; register it under the alias name too.
+for (const { cls, method, alias, trait } of traitAdaptations) {
+  const sources = [
+    ...(trait ? functions.get(`php:${trait}::${method}`) || [] : []),
+    ...(functions.get("phpmethod:" + method) || []),
+  ];
+  for (const fn of sources) {
+    registerFunction(`php:${cls}::${alias}`, fn);
+    registerFunction("phpmethod:" + alias, fn);
   }
 }
 
@@ -252,6 +358,7 @@ for (const { file, lang, ast } of parsed) {
 }
 const asSet = (v) => v instanceof Set ? v : v ? new Set([v]) : new Set();
 function sink(ctx, node, taint, what) {
+  taint = new Set([...taint].filter((t) => t !== "cost"));
   if (!taint.size || ctx.guarded) return;
   if (ctx.summary) {
     for (const t of taint) {
@@ -263,7 +370,7 @@ function sink(ctx, node, taint, what) {
         ctx.summary.sinkParams.add(ctx.ownLabels.get(t));
       else ctx.summary.sinkLabels.add(t); // captured outer parameter
     }
-  } else if (taint.has("src")) {
+  } else if (taint.has("src") || [...taint].some((t) => t.startsWith("dyn@"))) {
     report(ctx.file, line(node), "secrecy-leak", `sensitive value reaches ${what}`);
   }
 }
@@ -271,16 +378,99 @@ const ownLabelIndex = (key, t) => {
   const prefix = "p@" + key + "@";
   return t.startsWith(prefix) ? Number(t.slice(prefix.length)) : null;
 };
-function resolveLabels(key, labels, argTaints) {
+function resolveLabels(key, labels, argTaints, argNodes, ctx) {
   let out = new Set();
   for (const t of labels) {
     if (t === "src") out = union(out, SRC);
-    else {
+    else if (t === "cost") out = union(out, ["cost"]);
+    else if (t.startsWith("dyn@")) {
+      // Dynamic getter key: the value is sensitive only if the
+      // actual key argument is sensitive or still unknown.
+      const i = ownLabelIndex(key, t.slice(4));
+      const arg = i === null ? null : argNodes?.[i];
+      const keys = arg && ctx ? resolveKeyStrings(ctx, arg) : null;
+      if (keys === null) {
+        // Key is a caller parameter: keep it dynamic one level up.
+        const nm = arg?.kind === "variable" ? arg.name
+          : arg?.type === "Identifier" ? arg.name : null;
+        const pi = nm && ctx?.summary ? ctx.paramNames.indexOf(nm) : -1;
+        out = pi >= 0 && ctx.fnKey
+          ? union(out, ["dyn@p@" + ctx.fnKey + "@" + pi])
+          : union(out, SRC);
+      } else for (const k of keys) out = union(out, taintForName(k));
+    } else {
       const i = ownLabelIndex(key, t);
       out = i === null ? union(out, [t]) : union(out, argTaints[i] || []);
     }
   }
   return out;
+}
+// Possible literal strings for a getter key expression, or null
+// when the key is genuinely dynamic/unknown.
+function resolveKeyStrings(ctx, n) {
+  if (!n) return null;
+  if (ctx.lang === "php") {
+    const direct = constStringPhp(n);
+    if (direct !== null) return new Set([direct]);
+    if (n.kind === "variable" && typeof n.name === "string")
+      return ctx.strEnv.get(n.name) || null;
+    if ((n.kind === "constant" || n.kind === "name") &&
+        phpConstStrings.has(n.name))
+      return new Set([phpConstStrings.get(n.name)]);
+    if (n.kind === "bin" && n.type === ".") {
+      const a = resolveKeyStrings(ctx, n.left);
+      const b = resolveKeyStrings(ctx, n.right);
+      if (a && b) return new Set([...a].flatMap((x) =>
+        [...b].map((y) => x + y)));
+      return null;
+    }
+    if (n.kind === "retif") {
+      const a = n.trueExpr ? resolveKeyStrings(ctx, n.trueExpr)
+        : resolveKeyStrings(ctx, n.test);
+      const b = resolveKeyStrings(ctx, n.falseExpr);
+      return a && b ? union(a, b) : null;
+    }
+    if (n.kind === "bin" && n.type === "??") {
+      const a = resolveKeyStrings(ctx, n.left);
+      const b = resolveKeyStrings(ctx, n.right);
+      return a && b ? union(a, b) : null;
+    }
+    return null;
+  }
+  const direct = constStringJs(n);
+  if (direct !== null) return new Set([direct]);
+  if (n.type === "Identifier")
+    return ctx.strEnv.get(n.name) || jsConstStrings.get(n.name) || null;
+  if (n.type === "BinaryExpression" && n.operator === "+") {
+    const a = resolveKeyStrings(ctx, n.left);
+    const b = resolveKeyStrings(ctx, n.right);
+    if (a && b) return new Set([...a].flatMap((x) =>
+      [...b].map((y) => x + y)));
+    return null;
+  }
+  if (n.type === "ConditionalExpression" || n.type === "LogicalExpression") {
+    const a = resolveKeyStrings(ctx, n.consequent || n.left);
+    const b = resolveKeyStrings(ctx, n.alternate || n.right);
+    return a && b ? union(a, b) : null;
+  }
+  return null;
+}
+// Taint for a dynamic-key getter: literal keys judged by name,
+// a parameter key stays dynamic for the caller, anything else
+// unknown fails closed as sensitive.
+function dynamicGetterTaint(ctx, keyNode) {
+  const keys = resolveKeyStrings(ctx, keyNode);
+  if (keys !== null) {
+    let out = new Set();
+    for (const k of keys) out = union(out, taintForName(k));
+    return out;
+  }
+  const nm = keyNode?.kind === "variable" ? keyNode.name
+    : keyNode?.type === "Identifier" ? keyNode.name : null;
+  const pi = nm && ctx.summary ? ctx.paramNames.indexOf(nm) : -1;
+  if (pi >= 0 && ctx.fnKey)
+    return new Set(["dyn@p@" + ctx.fnKey + "@" + pi]);
+  return SRC;
 }
 function callSummary(ctx, node, key, argTaints, what, argNodes) {
   const s = summaries.get(key);
@@ -299,14 +489,14 @@ function callSummary(ctx, node, key, argTaints, what, argNodes) {
     }
   }
   if (s.sinkLabels.size)
-    sink(ctx, node, resolveLabels(key, s.sinkLabels, argTaints),
+    sink(ctx, node, resolveLabels(key, s.sinkLabels, argTaints, argNodes, ctx),
       `${what} (captured value is sunk inside the callee)`);
   // Out-parameters: callee assigns taint into a by-ref parameter.
   if (argNodes) for (const [i, t] of s.outParams) {
     const a = argNodes[i];
     const name = a?.kind === "variable" ? a.name : a?.type === "Identifier" ? a.name : null;
     if (name && typeof name === "string") {
-      const mapped = resolveLabels(key, t, argTaints);
+      const mapped = resolveLabels(key, t, argTaints, argNodes, ctx);
       ctx.env.set(name, union(ctx.env.get(name) || [], mapped));
       if (ctx.topLevel) globalEnv.set(name, ctx.env.get(name));
     }
@@ -317,7 +507,7 @@ function callSummary(ctx, node, key, argTaints, what, argNodes) {
   for (const cbKey of s.returnCb) {
     const cs = summaries.get(cbKey);
     if (!cs) continue;
-    const resolved = resolveLabels(key, cs.sinkLabels, argTaints);
+    const resolved = resolveLabels(key, cs.sinkLabels, argTaints, argNodes, ctx);
     if (resolved.has("src")) {
       cs.sinkSource = true;
       cs.sinkAt = cs.sinkAt || { file: ctx.file, line: line(node), what };
@@ -325,9 +515,12 @@ function callSummary(ctx, node, key, argTaints, what, argNodes) {
     for (const t of resolved) if (t !== "src") cs.sinkLabels.add(t);
     for (const fn of functions.get(cbKey) || [])
       if (fn.captures) for (const [k, v] of fn.captures)
-        fn.captures.set(k, union(v, resolveLabels(key, v, argTaints)));
+        fn.captures.set(k, union(v, resolveLabels(key, v, argTaints, argNodes, ctx)));
   }
-  return resolveLabels(key, s.returns, argTaints);
+  ctx.lastReturnKeyCb = new Map();
+  for (const [k, v] of s.returnKeyCb || [])
+    ctx.lastReturnKeyCb.set(k, new Set(v));
+  return resolveLabels(key, s.returns, argTaints, argNodes, ctx);
 }
 const constStringPhp = (n) => {
   if (!n) return null;
@@ -352,8 +545,9 @@ const constStringJs = (n) => {
   return null;
 };
 const CTX_MAPS = ["env", "keyEnv", "cbEnv", "keyCb", "classEnv",
-  "superAlias", "numEnv"];
-const CTX_SETS = ["consoleAlias", "consoleMethod", "docAlias", "windowAlias"];
+  "superAlias", "numEnv", "strEnv", "arrayKeyStrs"];
+const CTX_SETS = ["consoleAlias", "consoleMethod", "docAlias", "windowAlias",
+  "namespaceImports"];
 const jsPropName = (member) => {
   if (!member) return null;
   if (member.computed) {
@@ -397,12 +591,15 @@ function mergeInto(ctx, a, b) {
 function newCtx(file, lang) {
   return { file, lang, env: new Map(), keyEnv: new Map(), cbEnv: new Map(),
     keyCb: new Map(), classEnv: new Map(), numEnv: new Map(),
-    superAlias: new Map(), consoleAlias: new Set(["console"]),
+    superAlias: new Map(), strEnv: new Map(), arrayKeyStrs: new Map(),
+    namespaceImports: new Set(),
+    consoleAlias: new Set(["console"]),
     consoleMethod: new Set(), docAlias: new Set(["document"]),
     windowAlias: new Set(["window", "globalThis", "self"]),
     guarded: false, summary: null, ownLabels: new Map(),
-    returns: new Set(), returnCb: new Set(), topLevel: false,
-    lastClosure: null, lastCallCb: new Set(),
+    returns: new Set(), returnCb: new Set(), returnKeyCb: new Map(),
+    topLevel: false, fnKey: null, namespace: "",
+    lastClosure: null, lastCallCb: new Set(), lastReturnKeyCb: new Map(),
     globalVars: new Set(), extracted: null, paramNames: [] };
 }
 
@@ -435,7 +632,7 @@ function superOffsetTaint(superName, key) {
 function phpVarTaint(ctx, name) {
   if (ctx.env.has(name)) return ctx.env.get(name);
   if (globalEnv.has(name)) return globalEnv.get(name);
-  if (isSensitiveName(name)) return SRC;
+  if (isSensitiveName(name)) return taintForName(name);
   if (ctx.env.has("\0extracted")) return ctx.env.get("\0extracted");
   return new Set();
 }
@@ -488,26 +685,94 @@ function phpCallbackKeys(ctx, n) {
     const k = ctx.lastClosure; ctx.lastClosure = null;
     return k ? new Set([k]) : new Set();
   }
+  if (n.kind === "retif") // ternary callback identity unions both
+    return union(phpCallbackKeys(ctx, n.trueExpr || n.test),
+      phpCallbackKeys(ctx, n.falseExpr));
+  if (n.kind === "match")
+    return union(...(n.arms || []).map((a) => phpCallbackKeys(ctx, a.body)));
+  if (n.kind === "bin" && ["??", "||", "&&", "or", "and"].includes(n.type))
+    return union(phpCallbackKeys(ctx, n.left), phpCallbackKeys(ctx, n.right));
+  if (n.kind === "assign") return phpCallbackKeys(ctx, n.right);
   if (n.kind === "variable" && typeof n.name === "string")
     return union(ctx.cbEnv.get(n.name) || [], globalCb.get(n.name) || []);
+  if (n.kind === "array") {
+    const items = n.items.filter(Boolean);
+    if (items.length === 2) {
+      // [$o, $c ? 'run' : 'safe'] / [$c ? $o : $p, 'run']
+      const methods = new Set();
+      const collectMethods = (x) => {
+        const m = constStringPhp(x);
+        if (m) methods.add(m.toLowerCase());
+        else if (x?.kind === "retif") {
+          collectMethods(x.trueExpr || x.test); collectMethods(x.falseExpr);
+        } else if (x?.kind === "match")
+          (x.arms || []).forEach((a) => collectMethods(a.body));
+      };
+      collectMethods(items[1].value);
+      const out = new Set();
+      for (const m of methods) {
+        if (PHP_SINK_FUNCS.has(m)) out.add("sink:" + m);
+        out.add("phpmethod:" + m);
+      }
+      if (out.size) return out;
+    }
+  }
   if (n.kind === "call" && (n.arguments || []).some(
       (a) => a.kind === "variadicplaceholder")) {
-    const name = (n.what?.name || "").toLowerCase().replace(/^\\/, "");
+    // First-class callable: error_log(...), $o->run(...), C::run(...)
+    const what = n.what;
+    if (what.kind === "propertylookup" || what.kind === "nullsafepropertylookup" ||
+        what.kind === "staticlookup") {
+      const method = (what.offset?.name || constStringPhp(what.offset) || "")
+        .toLowerCase();
+      if (!method) return new Set();
+      if (PSR3.includes(method)) return new Set(["sink:" + method]);
+      const out = new Set(["phpmethod:" + method]);
+      if (what.kind === "staticlookup" && what.what?.name)
+        out.add(`php:${what.what.name.toLowerCase()}::${method}`);
+      if (what.what?.kind === "variable" && typeof what.what.name === "string")
+        for (const cls of union(ctx.classEnv.get(what.what.name) || [],
+            varClass.get(what.what.name) || []))
+          if (cls) out.add(`php:${cls}::${method}`);
+      return out;
+    }
+    const name = (what.name || "").toLowerCase().replace(/^\\/, "");
     const short = name.split("\\").pop();
     if (PHP_SINK_FUNCS.has(short)) return new Set(["sink:" + short]);
     const alias = phpUseAlias.get(ctx.file)?.get(short);
     return new Set(["php:" + (alias || name)]);
   }
-  if (n.kind === "offsetlookup" || n.kind === "propertylookup") {
+  if (n.kind === "call") {
+    // Returned container: make()['f'] is handled by the caller via
+    // lastReturnKeyCb; a direct returned callback unions here.
+    phpEval(ctx, n);
+    const out = union(ctx.lastCallCb || []);
+    ctx.lastCallCb = new Set();
+    return out;
+  }
+  if (n.kind === "offsetlookup" || n.kind === "propertylookup" ||
+      n.kind === "nullsafepropertylookup") {
     const key = n.offset?.kind === "string" ? n.offset.value
       : n.offset?.kind === "number" ? String(n.offset.value)
       : n.offset?.name || null;
     const base = n.what?.kind === "variable" ? n.what.name : null;
+    let out = new Set();
     if (base && key !== null)
-      return union(ctx.keyCb.get(base + "\0" + key) || [],
+      out = union(out, ctx.keyCb.get(base + "\0" + key) || [],
         globalKeyCb.get(base + "\0" + key) || []);
-    if (key) return asSet(globalKeyCb.get("\0" + key));
-    return new Set();
+    if (base) // pushed / dynamic-key entries live under "*"
+      out = union(out, ctx.keyCb.get(base + "\0*") || [],
+        globalKeyCb.get(base + "\0*") || []);
+    if (key) out = union(out, globalKeyCb.get("\0" + key) || []);
+    if (n.what?.kind === "call") {
+      // make()['f'](...) / make()[0](...)
+      phpEval(ctx, n.what);
+      if (key !== null)
+        out = union(out, ctx.lastReturnKeyCb.get(key) || []);
+      out = union(out, ctx.lastReturnKeyCb.get("*") || []);
+      ctx.lastReturnKeyCb = new Map();
+    }
+    return out;
   }
   const one = resolvePhpCallback(ctx, n);
   return one ? new Set([one]) : new Set();
@@ -552,25 +817,38 @@ function phpEval(ctx, n) {
           if (kt) return kt;
         }
       }
-      if (key && isSensitiveName(key)) return SRC;
+      if (key && isSensitiveName(key)) return taintForName(key);
       return union(phpEval(ctx, what), n.offset ? phpEval(ctx, n.offset) : []);
     }
     case "propertylookup": case "nullsafepropertylookup": {
       const name = n.offset?.name || constStringPhp(n.offset);
-      if (name && isSensitiveName(name)) return SRC;
+      if (name && isSensitiveName(name)) return taintForName(name);
       if (name && propEnv.has(name)) return union(propEnv.get(name), phpEval(ctx, n.what));
-      return phpEval(ctx, n.what);
+      const base = phpEval(ctx, n.what);
+      // Magic __get: an unknown property read runs __get($name).
+      const classes = n.what?.kind === "variable"
+        ? union(ctx.classEnv.get(n.what.name) || [],
+            varClass.get(n.what.name) || []) : new Set();
+      let viaGet = null;
+      for (const cls of classes)
+        if (cls && functions.has(`php:${cls}::__get`))
+          viaGet = union(viaGet || [], callSummary(ctx, n,
+            `php:${cls}::__get`, [new Set()], "__get()", []) || []);
+      if (!viaGet && !classes.size && functions.has("phpmethod:__get"))
+        viaGet = callSummary(ctx, n, "phpmethod:__get", [new Set()],
+          "__get()", []);
+      return union(base, viaGet || []);
     }
     case "staticlookup": {
       const name = n.offset?.name;
       const cls = n.what?.name?.toLowerCase();
-      if (name && isSensitiveName(name)) return SRC;
+      if (name && isSensitiveName(name)) return taintForName(name);
       if (cls && name && staticEnv.has(cls + "::" + name))
         return staticEnv.get(cls + "::" + name);
       return new Set();
     }
     case "constant": case "name":
-      return isSensitiveName(n.name) ? SRC : new Set();
+      return isSensitiveName(n.name) ? taintForName(n.name) : new Set();
     case "string": case "number": case "boolean": case "nullkeyword":
       return new Set();
     case "encapsed":
@@ -578,11 +856,25 @@ function phpEval(ctx, n) {
     case "bin": {
       if (["&&", "||", "and", "or"].includes(n.type)) {
         // Short-circuit: right side may not run, join unions both.
+        // current_user_can('manage_options') && error_log($secret)
+        // only runs the sink for admins, so it is guarded; the
+        // negated form with || is the same guard.
+        phpEval(ctx, n.left);
+        const pol = capPolarity(ctx, n.left);
+        const rightGuarded = ctx.guarded ||
+          (["&&", "and"].includes(n.type) && pol === "pos") ||
+          (["||", "or"].includes(n.type) && pol === "neg");
+        const pre = snapshot(ctx);
+        phpEval({ ...ctx, guarded: rightGuarded }, n.right);
+        mergeInto(ctx, pre, snapshot(ctx));
+        return new Set();
+      }
+      if (n.type === "??") {
         const l = phpEval(ctx, n.left);
         const pre = snapshot(ctx);
         const r = phpEval(ctx, n.right);
         mergeInto(ctx, pre, snapshot(ctx));
-        return new Set();
+        return union(l, r);
       }
       const l = phpEval(ctx, n.left), r = phpEval(ctx, n.right);
       if (["==", "===", "!=", "!==", "<", ">", "<=", ">=", "<=>",
@@ -603,7 +895,7 @@ function phpEval(ctx, n) {
     }
     case "retif": { // ternary, capability-guarded branch declassifies
       phpEval(ctx, n.test);
-      const pol = capPolarity(n.test);
+      const pol = capPolarity(ctx, n.test);
       const pre = snapshot(ctx);
       const trueT = n.trueExpr
         ? (pol === "pos" ? (phpEval({ ...ctx, guarded: true }, n.trueExpr), new Set())
@@ -616,6 +908,22 @@ function phpEval(ctx, n) {
         : phpEval(ctx, n.falseExpr);
       mergeInto(ctx, thenSnap, snapshot(ctx));
       return union(trueT, falseT);
+    }
+    case "match": {
+      phpEval(ctx, n.cond);
+      const pre = snapshot(ctx);
+      let joined = pre, t = new Set();
+      for (const arm of n.arms || []) {
+        restore(ctx, snapshot({ ...ctx, ...pre }));
+        (arm.conds || []).forEach((c) => phpEval(ctx, c));
+        t = union(t, phpEval(ctx, arm.body));
+        const armSnap = snapshot(ctx);
+        restore(ctx, snapshot({ ...ctx, ...joined }));
+        mergeInto(ctx, joined, armSnap);
+        joined = snapshot(ctx);
+      }
+      restore(ctx, snapshot({ ...ctx, ...joined }));
+      return t;
     }
     case "yield": case "yieldfrom": {
       const t = n.value ? phpEval(ctx, n.value) : new Set();
@@ -706,18 +1014,81 @@ function phpAssign(ctx, n) {
   };
   if (left.kind === "variable" && typeof left.name === "string") {
     let t = n.operator === "=" ? right : union(phpVarTaint(ctx, left.name), right);
-    if (/(sell|retail|price)/i.test(left.name) && isProvableMarkup(n.right))
+    if (/(sell|retail|price)/i.test(left.name) &&
+        isProvableMarkup(ctx, n.right, right))
       t = new Set();
     setVar(left.name, t);
+    if (n.operator === ".=") {
+      const prev = ctx.strEnv.get(left.name);
+      const add = resolveKeyStrings(ctx, n.right);
+      if (prev && add)
+        ctx.strEnv.set(left.name, new Set([...prev].flatMap((x) =>
+          [...add].map((y) => x + y))));
+      else ctx.strEnv.delete(left.name);
+      const joined = ctx.strEnv.get(left.name);
+      if (joined) {
+        const joinedCbs = new Set();
+        for (const str of joined) {
+          const one = resolvePhpCallback(ctx,
+            { kind: "string", value: str });
+          if (one) joinedCbs.add(one);
+        }
+        if (joinedCbs.size) ctx.cbEnv.set(left.name, joinedCbs);
+      }
+    }
+    if (n.operator === "=" || n.operator === "??=") {
+      const strs = resolveKeyStrings(ctx, n.right);
+      if (strs) ctx.strEnv.set(left.name, strs);
+      else ctx.strEnv.delete(left.name);
+      // Returned container callbacks: $a = make(); $a['f'](...)
+      for (const [k, v] of ctx.lastReturnKeyCb || []) {
+        ctx.keyCb.set(left.name + "\0" + k,
+          union(ctx.keyCb.get(left.name + "\0" + k) || [], v));
+        globalKeyCb.set(left.name + "\0" + k,
+          union(globalKeyCb.get(left.name + "\0" + k) || [], v));
+        globalKeyCb.set("\0" + k,
+          union(globalKeyCb.get("\0" + k) || [], v));
+      }
+      ctx.lastReturnKeyCb = new Map();
+      // $a = match(...) { ... [fn] } / $a = $c ? [fn] : []
+      const recordContainer = (expr) => {
+        if (!expr) return;
+        if (expr.kind === "array")
+          expr.items.filter(Boolean).forEach((item, i) => {
+            const k = item.key?.kind === "string" ? item.key.value
+              : item.key?.kind === "number" ? String(item.key.value)
+              : String(i);
+            const itemCbs = phpCallbackKeys(ctx, item.value);
+            if (itemCbs.size) {
+              ctx.keyCb.set(left.name + "\0" + k,
+                union(ctx.keyCb.get(left.name + "\0" + k) || [], itemCbs));
+              globalKeyCb.set(left.name + "\0" + k,
+                union(globalKeyCb.get(left.name + "\0" + k) || [], itemCbs));
+              globalKeyCb.set("\0" + k,
+                union(globalKeyCb.get("\0" + k) || [], itemCbs));
+            }
+          });
+        else if (expr.kind === "match")
+          (expr.arms || []).forEach((a) => recordContainer(a.body));
+        else if (expr.kind === "retif") {
+          recordContainer(expr.trueExpr || expr.test);
+          recordContainer(expr.falseExpr);
+        } else if (expr.kind === "bin" && expr.type === "??") {
+          recordContainer(expr.left); recordContainer(expr.right);
+        }
+      };
+      recordContainer(n.right);
+    }
     if (n.right.kind === "variable" && SUPERGLOBALS.includes(n.right.name)) {
       ctx.superAlias.set(left.name, n.right.name);
       if (ctx.topLevel) globalSuper.set(left.name, n.right.name);
     } else if (n.operator === "=") ctx.superAlias.delete(left.name);
-    if (n.operator === "=") {
+    if (n.operator === "=" || n.operator === "??=") {
       if (cbs.size) {
-        ctx.cbEnv.set(left.name, cbs);
+        ctx.cbEnv.set(left.name, n.operator === "??="
+          ? union(ctx.cbEnv.get(left.name) || [], cbs) : cbs);
         if (ctx.topLevel) globalCb.set(left.name, union(globalCb.get(left.name) || [], cbs));
-      } else ctx.cbEnv.delete(left.name);
+      } else if (n.operator === "=") ctx.cbEnv.delete(left.name);
       if (n.right.kind === "new")
         ctx.classEnv.set(left.name, new Set([
           (n.right.what?.name || "").toLowerCase()]));
@@ -735,11 +1106,20 @@ function phpAssign(ctx, n) {
         moneyLiteralPairCheck(ctx, n);
       } else ctx.numEnv.delete(left.name);
     }
-    if (n.right.kind === "array")
+    if (n.right.kind === "array") {
+      const keyStrs = new Set();
+      n.right.items.filter(Boolean).forEach((item) => {
+        if (item.key?.kind === "string") keyStrs.add(item.key.value);
+      });
+      if (keyStrs.size) ctx.arrayKeyStrs.set(left.name, keyStrs);
       n.right.items.filter(Boolean).forEach((item, i) => {
         const k = item.key?.kind === "string" ? item.key.value
           : item.key?.kind === "number" ? String(item.key.value) : String(i);
-        ctx.keyEnv.set(left.name + "\0" + k, phpEval(ctx, item.value));
+        const itemTaint = phpEval(ctx, item.value);
+        ctx.keyEnv.set(left.name + "\0" + k,
+          /(sell|retail|price)/i.test(k) &&
+          isProvableMarkup(ctx, item.value, itemTaint)
+            ? new Set() : itemTaint);
         const itemCbs = phpCallbackKeys(ctx, item.value);
         if (itemCbs.size) {
           ctx.keyCb.set(left.name + "\0" + k, itemCbs);
@@ -749,19 +1129,43 @@ function phpAssign(ctx, n) {
             union(globalKeyCb.get("\0" + k) || [], itemCbs));
         }
       });
+    }
     moneyAssignCheck(ctx, left.name, n.right, right);
   } else if (left.kind === "offsetlookup" || left.kind === "propertylookup" ||
              left.kind === "staticlookup") {
-    const name = left.offset?.name || constStringPhp(left.offset) ||
-      (left.offset?.kind === "number" ? String(left.offset.value) : null);
-    if (name !== null && cbs.size) {
+    const name = left.kind === "offsetlookup"
+      ? (constStringPhp(left.offset) ||
+         (left.offset?.kind === "number" ? String(left.offset.value) : null))
+      : (left.offset?.name || constStringPhp(left.offset) ||
+         (left.offset?.kind === "number" ? String(left.offset.value) : null));
+    if (cbs.size) {
+      // $a[] = fn / $a[$k] = fn: index unknown, wildcard entry.
+      const key = name !== null ? name : "*";
       if (left.what?.kind === "variable" && typeof left.what.name === "string") {
-        ctx.keyCb.set(left.what.name + "\0" + name, cbs);
-        globalKeyCb.set(left.what.name + "\0" + name,
-          union(globalKeyCb.get(left.what.name + "\0" + name) || [], cbs));
+        ctx.keyCb.set(left.what.name + "\0" + key,
+          union(ctx.keyCb.get(left.what.name + "\0" + key) || [], cbs));
+        globalKeyCb.set(left.what.name + "\0" + key,
+          union(globalKeyCb.get(left.what.name + "\0" + key) || [], cbs));
       }
-      globalKeyCb.set("\0" + name,
-        union(globalKeyCb.get("\0" + name) || [], cbs));
+      if (name !== null)
+        globalKeyCb.set("\0" + name,
+          union(globalKeyCb.get("\0" + name) || [], cbs));
+    }
+    if (left.kind === "propertylookup" || left.kind === "nullsafepropertylookup") {
+      // Magic __set: $o->x = $secret runs __set('x', $secret).
+      const classes = left.what?.kind === "variable"
+        ? union(ctx.classEnv.get(left.what.name) || [],
+            varClass.get(left.what.name) || []) : new Set();
+      let viaSet = false;
+      for (const cls of classes)
+        if (cls && functions.has(`php:${cls}::__set`)) {
+          viaSet = true;
+          callSummary(ctx, n, `php:${cls}::__set`,
+            [new Set(), right], "__set()", []);
+        }
+      if (!viaSet && !classes.size && functions.has("phpmethod:__set"))
+        callSummary(ctx, n, "phpmethod:__set", [new Set(), right],
+          "__set()", []);
     }
     if (left.kind === "staticlookup" && left.what?.name && name)
       staticEnv.set(left.what.name.toLowerCase() + "::" + name,
@@ -784,7 +1188,7 @@ function phpAssign(ctx, n) {
       const v = item.value || item;
       const k = item.key?.kind === "string" ? item.key.value : null;
       let t = right;
-      if (k && isSensitiveName(k)) t = SRC;
+      if (k && isSensitiveName(k)) t = taintForName(k);
       else if (k && n.right.kind === "variable" && typeof n.right.name === "string")
         t = ctx.keyEnv.get(n.right.name + "\0" + k) || right;
       if (v.kind === "variable" && typeof v.name === "string") {
@@ -810,7 +1214,10 @@ function phpCall(ctx, n) {
     const argTaints = args.map((a) => phpEval(ctx, a));
     return invokePhpCallback(ctx, n, key, argTaints, args) ?? union(...argTaints);
   }
-  if (what.kind === "offsetlookup") { // $a[0](...) container closure
+  if (what.kind === "offsetlookup" || what.kind === "retif" ||
+      what.kind === "match" ||
+      (what.kind === "bin" && ["??", "||", "&&"].includes(what.type))) {
+    // $a[0](...) container closure, ternary/match callback identity
     const argTaints = args.map((a) => phpEval(ctx, a));
     const keys = phpCallbackKeys(ctx, what);
     const via = invokePhpCallbacks(ctx, n, keys, argTaints, args);
@@ -860,8 +1267,21 @@ function phpCall(ctx, n) {
         argTaints, `${method}()`, args);
       if (r) via = union(via || [], r);
     }
+    // Magic __call/__callStatic: an unknown method runs
+    // __call($name, $args) with the argument array tainted.
+    const magic = what.kind === "staticlookup" ? "__callstatic" : "__call";
+    let magicVia = null;
+    for (const cls of classes)
+      if (cls && functions.has(`php:${cls}::${magic}`))
+        magicVia = union(magicVia || [], callSummary(ctx, n,
+          `php:${cls}::${magic}`, [new Set(), union(...argTaints)],
+          `${magic}()`, []) || []);
+    if (!magicVia && !classes.size && functions.has("phpmethod:" + magic))
+      magicVia = callSummary(ctx, n, "phpmethod:" + magic,
+        [new Set(), union(...argTaints)], `${magic}()`, []);
+    if (magicVia) via = union(via || [], magicVia);
     if (via) return via;
-    if (isSensitiveName(method)) return SRC;
+    if (isSensitiveName(method)) return taintForName(method);
     return union(objTaint, ...argTaints);
   }
   if (what.kind === "variable" && typeof what.name === "string") {
@@ -930,11 +1350,28 @@ function phpCall(ctx, n) {
     }
     return new Set();
   }
+  if (short === "array_push" || short === "array_unshift") {
+    const target = args[0];
+    for (let i = 1; i < args.length; i++) {
+      const itemCbs = phpCallbackKeys(ctx, args[i]);
+      if (target?.kind === "variable" && typeof target.name === "string") {
+        ctx.env.set(target.name,
+          union(phpVarTaint(ctx, target.name), argTaints[i] || []));
+        if (itemCbs.size) {
+          ctx.keyCb.set(target.name + "\0*",
+            union(ctx.keyCb.get(target.name + "\0*") || [], itemCbs));
+          globalKeyCb.set(target.name + "\0*",
+            union(globalKeyCb.get(target.name + "\0*") || [], itemCbs));
+        }
+      }
+    }
+    return new Set();
+  }
   if (short === "filter_input" || short === "filter_input_array") {
     const type = args[0]?.name || "";
     if (/INPUT_COOKIE|INPUT_SESSION/.test(type)) return SRC;
-    if (isSensitiveName(constStringPhp(args[1]))) return SRC;
-    return new Set();
+    if (!args[1]) return SRC;
+    return dynamicGetterTaint(ctx, args[1]);
   }
   if (["preg_match", "preg_match_all"].includes(short)) {
     const out = args[2];
@@ -970,13 +1407,15 @@ function phpCall(ctx, n) {
   }
   if (short === "session_id" || short === "wp_get_session_token" ||
       short === "wp_create_nonce") return SRC;
-  if ((short === "get_option" || short === "get_site_option" ||
-       short === "get_network_option" || short === "get_transient" ||
-       short === "get_site_transient" || short === "getenv" ||
-       short === "constant") &&
-      isSensitiveName(constStringPhp(args[0]))) return SRC;
-  if (/^get_(post|user|term|comment|order)_meta$/.test(short) &&
-      isSensitiveName(constStringPhp(args[1]))) return SRC;
+  // Dynamic getter keys fail closed: get_option($k) may read a
+  // secret option, so only a provably non-sensitive literal key
+  // (or a caller-resolved parameter key) is clean.
+  if (["get_option", "get_site_option", "get_network_option",
+       "get_transient", "get_site_transient", "getenv", "constant",
+       "get_user_option"].includes(short))
+    return args[0] ? dynamicGetterTaint(ctx, args[0]) : SRC;
+  if (/^get_(post|user|term|comment|order)_meta$/.test(short))
+    return args[1] ? dynamicGetterTaint(ctx, args[1]) : SRC;
   if (short === "getallheaders" || short === "apache_request_headers")
     return SRC; // header bag incl Authorization/Cookie
   if (short === "floatval" || short === "doubleval") {
@@ -993,26 +1432,45 @@ function phpCall(ctx, n) {
   if (PHP_BOOL_FUNCS.has(short)) return new Set();
   if (/^wp_remote_(get|post|request|retrieve_)/.test(short) ||
       short === "curl_exec") return new Set(); // HTTP response: fresh data
-  if (isSensitiveName(short)) return SRC;
+  if (isSensitiveName(short)) return taintForName(short);
   return union(...argTaints);
 }
-function capPolarity(n) {
+function capPolarity(ctx, n) {
   if (!n) return null;
   if (n.kind === "unary" && n.type === "!") {
-    const p = capPolarity(n.what);
+    const p = capPolarity(ctx, n.what);
     return p === "pos" ? "neg" : p === "neg" ? "pos" : null;
   }
   if (n.kind === "bin" && n.type === "&&") {
-    const a = capPolarity(n.left), b = capPolarity(n.right);
+    const a = capPolarity(ctx, n.left), b = capPolarity(ctx, n.right);
     return (a === "pos" || b === "pos") && a !== "neg" && b !== "neg" ? "pos" : null;
   }
   if (n.kind === "bin" && (n.type === "===" || n.type === "==") &&
       ((n.right.kind === "boolean" && n.right.value === false) ||
        (n.left.kind === "boolean" && n.left.value === false))) {
-    const p = capPolarity(n.right.kind === "boolean" ? n.left : n.right);
+    const p = capPolarity(ctx, n.right.kind === "boolean" ? n.left : n.right);
     return p === "pos" ? "neg" : p === "neg" ? "pos" : null;
   }
-  if (n.kind === "call" && (n.what.name || "").toLowerCase().endsWith("current_user_can")) {
+  if (n.kind === "call" && n.what?.kind === "name") {
+    // Only the global WordPress current_user_can() excuses a sink.
+    // A namespaced, use-function-aliased or locally defined
+    // current_user_can is impersonation and never excuses.
+    const raw = String(n.what.name || "");
+    const lower = raw.toLowerCase();
+    let isGlobalWp = false;
+    if (lower === "\\current_user_can" || lower === "current_user_can") {
+      const alias = phpUseAlias.get(ctx.file)?.get("current_user_can");
+      const shadowed = functions.has("php:current_user_can") ||
+        (ctx.namespace &&
+         functions.has(`php:${ctx.namespace}\\current_user_can`));
+      isGlobalWp = !shadowed && (!alias || alias === "current_user_can");
+      if (lower.startsWith("\\")) isGlobalWp = !functions.has("php:current_user_can");
+    } else {
+      const alias = phpUseAlias.get(ctx.file)?.get(lower);
+      isGlobalWp = alias === "current_user_can" &&
+        !functions.has("php:current_user_can");
+    }
+    if (!isGlobalWp) return null;
     const cap = constStringPhp(n.arguments?.[0]);
     return cap && ADMIN_CAPS.has(cap) ? "pos" : null; // 'read' never excuses
   }
@@ -1031,13 +1489,41 @@ function phpBlock(ctx, stmts) {
   let guarded = ctx.guarded;
   for (const s of stmts || []) {
     phpStmt({ ...ctx, guarded }, s);
-    if (s.kind === "if" && capPolarity(s.test) === "neg" &&
+    if (s.kind === "if" && capPolarity(ctx, s.test) === "neg" &&
         isExitStmt(s.body))
       guarded = true; // non-admin path exits; fallthrough is admin
-    if (s.kind === "if" && capPolarity(s.test) === "pos" &&
+    if (s.kind === "if" && capPolarity(ctx, s.test) === "pos" &&
         s.alternate && isExitStmt(s.alternate))
       guarded = true; // if (cap) {} else { return; } echo ...
   }
+}
+function recordReturnContainerPhp(ctx, expr) {
+  const record = (key, valueNode) => {
+    const cbs = phpCallbackKeys(ctx, valueNode);
+    if (cbs.size)
+      ctx.returnKeyCb.set(key,
+        union(ctx.returnKeyCb.get(key) || [], cbs));
+  };
+  if (!expr) return;
+  if (expr.kind === "array")
+    expr.items.filter(Boolean).forEach((item, i) => {
+      const k = item.key?.kind === "string" ? item.key.value
+        : item.key?.kind === "number" ? String(item.key.value) : String(i);
+      record(k, item.value);
+    });
+  else if (expr.kind === "variable" && typeof expr.name === "string") {
+    for (const [k, v] of ctx.keyCb)
+      if (k.startsWith(expr.name + "\0"))
+        ctx.returnKeyCb.set(k.slice(expr.name.length + 1),
+          union(ctx.returnKeyCb.get(k.slice(expr.name.length + 1)) || [], v));
+  } else if (expr.kind === "retif") {
+    recordReturnContainerPhp(ctx, expr.trueExpr || expr.test);
+    recordReturnContainerPhp(ctx, expr.falseExpr);
+  } else if (expr.kind === "match")
+    (expr.arms || []).forEach((a) => recordReturnContainerPhp(ctx, a.body));
+  else if (expr.kind === "call")
+    for (const [k, v] of ctx.lastReturnKeyCb || [])
+      ctx.returnKeyCb.set(k, union(ctx.returnKeyCb.get(k) || [], v));
 }
 function phpStmt(ctx, n) {
   if (Array.isArray(n)) { phpBlock(ctx, n); return; }
@@ -1050,7 +1536,7 @@ function phpStmt(ctx, n) {
       return;
     case "if": {
       phpEval(ctx, n.test);
-      const pol = capPolarity(n.test);
+      const pol = capPolarity(ctx, n.test);
       const pre = snapshot(ctx);
       phpStmt({ ...ctx, guarded: ctx.guarded || pol === "pos" }, n.body);
       const thenSnap = snapshot(ctx);
@@ -1067,6 +1553,7 @@ function phpStmt(ctx, n) {
         for (const k of phpCallbackKeys(ctx, n.expr)) ctx.returnCb.add(k);
         for (const k of ctx.lastCallCb || []) ctx.returnCb.add(k);
         ctx.lastCallCb = new Set();
+        recordReturnContainerPhp(ctx, n.expr);
       }
       return;
     case "throw":
@@ -1075,7 +1562,24 @@ function phpStmt(ctx, n) {
     case "foreach": {
       const t = phpEval(ctx, n.source);
       const pre = snapshot(ctx);
-      if (n.value?.kind === "variable") ctx.env.set(n.value.name, t);
+      if (n.value?.kind === "variable") {
+        ctx.env.set(n.value.name, t);
+        if (n.source?.kind === "array") {
+          const strs = new Set(), keys = new Set();
+          for (const item of n.source.items.filter(Boolean)) {
+            const v = constStringPhp(item.value);
+            if (v !== null) strs.add(v);
+            const k = item.key?.kind === "string" ? item.key.value : null;
+            if (k !== null) keys.add(k);
+          }
+          if (strs.size) ctx.strEnv.set(n.value.name, strs);
+          if (keys.size && n.key?.kind === "variable")
+            ctx.strEnv.set(n.key.name, keys);
+        }
+        if (n.source?.kind === "variable" && n.key?.kind === "variable" &&
+            ctx.arrayKeyStrs.has(n.source.name))
+          ctx.strEnv.set(n.key.name, ctx.arrayKeyStrs.get(n.source.name));
+      }
       if (n.key?.kind === "variable") ctx.env.set(n.key.name, t);
       phpStmt(ctx, n.body);
       mergeInto(ctx, pre, snapshot(ctx));
@@ -1110,7 +1614,9 @@ function phpStmt(ctx, n) {
     case "trait": case "enum": case "declare":
       return;
     case "namespace":
-      if (n.children) phpBlock(ctx, n.children);
+      if (n.children)
+        phpBlock({ ...ctx, namespace: (n.name || "").toLowerCase() },
+          n.children);
       return;
     case "global":
       (n.items || []).forEach((i) => {
@@ -1132,7 +1638,7 @@ const JS_DOM_SINKS = new Set(["html", "append", "prepend", "text", "after",
 function jsVarTaint(ctx, name) {
   if (ctx.env.has(name)) return ctx.env.get(name);
   if (exportedEnv.has(name)) return exportedEnv.get(name);
-  if (isSensitiveName(name)) return SRC;
+  if (isSensitiveName(name)) return taintForName(name);
   return new Set();
 }
 function isConsoleMember(ctx, n) {
@@ -1171,6 +1677,7 @@ function jsCallbackKeys(ctx, n) {
     const set = union(ctx.cbEnv.get(n.name) || [],
       exportedCb.get(n.name) || []);
     if (functions.has("js:" + n.name)) set.add("js:" + n.name);
+    if (ctx.consoleMethod.has(n.name)) set.add("jssink:console");
     return set;
   }
   if (n.type === "ArrowFunctionExpression" || n.type === "FunctionExpression") {
@@ -1178,15 +1685,50 @@ function jsCallbackKeys(ctx, n) {
     const k = ctx.lastClosure; ctx.lastClosure = null;
     return k ? new Set([k]) : new Set();
   }
+  if (n.type === "ConditionalExpression")
+    return union(jsCallbackKeys(ctx, n.consequent),
+      jsCallbackKeys(ctx, n.alternate));
+  if (n.type === "LogicalExpression")
+    return union(jsCallbackKeys(ctx, n.left), jsCallbackKeys(ctx, n.right));
+  if (n.type === "AssignmentExpression")
+    return jsCallbackKeys(ctx, n.right);
+  if (n.type === "SequenceExpression")
+    return jsCallbackKeys(ctx, n.expressions[n.expressions.length - 1]);
+  if (n.type === "CallExpression" && n.callee.type === "MemberExpression" &&
+      jsPropName(n.callee) === "bind") {
+    // o.run.bind(o) / console.log.bind(console)
+    if (isConsoleMember(ctx, n.callee.object) ||
+        (n.callee.object.type === "Identifier" &&
+         ctx.consoleMethod.has(n.callee.object.name)))
+      return new Set(["jssink:console"]);
+    return jsCallbackKeys(ctx, n.callee.object);
+  }
   if (n.type === "MemberExpression") {
     const prop = jsPropName(n);
     const base = n.object.type === "Identifier" ? n.object.name : null;
     let set = new Set();
+    if (isConsoleMember(ctx, n)) set.add("jssink:console");
     if (base && prop !== null)
-      set = union(ctx.keyCb.get(base + "\0" + prop) || [],
+      set = union(set, ctx.keyCb.get(base + "\0" + prop) || [],
         globalKeyCb.get(base + "\0" + prop) || []);
+    if (base) // pushed / dynamic-key entries live under "*"
+      set = union(set, ctx.keyCb.get(base + "\0*") || [],
+        globalKeyCb.get(base + "\0*") || []);
     if (!set.size && prop !== null)
       set = union(globalKeyCb.get("\0" + prop) || []);
+    if (base && ctx.namespaceImports.has(base) && prop !== null) {
+      // import * as ns / const ns = require(...): ns.show(...)
+      set = union(set, exportedCb.get(prop) || []);
+      if (functions.has("js:" + prop)) set.add("js:" + prop);
+    }
+    if (n.object.type === "CallExpression") {
+      // make().f(...) returned container callback
+      jsEval(ctx, n.object);
+      if (prop !== null)
+        set = union(set, ctx.lastReturnKeyCb.get(prop) || []);
+      set = union(set, ctx.lastReturnKeyCb.get("*") || []);
+      ctx.lastReturnKeyCb = new Map();
+    }
     if (!set.size && prop && functions.has("jsmethod:" + prop))
       set.add("jsmethod:" + prop);
     return set;
@@ -1197,6 +1739,11 @@ function invokeJsCallbacks(ctx, node, keys, argTaints, argNodes) {
   if (!keys || !keys.size) return null;
   let out = null;
   for (const key of keys) {
+    if (key === "jssink:console") {
+      argTaints.forEach((t) => sink(ctx, node, t, "console method via callback"));
+      out = union(out || []);
+      continue;
+    }
     // JS closures capture by reference: refresh from caller scope.
     for (const fn of functions.get(key) || [])
       if (fn.captures)
@@ -1210,6 +1757,16 @@ function invokeJsCallbacks(ctx, node, keys, argTaints, argNodes) {
 }
 function recordJsContainer(ctx, name, node) {
   if (!node) return;
+  if (node.type === "ConditionalExpression") {
+    recordJsContainer(ctx, name, node.consequent);
+    recordJsContainer(ctx, name, node.alternate);
+    return;
+  }
+  if (node.type === "LogicalExpression") {
+    recordJsContainer(ctx, name, node.left);
+    recordJsContainer(ctx, name, node.right);
+    return;
+  }
   const entries = node.type === "ObjectExpression"
     ? node.properties.filter((x) => x.type === "Property")
         .map((x) => [String(x.key.name || x.key.value), x.value])
@@ -1217,7 +1774,10 @@ function recordJsContainer(ctx, name, node) {
       ? node.elements.map((e, i) => [String(i), e]).filter(([, e]) => e)
       : [];
   for (const [k, v] of entries) {
-    ctx.keyEnv.set(name + "\0" + k, jsEval(ctx, v));
+    const vt = jsEval(ctx, v);
+    ctx.keyEnv.set(name + "\0" + k,
+      /(sell|retail|price)/i.test(k) && isProvableMarkup(ctx, v, vt)
+        ? new Set() : vt);
     const cbs = jsCallbackKeys(ctx, v);
     if (cbs.size) {
       ctx.keyCb.set(name + "\0" + k, cbs);
@@ -1243,7 +1803,7 @@ function jsEval(ctx, n) {
           summaries.get("jsmethod:" + prop).returns.has("src") &&
           !ctx.keyEnv.has((n.object.name || "") + "\0" + prop))
         return SRC; // getter returning a sensitive value
-      if (prop && isSensitiveName(prop)) return SRC;
+      if (prop && isSensitiveName(prop)) return taintForName(prop);
       if (n.object.type === "Identifier" && prop) {
         const kt = ctx.keyEnv.get(n.object.name + "\0" + prop);
         if (kt) return kt;
@@ -1292,6 +1852,38 @@ function jsEval(ctx, n) {
     case "ArrayExpression":
       return union(...n.elements.filter(Boolean).map((e) => jsEval(ctx, e)));
     case "CallExpression": return jsCall(ctx, n);
+    case "TaggedTemplateExpression": {
+      const argTaints = n.quasi.expressions.map((e) => jsEval(ctx, e));
+      if (isConsoleMember(ctx, n.tag) ||
+          (n.tag.type === "Identifier" && ctx.consoleMethod.has(n.tag.name))) {
+        argTaints.forEach((t) => sink(ctx, n, t, "console tagged template"));
+        return new Set();
+      }
+      const via = invokeJsCallbacks(ctx, n, jsCallbackKeys(ctx, n.tag),
+        argTaints, n.quasi.expressions);
+      return via ?? union(...argTaints);
+    }
+    case "JSXElement": case "JSXFragment": {
+      // Rendered JSX is DOM output: {secret} in children or an
+      // attribute value leaks like innerHTML.
+      let t = new Set();
+      const visitJsx = (x) => {
+        if (!x || typeof x.type !== "string") return;
+        if (x.type === "JSXExpressionContainer" &&
+            x.expression?.type !== "JSXEmptyExpression") {
+          const et = jsEval(ctx, x.expression);
+          sink(ctx, x, et, "JSX rendered output");
+          t = union(t, et);
+          return;
+        }
+        for (const v of Object.values(x)) {
+          if (Array.isArray(v)) v.forEach((c) => { if (c?.type) visitJsx(c); });
+          else if (v && typeof v === "object" && v.type) visitJsx(v);
+        }
+      };
+      visitJsx(n);
+      return t;
+    }
     case "NewExpression": {
       const argTaints = n.arguments.map((a) => jsEval(ctx, a));
       if (n.callee.name === "Error" || /Error$/.test(n.callee.name || ""))
@@ -1348,7 +1940,10 @@ function noteConsoleBinding(ctx, name, rhs) {
                            : rhs.callee.property.name) === "bind" &&
       isConsoleMember(ctx, rhs.callee.object))
     ctx.consoleMethod.add(name); // console.log.bind(console)
+  if (isRequireCall(rhs)) ctx.namespaceImports.add(name);
 }
+const isRequireCall = (n) => n?.type === "CallExpression" &&
+  n.callee?.type === "Identifier" && n.callee.name === "require";
 function jsAssign(ctx, n) {
   const right = jsEval(ctx, n.right);
   const cbs = jsCallbackKeys(ctx, n.right);
@@ -1358,9 +1953,24 @@ function jsAssign(ctx, n) {
     if (n.left.name === "location")
       sink(ctx, n, right, "navigation via location assignment");
     ctx.env.set(n.left.name, n.operator === "=" &&
-      /(sell|retail|price)/i.test(n.left.name) && isProvableMarkup(n.right)
+      /(sell|retail|price)/i.test(n.left.name) &&
+      isProvableMarkup(ctx, n.right, right)
       ? new Set()
       : n.operator === "=" ? right : union(jsVarTaint(ctx, n.left.name), right));
+    if (n.operator === "=") {
+      const strs = resolveKeyStrings(ctx, n.right);
+      if (strs) ctx.strEnv.set(n.left.name, strs);
+      else ctx.strEnv.delete(n.left.name);
+      for (const [k, v] of ctx.lastReturnKeyCb || []) {
+        ctx.keyCb.set(n.left.name + "\0" + k,
+          union(ctx.keyCb.get(n.left.name + "\0" + k) || [], v));
+        globalKeyCb.set(n.left.name + "\0" + k,
+          union(globalKeyCb.get(n.left.name + "\0" + k) || [], v));
+        globalKeyCb.set("\0" + k,
+          union(globalKeyCb.get("\0" + k) || [], v));
+      }
+      ctx.lastReturnKeyCb = new Map();
+    }
     if (n.operator === "=") {
       ctx.consoleAlias.delete(n.left.name);
       ctx.consoleMethod.delete(n.left.name);
@@ -1385,25 +1995,61 @@ function jsAssign(ctx, n) {
     if (["innerHTML", "outerHTML", "textContent", "innerText"].includes(prop))
       sink(ctx, n, right, `DOM insertion via .${prop}`);
     if (objProp === "dataset") sink(ctx, n, right, "DOM insertion via dataset");
-    if (prop === "href" && (n.left.object.name === "location" || objProp === "location"))
-      sink(ctx, n, right, "navigation via location.href");
+    if (prop === "href")
+      sink(ctx, n, right, "navigation via href assignment");
+    if ((prop === "hash" || prop === "search") &&
+        (n.left.object.name === "location" || objProp === "location"))
+      sink(ctx, n, right, `navigation via location.${prop}`);
     if (prop === "location" && n.left.object.type === "Identifier" &&
         ctx.windowAlias.has(n.left.object.name))
       sink(ctx, n, right, "navigation via window.location assignment");
     if (prop !== null && prop !== undefined) propEnv.set(prop, n.operator === "=" ? right
       : union(propEnv.get(prop) || [], right));
-    if (n.left.object.type === "Identifier" && prop !== null && prop !== undefined) {
-      ctx.keyEnv.set(n.left.object.name + "\0" + prop, right);
-      // Container mutation taints the container itself.
+    // CommonJS exports: exports.show = fn / module.exports.show = fn
+    const isExportsObj = n.left.object.type === "Identifier" &&
+      n.left.object.name === "exports";
+    const isModuleExports = n.left.object.type === "MemberExpression" &&
+      jsPropName(n.left.object) === "exports" &&
+      n.left.object.object?.name === "module";
+    if ((isExportsObj || isModuleExports) && prop) {
+      exportedEnv.set(prop, right);
+      if (cbs.size)
+        exportedCb.set(prop, union(exportedCb.get(prop) || [], cbs));
+    }
+    if (isModuleExports && prop === null) { /* module.exports[k] */ }
+    if (n.left.object.type === "Identifier") {
+      // Container mutation taints the container itself, including
+      // dynamic-key mutation o[k] = secret.
       ctx.env.set(n.left.object.name,
         union(jsVarTaint(ctx, n.left.object.name), right));
+      const key = prop !== null && prop !== undefined ? prop : "*";
+      if (prop !== null && prop !== undefined)
+        ctx.keyEnv.set(n.left.object.name + "\0" + prop, right);
       if (cbs.size) {
-        ctx.keyCb.set(n.left.object.name + "\0" + prop, cbs);
-        globalKeyCb.set(n.left.object.name + "\0" + prop,
-          union(globalKeyCb.get(n.left.object.name + "\0" + prop) || [], cbs));
-        globalKeyCb.set("\0" + prop,
-          union(globalKeyCb.get("\0" + prop) || [], cbs));
+        ctx.keyCb.set(n.left.object.name + "\0" + key,
+          union(ctx.keyCb.get(n.left.object.name + "\0" + key) || [], cbs));
+        globalKeyCb.set(n.left.object.name + "\0" + key,
+          union(globalKeyCb.get(n.left.object.name + "\0" + key) || [], cbs));
+        if (prop !== null && prop !== undefined)
+          globalKeyCb.set("\0" + prop,
+            union(globalKeyCb.get("\0" + prop) || [], cbs));
       }
+    }
+    // module.exports = { show } / module.exports = fn
+    if (n.left.type === "MemberExpression" && prop === "exports" &&
+        n.left.object?.name === "module") {
+      if (n.right.type === "ObjectExpression")
+        for (const pr of n.right.properties)
+          if (pr.type === "Property") {
+            const k = String(pr.key.name || pr.key.value);
+            exportedEnv.set(k, jsEval(ctx, pr.value));
+            const pcbs = jsCallbackKeys(ctx, pr.value);
+            if (pcbs.size)
+              exportedCb.set(k, union(exportedCb.get(k) || [], pcbs));
+          }
+      if (cbs.size)
+        exportedCb.set("default", union(exportedCb.get("default") || [], cbs));
+      exportedEnv.set("default", right);
     }
     jsEval(ctx, n.left.object);
   } else if (n.left.type === "ObjectPattern" || n.left.type === "ArrayPattern") {
@@ -1420,19 +2066,48 @@ function bindPattern(ctx, pattern, taint, srcNode) {
   if (pattern.type === "Identifier") ctx.env.set(pattern.name, taint);
   else if (pattern.type === "ObjectPattern")
     for (const p of pattern.properties) {
+      if (p.type === "RestElement") { bindPattern(ctx, p.argument, taint); continue; }
       const key = p.key?.name || p.key?.value;
-      let t = key && isSensitiveName(key) ? SRC : taint;
+      let t = key && isSensitiveName(key) ? taintForName(key) : taint;
       if (srcNode?.type === "Identifier" && key && !isSensitiveName(key)) {
         const kt = ctx.keyEnv.get(srcNode.name + "\0" + key);
         if (kt) t = kt;
         else if (!taint.has("src")) t = taint;
       }
       bindPattern(ctx, p.value, t);
-      if (srcNode?.type === "Identifier" && key &&
-          p.value.type === "Identifier") {
-        const kc = union(ctx.keyCb.get(srcNode.name + "\0" + key) || [],
-          globalKeyCb.get(srcNode.name + "\0" + key) || []);
-        if (kc.size) ctx.cbEnv.set(p.value.name, kc);
+      if (p.value.type === "Identifier" && key) {
+        const bound = p.value.name;
+        // const { console: c } = window / { document: d } = window
+        if (srcNode && ((srcNode.type === "Identifier" &&
+              ctx.windowAlias.has(srcNode.name)) ||
+            (srcNode.type === "MemberExpression" &&
+             ctx.windowAlias.has(srcNode.object?.name)))) {
+          if (key === "console") ctx.consoleAlias.add(bound);
+          if (key === "document") ctx.docAlias.add(bound);
+          if (key === "window" || key === "globalThis" || key === "self")
+            ctx.windowAlias.add(bound);
+          if (key === "localStorage" || key === "sessionStorage")
+            ctx.env.set(bound, new Set());
+        }
+        if (isConsoleObject(ctx, srcNode)) ctx.consoleMethod.add(bound);
+        if (srcNode?.type === "Identifier") {
+          const kc = union(ctx.keyCb.get(srcNode.name + "\0" + key) || [],
+            globalKeyCb.get(srcNode.name + "\0" + key) || []);
+          if (kc.size) ctx.cbEnv.set(bound, kc);
+          if (ctx.namespaceImports.has(srcNode.name)) {
+            const ec = union(exportedCb.get(key) || []);
+            if (functions.has("js:" + key)) ec.add("js:" + key);
+            if (ec.size) ctx.cbEnv.set(bound, ec);
+            if (exportedEnv.has(key)) ctx.env.set(bound, exportedEnv.get(key));
+          }
+        }
+        if (isRequireCall(srcNode)) {
+          // const { show } = require('./a.js')
+          const ec = union(exportedCb.get(key) || []);
+          if (functions.has("js:" + key)) ec.add("js:" + key);
+          if (ec.size) ctx.cbEnv.set(bound, ec);
+          if (exportedEnv.has(key)) ctx.env.set(bound, exportedEnv.get(key));
+        }
       }
     }
   else if (pattern.type === "ArrayPattern")
@@ -1472,12 +2147,30 @@ function jsCall(ctx, n) {
         if (srcNode.type === "ObjectExpression")
           for (const pr of srcNode.properties)
             if (pr.type === "Property") {
-              const k = String(pr.key.name || pr.key.value);
+              const k = pr.computed ? "*" : String(pr.key.name || pr.key.value);
               if (["innerHTML", "outerHTML", "textContent", "innerText"].includes(k))
                 sink(ctx, n, jsEval(ctx, pr.value),
                   `DOM insertion via Object.assign .${k}`);
-              if (target.type === "Identifier")
+              if (target.type === "Identifier") {
                 ctx.keyEnv.set(target.name + "\0" + k, jsEval(ctx, pr.value));
+                const pcbs = jsCallbackKeys(ctx, pr.value);
+                if (pcbs.size) {
+                  ctx.keyCb.set(target.name + "\0" + k,
+                    union(ctx.keyCb.get(target.name + "\0" + k) || [], pcbs));
+                  globalKeyCb.set(target.name + "\0" + k,
+                    union(globalKeyCb.get(target.name + "\0" + k) || [], pcbs));
+                  if (k !== "*")
+                    globalKeyCb.set("\0" + k,
+                      union(globalKeyCb.get("\0" + k) || [], pcbs));
+                }
+              }
+            }
+        if (srcNode.type === "Identifier" && target.type === "Identifier")
+          for (const [k, v] of ctx.keyCb)
+            if (k.startsWith(srcNode.name + "\0")) {
+              const entry = k.slice(srcNode.name.length + 1);
+              ctx.keyCb.set(target.name + "\0" + entry,
+                union(ctx.keyCb.get(target.name + "\0" + entry) || [], v));
             }
       }
       if (target.type === "Identifier")
@@ -1488,9 +2181,15 @@ function jsCall(ctx, n) {
     if (["push", "unshift", "splice", "add", "set"].includes(prop) &&
         obj.type === "Identifier") {
       ctx.env.set(obj.name, union(jsVarTaint(ctx, obj.name), ...argTaints));
-      const cbs = jsCallbackKeys(ctx, n.arguments[0]);
-      if (cbs.size && prop === "push") {
-        globalKeyCb.set("\0push", union(globalKeyCb.get("\0push") || [], cbs));
+      // a.push(fn) then a[0](...) / a[i](...): wildcard index entry.
+      for (const argNode of n.arguments) {
+        const cbs = jsCallbackKeys(ctx, argNode);
+        if (cbs.size) {
+          ctx.keyCb.set(obj.name + "\0*",
+            union(ctx.keyCb.get(obj.name + "\0*") || [], cbs));
+          globalKeyCb.set(obj.name + "\0*",
+            union(globalKeyCb.get(obj.name + "\0*") || [], cbs));
+        }
       }
       return new Set();
     }
@@ -1507,6 +2206,9 @@ function jsCall(ctx, n) {
       argTaints.forEach((t) => sink(ctx, n, t, `navigation via location.${prop}`));
     if (prop === "alert" && obj.name === "window")
       argTaints.forEach((t) => sink(ctx, n, t, "window.alert()"));
+    if (prop === "open" && obj.type === "Identifier" &&
+        ctx.windowAlias.has(obj.name))
+      argTaints.forEach((t) => sink(ctx, n, t, "navigation via window.open()"));
     if (prop && PSR3.includes(prop) &&
         (obj.type !== "Identifier" || ["logger", "winston", "log"].includes(obj.name)))
       argTaints.forEach((t) => sink(ctx, n, t, `logger .${prop}()`));
@@ -1533,16 +2235,18 @@ function jsCall(ctx, n) {
         return new Set();
       return jsEval(ctx, obj);
     }
-    if ((obj.name === "localStorage" || obj.name === "sessionStorage" ||
-         prop === "getItem") && prop === "getItem" &&
-        isSensitiveName(constStringJs(n.arguments[0]))) return SRC;
+    if (prop === "getItem" &&
+        (obj.name === "localStorage" || obj.name === "sessionStorage" ||
+         jsPropName(obj) === "localStorage" ||
+         jsPropName(obj) === "sessionStorage"))
+      return n.arguments[0] ? dynamicGetterTaint(ctx, n.arguments[0]) : SRC;
     const cbKeys = jsCallbackKeys(ctx, callee);
     const viaCb = invokeJsCallbacks(ctx, n, cbKeys, argTaints, n.arguments);
     if (viaCb) return viaCb;
     const via = prop ? callSummary(ctx, n, "jsmethod:" + prop, argTaints,
       `.${prop}()`, n.arguments) : null;
     if (via) return via;
-    if (prop && isSensitiveName(prop)) return SRC;
+    if (prop && isSensitiveName(prop)) return taintForName(prop);
     return union(jsEval(ctx, obj), ...argTaints);
   }
   if (callee.type === "Identifier") {
@@ -1563,12 +2267,41 @@ function jsCall(ctx, n) {
     const via = invokeJsCallbacks(ctx, n, jsCallbackKeys(ctx, callee),
       argTaints, n.arguments);
     if (via) return via;
-    if (isSensitiveName(callee.name)) return SRC;
+    if (isSensitiveName(callee.name)) return taintForName(callee.name);
     if (["Boolean", "isNaN", "isFinite"].includes(callee.name)) return new Set();
     return union(...argTaints);
   }
   jsEval(ctx, callee);
   return union(...argTaints);
+}
+function recordReturnContainerJs(ctx, expr) {
+  if (!expr) return;
+  const record = (key, valueNode) => {
+    const cbs = jsCallbackKeys(ctx, valueNode);
+    if (cbs.size)
+      ctx.returnKeyCb.set(key, union(ctx.returnKeyCb.get(key) || [], cbs));
+  };
+  if (expr.type === "ObjectExpression") {
+    for (const pr of expr.properties)
+      if (pr.type === "Property")
+        record(pr.computed ? "*" : String(pr.key.name || pr.key.value),
+          pr.value);
+  } else if (expr.type === "ArrayExpression")
+    expr.elements.forEach((e, i) => { if (e) record(String(i), e); });
+  else if (expr.type === "Identifier") {
+    for (const [k, v] of ctx.keyCb)
+      if (k.startsWith(expr.name + "\0"))
+        ctx.returnKeyCb.set(k.slice(expr.name.length + 1),
+          union(ctx.returnKeyCb.get(k.slice(expr.name.length + 1)) || [], v));
+  } else if (expr.type === "ConditionalExpression") {
+    recordReturnContainerJs(ctx, expr.consequent);
+    recordReturnContainerJs(ctx, expr.alternate);
+  } else if (expr.type === "LogicalExpression") {
+    recordReturnContainerJs(ctx, expr.left);
+    recordReturnContainerJs(ctx, expr.right);
+  } else if (expr.type === "CallExpression")
+    for (const [k, v] of ctx.lastReturnKeyCb || [])
+      ctx.returnKeyCb.set(k, union(ctx.returnKeyCb.get(k) || [], v));
 }
 function jsStmt(ctx, n) {
   if (!n || typeof n.type !== "string") return;
@@ -1583,7 +2316,20 @@ function jsStmt(ctx, n) {
         for (const k of ctx.lastCallCb || []) cbs.add(k);
         ctx.lastClosure = null; ctx.lastCallCb = new Set();
         if (d.id.type === "Identifier") {
-          ctx.env.set(d.id.name, t);
+          ctx.env.set(d.id.name,
+            /(sell|retail|price)/i.test(d.id.name) && d.init &&
+            isProvableMarkup(ctx, d.init, t) ? new Set() : t);
+          const strs = d.init ? resolveKeyStrings(ctx, d.init) : null;
+          if (strs) ctx.strEnv.set(d.id.name, strs);
+          for (const [k, v] of ctx.lastReturnKeyCb || []) {
+            ctx.keyCb.set(d.id.name + "\0" + k,
+              union(ctx.keyCb.get(d.id.name + "\0" + k) || [], v));
+            globalKeyCb.set(d.id.name + "\0" + k,
+              union(globalKeyCb.get(d.id.name + "\0" + k) || [], v));
+            globalKeyCb.set("\0" + k,
+              union(globalKeyCb.get("\0" + k) || [], v));
+          }
+          ctx.lastReturnKeyCb = new Map();
           noteConsoleBinding(ctx, d.id.name, d.init);
           if (cbs.size) ctx.cbEnv.set(d.id.name, cbs);
           recordJsContainer(ctx, d.id.name, d.init);
@@ -1607,6 +2353,7 @@ function jsStmt(ctx, n) {
         for (const k of jsCallbackKeys(ctx, n.argument)) ctx.returnCb.add(k);
         for (const k of ctx.lastCallCb || []) ctx.returnCb.add(k);
         ctx.lastCallCb = new Set();
+        recordReturnContainerJs(ctx, n.argument);
       }
       return;
     case "SwitchStatement": {
@@ -1641,6 +2388,15 @@ function jsStmt(ctx, n) {
     case "FunctionDeclaration": case "ClassDeclaration": return;
     case "ImportDeclaration":
       for (const s of n.specifiers) {
+        if (s.type === "ImportNamespaceSpecifier") {
+          ctx.namespaceImports.add(s.local.name);
+          for (const [k, v] of exportedCb)
+            ctx.keyCb.set(s.local.name + "\0" + k,
+              union(ctx.keyCb.get(s.local.name + "\0" + k) || [], v));
+          for (const [k, v] of exportedEnv)
+            ctx.keyEnv.set(s.local.name + "\0" + k, v);
+          continue;
+        }
         const imported = s.type === "ImportDefaultSpecifier" ? "default"
           : s.imported?.name || s.local.name;
         if (exportedEnv.has(imported)) ctx.env.set(s.local.name, exportedEnv.get(imported));
@@ -1740,21 +2496,28 @@ function rhsHasFloatOp(n) {
   visit(n);
   return found;
 }
-function sellBelowBuy(n) {
-  // Arithmetic on a cost value that is not a provable markup.
+// Markup declassification is strict: only a supplier-cost-derived
+// value marked up by a factor strictly above 1 (or a positive
+// addition on top of cost / a provable markup) becomes retail.
+// Exact cost (factor 1) and non-cost secrets (api_key * 2) never
+// declassify.
+function exprHasNonCostSecret(ctx, n) {
   let bad = false;
   const visit = (x) => {
     if (!x || typeof x !== "object" || bad) return;
-    if (x.kind === "bin" || x.type === "BinaryExpression") {
-      const op = x.type === "BinaryExpression" ? x.operator : x.type;
-      const lit = (y) => y?.kind === "number" ? Number(y.value)
-        : y?.type === "Literal" && typeof y.value === "number" ? y.value : null;
-      if (op === "-" || op === "/") bad = true;
-      if (op === "*") {
-        const k = lit(x.left) ?? lit(x.right);
-        if (k === null || k < 1) bad = true; // *$k unknown, *0.9 below buy
-      }
+    const name = x.kind === "variable" && typeof x.name === "string" ? x.name
+      : x.type === "Identifier" ? x.name : null;
+    if (name) {
+      const t = ctx.lang === "php" ? phpVarTaint(ctx, name)
+        : jsVarTaint(ctx, name);
+      if (t.has("src") && !t.has("cost")) bad = true;
+      if (isSensitiveName(name) && !isCostName(name)) bad = true;
     }
+    const key = x.kind === "offsetlookup" && x.offset?.kind === "string"
+      ? x.offset.value
+      : x.kind === "propertylookup" ? x.offset?.name
+      : x.type === "MemberExpression" ? jsPropName(x) : null;
+    if (key && isSensitiveName(key) && !isCostName(key)) bad = true;
     for (const v of Object.values(x)) {
       if (Array.isArray(v)) v.forEach(visit);
       else if (v && typeof v === "object") visit(v);
@@ -1763,23 +2526,47 @@ function sellBelowBuy(n) {
   visit(n);
   return bad;
 }
-function isProvableMarkup(n) {
-  if (!n || (n.kind !== "bin" && n.type !== "BinaryExpression")) return false;
-  const op = n.type === "BinaryExpression" ? n.operator : n.type;
+function isProvableMarkup(ctx, n, taint) {
+  if (!n || !taint?.has("cost") || exprHasNonCostSecret(ctx, n))
+    return false;
   const lit = (y) => y?.kind === "number" ? Number(y.value)
-    : y?.type === "Literal" && typeof y.value === "number" ? y.value : null;
-  if (op === "*") { const k = lit(n.left) ?? lit(n.right); return k !== null && k >= 1; }
-  if (op === "+") {
-    const k = lit(n.left) ?? lit(n.right);
-    return (k !== null && k > 0) || isProvableMarkup(n.left) || isProvableMarkup(n.right);
-  }
-  return false;
+    : y?.type === "Literal" && typeof y.value === "number" ? y.value
+    : y?.kind === "unary" && y.type === "-" ? -lit(y.what)
+    : y?.type === "UnaryExpression" && y.operator === "-"
+      ? -lit(y.argument) : null;
+  const check = (x) => {
+    if (!x) return false;
+    if (x.kind === "cast") return check(x.expr);
+    if (x.kind === "retif")
+      return check(x.trueExpr || x.test) && check(x.falseExpr);
+    if (x.type === "ConditionalExpression")
+      return check(x.consequent) && check(x.alternate);
+    const op = x.type === "BinaryExpression" ? x.operator : x.type;
+    if ((x.kind === "bin" || x.type === "BinaryExpression") && op === "*") {
+      const k = lit(x.left) ?? lit(x.right);
+      return k !== null && k > 1; // factor 1 is exact cost: fails
+    }
+    if ((x.kind === "bin" || x.type === "BinaryExpression") && op === "+") {
+      const k = lit(x.left) ?? lit(x.right);
+      const other = lit(x.left) !== null ? x.right : x.left;
+      const isAtom = (y) => y && y.kind !== "bin" &&
+        y.type !== "BinaryExpression";
+      // cost + 5 and (cost * 2) + 5 are markups; (cost * 0.9) + 5
+      // is not, however large the addition.
+      if (k !== null && k > 0) return isAtom(other) || check(other);
+      return (isAtom(x.left) && isAtom(x.right)) ||
+        check(x.left) || check(x.right);
+    }
+    return false;
+  };
+  return check(n);
 }
 function moneyAssignCheck(ctx, name, rhs, taint) {
   if (!rhs) return;
-  if (/(sell|retail|price)/i.test(name) && taint.has("src") && sellBelowBuy(rhs))
+  if (/(sell|retail|price)/i.test(name) && taint.has("src") &&
+      !isProvableMarkup(ctx, rhs, taint))
     report(ctx.file, line(rhs), "sell-below-buy",
-      `${name} derives from supplier cost by non-markup arithmetic`);
+      `${name} derives from a sensitive value without a provable supplier-cost markup above cost`);
   if (/cents/i.test(name)) {
     const v = rhs.kind === "number" ? Number(rhs.value)
       : rhs.type === "Literal" ? rhs.value : null;
@@ -1804,15 +2591,16 @@ function moneyArrayCheck(ctx, n, lang) {
   const cost = entries.suppliercost ?? entries.suppliercostcents ??
     entries.costprice ?? entries.wholesale ?? entries.wholesalecents ??
     entries.wholesaleprice ?? entries.purchasecost ?? entries.unitcost ??
-    entries.vendorcost ?? entries.vendorprice ?? entries.costcents ??
+    entries.vendorcost ?? entries.vendorcostcents ?? entries.vendorprice ??
+    entries.buyprice ?? entries.buypricecents ?? entries.costcents ??
     entries.providerprice ?? entries.cost;
   const sell = entries.retailprice ?? entries.retailpricecents ??
-    entries.sellprice ?? entries.sellpricecents ?? entries.price ??
-    entries.pricecents ?? entries.retailcents ?? entries.sellcents ??
+    entries.retailcents ?? entries.sellprice ?? entries.sellpricecents ??
+    entries.sellcents ?? entries.price ?? entries.pricecents ??
     entries.retail;
-  if (cost !== undefined && sell !== undefined && sell < cost)
+  if (cost !== undefined && sell !== undefined && sell <= cost)
     report(ctx.file, line(n), "sell-below-buy",
-      `literal sell price ${sell} is below literal supplier cost ${cost}`);
+      `literal sell price ${sell} is not above literal supplier cost ${cost}`);
 }
 function moneyLiteralPairCheck(ctx, node) {
   const pick = (names) => {
@@ -1823,65 +2611,465 @@ function moneyLiteralPairCheck(ctx, node) {
     return null;
   };
   const cost = pick(["suppliercost", "suppliercostcents", "wholesale",
-    "wholesalecents", "costprice", "purchasecost", "vendorcost"]);
-  const sell = pick(["retailprice", "retailpricecents", "sellprice",
-    "sellpricecents"]);
-  if (cost && sell && Math.min(...sell) < Math.max(...cost))
+    "wholesalecents", "costprice", "purchasecost", "vendorcost",
+    "vendorcostcents", "buyprice", "buypricecents"]);
+  const sell = pick(["retailprice", "retailpricecents", "retailcents",
+    "sellprice", "sellpricecents", "sellcents"]);
+  if (cost && sell && Math.min(...sell) <= Math.max(...cost))
     report(ctx.file, line(node), "sell-below-buy",
-      `literal sell price ${Math.min(...sell)} is below literal supplier cost ${Math.max(...cost)}`);
+      `literal sell price ${Math.min(...sell)} is not above literal supplier cost ${Math.max(...cost)}`);
 }
-// Idempotency: an executed balance/amount UPDATE needs a dominating
-// executed claim: an idempotency insert/check or claim call that
-// runs before the update and is not nested deeper than it (a claim
-// in a dead or merely conditional branch, or a string literal that
-// is never executed, does not waive). Every function is judged,
-// changed list or not; a full local scan judges the whole tree.
-function sqlStringPhp(n, vars) {
-  if (!n) return null;
+// Idempotency: an executed money UPDATE needs a dominating
+// executed idempotency claim that actually gates it. A claim is
+// an INSERT of an idempotency/unique key (a SELECT never waives,
+// a string literal never waives, a short-circuit/ternary/conditional
+// claim never waives). INSERT IGNORE plus an unconditional update
+// does not waive: the update must be guarded by an affected-rows
+// check on the claim (early return/rollback, or update inside the
+// positive branch), or the claim must land inside the same
+// transaction after the update with an affected-rows rollback
+// guard before COMMIT, or the UPDATE itself must be an atomic
+// state/idempotency transition. Claim helpers are resolved by
+// body, whatever their name: an empty claim_idempotency() waives
+// nothing, a helper that returns its affected-rows result or
+// exits on a duplicate claim waives when the caller honours it.
+// Every function and the top level are judged, changed list or not.
+function sqlStringsPhp(n, vars) {
+  if (!n) return new Set();
   const direct = constStringPhp(n);
-  if (direct !== null) return direct;
+  if (direct !== null) return new Set([direct]);
   if (n.kind === "variable" && typeof n.name === "string")
-    return vars.get(n.name) || null;
+    return new Set(vars.get(n.name) || []);
   if (n.kind === "encapsed")
-    return n.value.map((part) =>
+    return new Set([n.value.map((part) =>
       part.expression?.kind === "string" ? part.expression.value : " ? ")
-      .join("");
+      .join("")]);
   if (n.kind === "bin" && n.type === ".") {
-    const a = sqlStringPhp(n.left, vars), b = sqlStringPhp(n.right, vars);
-    return a !== null || b !== null ? (a || " ? ") + (b || " ? ") : null;
+    const a = sqlStringsPhp(n.left, vars), b = sqlStringsPhp(n.right, vars);
+    if (!a.size && !b.size) return new Set();
+    const out = new Set();
+    for (const x of a.size ? a : [" ? "])
+      for (const y of b.size ? b : [" ? "]) out.add(x + y);
+    return out;
   }
-  if (n.kind === "call") { // $wpdb->prepare(fmt, ...) / sprintf(fmt, ...)
-    const fmt = sqlStringPhp(n.arguments?.[0], vars);
-    if (fmt !== null) return fmt;
+  if (n.kind === "retif")
+    return union(sqlStringsPhp(n.trueExpr || n.test, vars),
+      sqlStringsPhp(n.falseExpr, vars));
+  if (n.kind === "match")
+    return union(...(n.arms || []).map((a) => sqlStringsPhp(a.body, vars)));
+  if (n.kind === "bin" && n.type === "??")
+    return union(sqlStringsPhp(n.left, vars), sqlStringsPhp(n.right, vars));
+  if (n.kind === "call") // $wpdb->prepare(fmt, ...) / sprintf(fmt, ...)
+    return sqlStringsPhp(n.arguments?.[0], vars);
+  if (n.kind === "cast") return sqlStringsPhp(n.expr, vars);
+  return new Set();
+}
+function sqlStringsJs(n, vars) {
+  if (!n) return new Set();
+  const direct = constStringJs(n);
+  if (direct !== null) return new Set([direct]);
+  if (n.type === "TemplateLiteral")
+    return new Set([n.quasis.map((q) => q.value.cooked || "").join(" ? ")]);
+  if (n.type === "Identifier") return new Set(vars.get(n.name) || []);
+  if (n.type === "BinaryExpression" && n.operator === "+") {
+    const a = sqlStringsJs(n.left, vars), b = sqlStringsJs(n.right, vars);
+    if (!a.size && !b.size) return new Set();
+    const out = new Set();
+    for (const x of a.size ? a : [" ? "])
+      for (const y of b.size ? b : [" ? "]) out.add(x + y);
+    return out;
+  }
+  if (n.type === "ConditionalExpression")
+    return union(sqlStringsJs(n.consequent, vars),
+      sqlStringsJs(n.alternate, vars));
+  if (n.type === "LogicalExpression")
+    return union(sqlStringsJs(n.left, vars), sqlStringsJs(n.right, vars));
+  return new Set();
+}
+const normalizeSql = (sql) => String(sql)
+  .replace(/^\s*(--[^\n]*\n|#[^\n]*\n|\/\*[\s\S]*?\*\/\s*)+/, "")
+  .trim();
+function sqlVerb(sql) {
+  const s = normalizeSql(sql);
+  const m = s.match(/^(update|insert|replace|delete|select|start|begin|commit|rollback)\b/i);
+  if (m) return m[1].toLowerCase();
+  if (/^with\b/i.test(s)) {
+    // WITH t AS (...) UPDATE/INSERT/REPLACE ... (main statement)
+    const main = s.match(/\)\s*(update|insert|replace|delete)\b/i);
+    if (main) return main[1].toLowerCase();
   }
   return null;
 }
-function moneyEventsPhp(fn) {
-  const events = [];
-  const vars = new Map();
+const isMoneySql = (sql) => {
+  const verb = sqlVerb(sql);
+  const money = /(balance|amount_cents|wallet|ledger|held_cents)/i.test(sql);
+  if (!money) return false;
+  if (verb === "update" || verb === "replace") return true;
+  if (verb === "insert" && /on\s+duplicate\s+key\s+update/i.test(sql))
+    return true;
+  return false;
+};
+const isClaimSql = (sql) => sqlVerb(sql) === "insert" &&
+  (/idempot/i.test(sql) ||
+   (/insert\s+ignore/i.test(sql) && /claim/i.test(sql)));
+const isAtomicSql = (sql) =>
+  (/not\s+exists\s*\([^)]*idempot/i.test(sql) ||
+   /where[^;]*idempotency_key\s*=/i.test(sql) ||
+   // Atomic state transition: SET state='x' WHERE state='y'
+   (/\bset\b[^;]*\b(state|status)\s*=/i.test(sql) &&
+    /\bwhere\b[^;]*\b(state|status)\s*=/i.test(sql)));
+const isTxSql = (sql) => /^(start\s+transaction|begin)\b/i.test(normalizeSql(sql));
+const isCommitSql = (sql) => /^commit\b/i.test(normalizeSql(sql));
+const isRollbackSql = (sql) => /^rollback\b/i.test(normalizeSql(sql));
+
+// Guard tokens referenced by a test expression: variables and
+// affected-rows properties ($c->affected_rows, $wpdb->rows_affected,
+// result.affectedRows).
+function guardTokensPhp(n, out = new Set()) {
+  if (!n || typeof n !== "object") return out;
+  if (n.kind === "variable" && typeof n.name === "string") out.add(n.name);
+  if ((n.kind === "propertylookup" || n.kind === "nullsafepropertylookup") &&
+      ["affected_rows", "rows_affected"].includes(n.offset?.name))
+    out.add("affected:" + (n.what?.name || "?"));
+  for (const v of Object.values(n)) {
+    if (Array.isArray(v)) v.forEach((c) => guardTokensPhp(c, out));
+    else if (v && typeof v === "object" && v.kind) guardTokensPhp(v, out);
+  }
+  return out;
+}
+function guardTokensJs(n, out = new Set()) {
+  if (!n || typeof n.type !== "string") return out;
+  if (n.type === "Identifier") out.add(n.name);
+  if (n.type === "MemberExpression" &&
+      ["affectedRows", "rowCount", "changes"].includes(jsPropName(n)))
+    out.add("affected:" + (n.object?.name || "?"));
+  for (const v of Object.values(n)) {
+    if (Array.isArray(v)) v.forEach((c) => guardTokensJs(c, out));
+    else if (v && typeof v === "object" && v.type) guardTokensJs(v, out);
+  }
+  return out;
+}
+// Is this test a "claim failed" check (1 !== $r, !$r, $r === 0,
+// empty($r), result.affectedRows !== 1)? Or a "claim won" check?
+function guardPolarityPhp(n) {
+  if (!n) return null;
+  if (n.kind === "unary" && n.type === "!") {
+    const p = guardPolarityPhp(n.what);
+    return p === "won" ? "failed" : p === "failed" ? "won" : "failed";
+  }
+  if (n.kind === "call" && (n.what?.name || "").toLowerCase() === "empty")
+    return "failed";
+  if (n.kind === "bin") {
+    const lit = (x) => x?.kind === "number" ? Number(x.value)
+      : x?.kind === "boolean" ? x.value : null;
+    const k = lit(n.left) ?? lit(n.right);
+    if (["!==", "!=", "<", "<="].includes(n.type) && (k === 1 || k === true))
+      return "failed";
+    if (["===", "=="].includes(n.type) && (k === 0 || k === false))
+      return "failed";
+    if (["===", "==", ">=", ">"].includes(n.type) && (k === 1 || k === true))
+      return "won";
+    if (n.type === "&&") {
+      const a = guardPolarityPhp(n.left), b = guardPolarityPhp(n.right);
+      return a === "failed" || b === "failed" ? "failed"
+        : a === "won" || b === "won" ? "won" : null;
+    }
+    if (n.type === "||") {
+      const a = guardPolarityPhp(n.left), b = guardPolarityPhp(n.right);
+      return a === "failed" && b === "failed" ? "failed" : null;
+    }
+  }
+  if (n.kind === "variable" || n.kind === "propertylookup" ||
+      n.kind === "call") return "won";
+  return null;
+}
+function guardPolarityJs(n) {
+  if (!n) return null;
+  if (n.type === "UnaryExpression" && n.operator === "!") {
+    const p = guardPolarityJs(n.argument);
+    return p === "won" ? "failed" : p === "failed" ? "won" : "failed";
+  }
+  if (n.type === "BinaryExpression") {
+    const lit = (x) => x?.type === "Literal" ? x.value : null;
+    const k = lit(n.left) ?? lit(n.right);
+    if (["!==", "!="].includes(n.operator) && (k === 1 || k === true))
+      return "failed";
+    if (["===", "=="].includes(n.operator) && (k === 0 || k === false))
+      return "failed";
+    if (["===", "==", ">=", ">"].includes(n.operator) && (k === 1 || k === true))
+      return "won";
+  }
+  if (n.type === "LogicalExpression" && n.operator === "&&") {
+    const a = guardPolarityJs(n.left), b = guardPolarityJs(n.right);
+    return a === "failed" || b === "failed" ? "failed"
+      : a === "won" || b === "won" ? "won" : null;
+  }
+  if (n.type === "Identifier" || n.type === "MemberExpression" ||
+      n.type === "CallExpression") return "won";
+  return null;
+}
+const branchExitsPhp = (n) => {
+  let found = false;
+  walkPhp(n || {}, (x) => {
+    if (["return", "throw", "exit", "die", "break", "continue"].includes(x.kind))
+      found = true;
+    if (x.kind === "call") {
+      const sqls = sqlStringsPhp(x.arguments?.[0], new Map());
+      for (const sql of sqls) if (isRollbackSql(sql)) found = true;
+      if ((x.what?.name || "").toLowerCase() === "wp_die") found = true;
+    }
+  });
+  return found;
+};
+const branchRollsBackPhp = (n) => {
+  let found = false;
+  walkPhp(n || {}, (x) => {
+    if (x.kind === "call")
+      for (const sql of sqlStringsPhp(x.arguments?.[0], new Map()))
+        if (isRollbackSql(sql)) found = true;
+  });
+  return found;
+};
+
+// Resolve a claim helper by body: does calling it execute a
+// dominating claim insert, and does it return the affected-rows
+// result or exit/throw on a duplicate?
+const claimHelperCache = new Map();
+function claimHelperInfo(keys, seen = new Set()) {
+  for (const key of keys) {
+    if (claimHelperCache.has(key)) {
+      const hit = claimHelperCache.get(key);
+      if (hit) return hit;
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let info = null;
+    for (const fn of functions.get(key) || []) {
+      const { events, guards } = fn.lang === "php"
+        ? moneyEventsPhp(fn, seen) : moneyEventsJs(fn, seen);
+      const claims = events.filter((e) => e.claim && !e.dead);
+      if (!claims.length) continue;
+      // The claim must dominate the helper body (not conditional).
+      const claim = claims.find((e) => e.depth === 0) || claims[0];
+      if (claim.depth > 0) continue;
+      const tokens = claimTokens(claim);
+      const exitsOnFail = guards.some((g) => g.kind === "after" &&
+        g.polarity === "failed" && g.exits &&
+        [...g.tokens].some((t) => tokens.has(t)));
+      const returnsGuard = fnReturnsClaimResult(fn, claim);
+      info = { claim: true, exitsOnFail, returnsGuard };
+      break;
+    }
+    claimHelperCache.set(key, info);
+    if (info) return info;
+  }
+  return null;
+}
+function claimTokens(ev) {
+  const out = new Set();
+  if (ev.resultVar) out.add(ev.resultVar);
+  if (ev.objectVar) out.add("affected:" + ev.objectVar);
+  out.add("affected:?");
+  return out;
+}
+function fnReturnsClaimResult(fn, claim) {
+  let found = false;
+  const checkExpr = (n, lang) => {
+    if (!n || found) return;
+    const tokens = lang === "php" ? guardTokensPhp(n) : guardTokensJs(n);
+    const ct = claimTokens(claim);
+    if ([...tokens].some((t) => ct.has(t))) found = true;
+    // return $db->query('INSERT IGNORE ... idempotency ...')
+    const sqls = lang === "php"
+      ? sqlStringsPhp(n.arguments?.[0], new Map())
+      : sqlStringsJs(n.arguments?.[0], new Map());
+    for (const sql of sqls) if (isClaimSql(sql)) found = true;
+    // return reserve_once(...) nested helper
+    const keys = helperKeysForCall(fn, n);
+    if (keys.length && claimHelperInfo(keys)?.returnsGuard) found = true;
+  };
+  if (fn.lang === "php")
+    walkPhp(fn.body || {}, (x) => {
+      if (x.kind === "return" && x.expr) checkExpr(x.expr, "php");
+    });
+  else
+    walkJs(fn.body || {}, (x) => {
+      if (x.type === "ReturnStatement" && x.argument)
+        checkExpr(x.argument, "js");
+    });
+  return found;
+}
+function helperKeysForCall(fn, n) {
+  if (!n) return [];
+  if (fn.lang === "php" && n.kind === "call") {
+    const method = (n.what?.offset?.name || "").toLowerCase();
+    if (method) return ["phpmethod:" + method];
+    const name = (n.what?.name || "").toLowerCase().replace(/^\\/, "");
+    if (!name) return [];
+    const short = name.split("\\").pop();
+    const alias = phpUseAlias.get(fn.file)?.get(short);
+    return ["php:" + (alias || name), "php:" + short];
+  }
+  if (fn.lang === "js" && n.type === "CallExpression") {
+    if (n.callee?.type === "Identifier") return ["js:" + n.callee.name];
+    if (n.callee?.type === "MemberExpression") {
+      const prop = jsPropName(n.callee);
+      return prop ? ["jsmethod:" + prop, "js:" + prop] : [];
+    }
+  }
+  return [];
+}
+
+function moneyEventsPhp(fn, seen = new Set()) {
+  const events = [], guards = [];
+  let vars = new Map();       // var -> Set of possible SQL strings
+  let prepared = new Map();   // stmt var -> Set of SQL strings
+  const aliases = new Map();  // guard var -> Set of source tokens
   let seq = 0;
-  const visitExpr = (n, depth, dead) => {
-    if (!n || typeof n !== "object") return;
+  const snapshotVars = () => ({
+    vars: new Map([...vars].map(([k, v]) => [k, new Set(v)])),
+    prepared: new Map([...prepared].map(([k, v]) => [k, new Set(v)])),
+  });
+  const restoreVars = (snap) => { vars = snap.vars; prepared = snap.prepared; };
+  const mergeVars = (a, b) => {
+    const merge = (x, y) => {
+      const out = new Map(x);
+      for (const [k, v] of y) out.set(k, union(out.get(k) || [], v));
+      return out;
+    };
+    vars = merge(a.vars, b.vars);
+    prepared = merge(a.prepared, b.prepared);
+  };
+  const pushSql = (sqls, depth, dead, resultVar, objectVar) => {
+    for (const sql of sqls)
+      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
+        claim: isClaimSql(sql), money: isMoneySql(sql),
+        tx: isTxSql(sql), commit: isCommitSql(sql),
+        rollback: isRollbackSql(sql) });
+  };
+  const visitExpr = (n, depth, dead, resultVar = null) => {
+    if (!n || typeof n !== "object" || !n.kind) return;
     if (n.kind === "assign" && n.left?.kind === "variable" &&
         typeof n.left.name === "string") {
-      const sql = sqlStringPhp(n.right, vars);
-      if (sql !== null) vars.set(n.left.name, sql);
+      const sqls = sqlStringsPhp(n.right, vars);
+      if (sqls.size) vars.set(n.left.name, sqls);
+      else if (n.operator === "=") vars.delete(n.left.name);
+      // $stmt = $pdo->prepare(sql)
+      if (n.right?.kind === "call" &&
+          (n.right.what?.offset?.name || "").toLowerCase() === "prepare")
+        prepared.set(n.left.name,
+          sqlStringsPhp(n.right.arguments?.[0], vars));
+      if (n.right?.kind === "call" &&
+          (n.right.what?.name || "").toLowerCase() === "mysqli_prepare")
+        prepared.set(n.left.name,
+          sqlStringsPhp(n.right.arguments?.[1], vars));
+      const tokens = guardTokensPhp(n.right);
+      if (tokens.size) aliases.set(n.left.name, tokens);
+      visitExpr(n.right, depth, dead, n.left.name);
+      return;
+    }
+    if (n.kind === "bin" && ["&&", "||", "and", "or", "??"].includes(n.type)) {
+      visitExpr(n.left, depth, dead);
+      const litDead = n.left?.kind === "boolean" &&
+        ((["&&", "and"].includes(n.type) && !n.left.value) ||
+         (["||", "or"].includes(n.type) && !!n.left.value));
+      const litLive = n.left?.kind === "boolean" &&
+        ((["&&", "and"].includes(n.type) && !!n.left.value) ||
+         (["||", "or"].includes(n.type) && !n.left.value));
+      // Short-circuit claim may not run: deeper than the update.
+      visitExpr(n.right, litLive ? depth : depth + 1, dead || litDead);
+      return;
+    }
+    if (n.kind === "retif") {
+      visitExpr(n.test, depth, dead);
+      const testDead = n.test?.kind === "boolean" && !n.test.value;
+      const elseDead = n.test?.kind === "boolean" && !!n.test.value;
+      const pre = snapshotVars();
+      visitExpr(n.trueExpr || n.test,
+        n.test?.kind === "boolean" && n.test.value ? depth : depth + 1,
+        dead || testDead, resultVar);
+      const thenSnap = snapshotVars();
+      restoreVars(pre);
+      visitExpr(n.falseExpr,
+        n.test?.kind === "boolean" && !n.test.value ? depth : depth + 1,
+        dead || elseDead, resultVar);
+      mergeVars(thenSnap, snapshotVars());
+      return;
+    }
+    if (n.kind === "match") {
+      visitExpr(n.cond, depth, dead);
+      const pre = snapshotVars();
+      let joined = pre;
+      for (const arm of n.arms || []) {
+        restoreVars(snapshotVars.call(null) && {
+          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
+          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+        });
+        visitExpr(arm.body, depth + 1, dead, resultVar);
+        const armSnap = snapshotVars();
+        restoreVars(joined);
+        mergeVars(joined, armSnap);
+        joined = snapshotVars();
+      }
+      restoreVars(joined);
+      return;
     }
     if (n.kind === "call") {
       const method = (n.what?.offset?.name || "").toLowerCase();
       const fname = (n.what?.name || "").toLowerCase().split("\\").pop();
-      const executing = ["query", "exec", "execute", "prepare", "get_row",
-        "get_var", "get_results", "get_col"].includes(method) ||
+      const objectVar = n.what?.what?.kind === "variable"
+        ? n.what.what.name : null;
+      const executing = ["query", "exec", "get_row", "get_var",
+        "get_results", "get_col"].includes(method) ||
         ["mysqli_query", "pg_query", "mysql_query"].includes(fname);
-      const sqlArg = fname.startsWith("mysqli") || fname.startsWith("pg_")
-        ? n.arguments?.[1] : n.arguments?.[0];
-      const sql = executing ? sqlStringPhp(sqlArg, vars) : null;
-      if (sql !== null && method !== "prepare")
-        events.push({ sql, depth, dead, seq: seq++ });
-      const claimCall = /(claim|reserve)[a-z_]*idempot|idempot[a-z_]*(claim|reserve)/.test(fname) ||
-        /(claim|reserve)[a-z_]*idempot|idempot[a-z_]*(claim|reserve)/.test(method);
-      if (claimCall) events.push({ sql: "INSERT idempotency claim",
-        depth, dead, seq: seq++ });
+      if (executing) {
+        const sqlArg = fname.startsWith("mysqli") || fname.startsWith("pg_")
+          ? n.arguments?.[1] : n.arguments?.[0];
+        pushSql(sqlStringsPhp(sqlArg, vars), depth, dead,
+          resultVar, objectVar);
+      }
+      if (method === "execute" && objectVar && prepared.has(objectVar))
+        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar);
+      if (fname === "mysqli_stmt_execute" &&
+          n.arguments?.[0]?.kind === "variable" &&
+          prepared.has(n.arguments[0].name))
+        pushSql(prepared.get(n.arguments[0].name), depth, dead,
+          resultVar, null);
+      if ((method === "update" || method === "replace") &&
+          n.arguments?.[1]?.kind === "array") {
+        // $wpdb->update(table, data, where) / $wpdb->replace(...)
+        const keysOf = (arr) => (arr?.items || []).filter(Boolean)
+          .map((i) => i.key?.kind === "string" ? i.key.value : null)
+          .filter(Boolean);
+        const dataKeys = keysOf(n.arguments[1]);
+        const whereKeys = keysOf(n.arguments[2]);
+        const table = constStringPhp(n.arguments[0]) || " ? ";
+        const sql = `UPDATE ${table} SET ${dataKeys.map((k) => k + " = ?").join(", ")}` +
+          (whereKeys.length
+            ? ` WHERE ${whereKeys.map((k) => k + " = ?").join(" AND ")}` : "");
+        if (method === "replace")
+          events.push({ sql: `REPLACE INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`,
+            depth, dead, seq: seq++, resultVar, objectVar,
+            claim: false, money: isMoneySql(
+              `REPLACE INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`),
+            tx: false, commit: false, rollback: false });
+        else
+          events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
+            claim: false, money: isMoneySql(sql),
+            tx: false, commit: false, rollback: false });
+      }
+      // Claim helper resolved by body, whatever its name.
+      const info = claimHelperInfo(helperKeysForCall(fn, n), seen);
+      if (info)
+        events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
+          seq: seq++, resultVar, objectVar, claim: true, money: false,
+          tx: false, commit: false, rollback: false,
+          helperExits: info.exitsOnFail,
+          helperReturns: info.returnsGuard });
+      (n.arguments || []).forEach((a) => visitExpr(a, depth, dead));
+      if (n.what?.what) visitExpr(n.what.what, depth, dead);
+      return;
     }
     for (const v of Object.values(n)) {
       const skip = (c) => ["if", "while", "do", "for", "foreach",
@@ -1890,12 +3078,8 @@ function moneyEventsPhp(fn) {
       if (Array.isArray(v)) v.forEach((c) => {
         if (c?.kind && !skip(c)) visitExpr(c, depth, dead);
       });
-      else if (v && typeof v === "object" && v.kind && !skip(v)) {
-        const childDead = dead ||
-          (n.kind === "bin" && ["&&", "and"].includes(n.type) &&
-           v === n.right && n.left?.kind === "boolean" && !n.left.value);
-        visitExpr(v, depth, childDead);
-      }
+      else if (v && typeof v === "object" && v.kind && !skip(v))
+        visitExpr(v, depth, dead);
     }
   };
   const visitStmt = (n, depth, dead) => {
@@ -1908,24 +3092,70 @@ function moneyEventsPhp(fn) {
       return;
     }
     if (n.kind === "if") {
+      const testStart = seq;
       visitExpr(n.test, depth, dead);
+      const tokens = guardTokensPhp(n.test);
+      // if (!reserve_once($db)) / if (1 !== $db->query(claim)):
+      // the claim call is inside the guard test itself.
+      for (const e of events)
+        if (e.claim && e.seq >= testStart && !e.resultVar) {
+          e.resultVar = "\0guardcall" + testStart;
+          tokens.add(e.resultVar);
+        }
+      const polarity = guardPolarityPhp(n.test);
       const testDead = n.test?.kind === "boolean" && !n.test.value;
       const elseDead = n.test?.kind === "boolean" && !!n.test.value;
-      visitStmt(n.body, depth + 1, dead || testDead);
-      if (n.alternate) visitStmt(n.alternate, depth + 1, dead || elseDead);
+      const bodyDepth = n.test?.kind === "boolean" && n.test.value
+        ? depth : depth + 1; // if (true) { claim } dominates
+      const elseDepth = n.test?.kind === "boolean" && !n.test.value
+        ? depth : depth + 1;
+      const pre = snapshotVars();
+      const startSeq = seq;
+      visitStmt(n.body, bodyDepth, dead || testDead);
+      if (tokens.size && polarity)
+        guards.push({ kind: polarity === "won" ? "inside" : "after",
+          polarity, tokens, depth, seq: startSeq, endSeq: seq,
+          exits: branchExitsPhp(n.body),
+          rollsBack: branchRollsBackPhp(n.body), aliases });
+      const thenSnap = snapshotVars();
+      restoreVars(pre);
+      const elseStart = seq;
+      if (n.alternate) visitStmt(n.alternate, elseDepth, dead || elseDead);
+      if (n.alternate && tokens.size && polarity)
+        guards.push({ kind: polarity === "failed" ? "inside" : "after",
+          polarity: polarity === "failed" ? "won" : "failed",
+          tokens, depth, seq: elseStart, endSeq: seq,
+          exits: branchExitsPhp(n.alternate),
+          rollsBack: branchRollsBackPhp(n.alternate), aliases });
+      mergeVars(thenSnap, snapshotVars());
       return;
     }
     if (["while", "do", "for", "foreach"].includes(n.kind)) {
       const loopDead = n.test?.kind === "boolean" && !n.test.value;
       if (n.test) visitExpr(n.test, depth, dead);
       if (n.source) visitExpr(n.source, depth, dead);
+      if (n.init) visitStmt(n.init, depth, dead);
+      const pre = snapshotVars();
       visitStmt(n.body, depth + 1, dead || loopDead);
+      mergeVars(pre, snapshotVars());
       return;
     }
     if (n.kind === "switch") {
       visitExpr(n.test, depth, dead);
-      for (const c of n.body?.children || [])
+      const pre = snapshotVars();
+      let joined = pre;
+      for (const c of n.body?.children || []) {
+        restoreVars({
+          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
+          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+        });
         visitStmt(c.body, depth + 1, dead);
+        const caseSnap = snapshotVars();
+        restoreVars(joined);
+        mergeVars(joined, caseSnap);
+        joined = snapshotVars();
+      }
+      restoreVars(joined);
       return;
     }
     if (n.kind === "try") {
@@ -1937,33 +3167,183 @@ function moneyEventsPhp(fn) {
     visitExpr(n, depth, dead);
   };
   visitStmt(fn.body, 0, false);
-  return events;
+  return { events, guards, aliases };
 }
-function moneyEventsJs(fn) {
-  const events = [];
+function moneyEventsJs(fn, seen = new Set()) {
+  const events = [], guards = [];
+  let vars = new Map(), prepared = new Map();
+  const aliases = new Map();
   let seq = 0;
-  const visit = (n, depth, dead) => {
+  const snapshotVars = () => ({
+    vars: new Map([...vars].map(([k, v]) => [k, new Set(v)])),
+    prepared: new Map([...prepared].map(([k, v]) => [k, new Set(v)])),
+  });
+  const restoreVars = (snap) => { vars = snap.vars; prepared = snap.prepared; };
+  const mergeVars = (a, b) => {
+    const merge = (x, y) => {
+      const out = new Map(x);
+      for (const [k, v] of y) out.set(k, union(out.get(k) || [], v));
+      return out;
+    };
+    vars = merge(a.vars, b.vars);
+    prepared = merge(a.prepared, b.prepared);
+  };
+  const pushSql = (sqls, depth, dead, resultVar, objectVar) => {
+    for (const sql of sqls)
+      events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
+        claim: isClaimSql(sql), money: isMoneySql(sql),
+        tx: isTxSql(sql), commit: isCommitSql(sql),
+        rollback: isRollbackSql(sql) });
+  };
+  const branchExitsJs = (n) => {
+    let found = false;
+    walkJs(n || {}, (x) => {
+      if (["ReturnStatement", "ThrowStatement", "BreakStatement",
+           "ContinueStatement"].includes(x.type)) found = true;
+      if (x.type === "CallExpression")
+        for (const sql of sqlStringsJs(x.arguments?.[0], new Map()))
+          if (isRollbackSql(sql)) found = true;
+    });
+    return found;
+  };
+  const branchRollsBackJs = (n) => {
+    let found = false;
+    walkJs(n || {}, (x) => {
+      if (x.type === "CallExpression")
+        for (const sql of sqlStringsJs(x.arguments?.[0], new Map()))
+          if (isRollbackSql(sql)) found = true;
+    });
+    return found;
+  };
+  const visit = (n, depth, dead, resultVar = null) => {
     if (!n || typeof n.type !== "string") return;
     if (["FunctionDeclaration", "FunctionExpression",
          "ArrowFunctionExpression"].includes(n.type) && n !== fn.node) return;
     if (n.type === "IfStatement") {
+      const testStart = seq;
       visit(n.test, depth, dead);
+      const tokens = guardTokensJs(n.test);
+      for (const e of events)
+        if (e.claim && e.seq >= testStart && !e.resultVar) {
+          e.resultVar = "\0guardcall" + testStart;
+          tokens.add(e.resultVar);
+        }
+      const polarity = guardPolarityJs(n.test);
       const testDead = n.test?.type === "Literal" && !n.test.value;
-      visit(n.consequent, depth + 1, dead || testDead);
-      if (n.alternate) visit(n.alternate, depth + 1, dead);
+      const elseDead = n.test?.type === "Literal" && !!n.test.value;
+      const bodyDepth = n.test?.type === "Literal" && n.test.value
+        ? depth : depth + 1;
+      const elseDepth = n.test?.type === "Literal" && !n.test.value
+        ? depth : depth + 1;
+      const pre = snapshotVars();
+      const startSeq = seq;
+      visit(n.consequent, bodyDepth, dead || testDead);
+      if (tokens.size && polarity)
+        guards.push({ kind: polarity === "won" ? "inside" : "after",
+          polarity, tokens, depth, seq: startSeq, endSeq: seq,
+          exits: branchExitsJs(n.consequent),
+          rollsBack: branchRollsBackJs(n.consequent), aliases });
+      const thenSnap = snapshotVars();
+      restoreVars(pre);
+      const elseStart = seq;
+      if (n.alternate) visit(n.alternate, elseDepth, dead || elseDead);
+      if (n.alternate && tokens.size && polarity)
+        guards.push({ kind: polarity === "failed" ? "inside" : "after",
+          polarity: polarity === "failed" ? "won" : "failed",
+          tokens, depth, seq: elseStart, endSeq: seq,
+          exits: branchExitsJs(n.alternate),
+          rollsBack: branchRollsBackJs(n.alternate), aliases });
+      mergeVars(thenSnap, snapshotVars());
+      return;
+    }
+    if (["ForStatement", "ForOfStatement", "ForInStatement",
+         "WhileStatement", "DoWhileStatement"].includes(n.type)) {
+      const pre = snapshotVars();
+      visit(n.init || n.left, depth, dead);
+      visit(n.test, depth, dead);
+      visit(n.body, depth + 1, dead);
+      mergeVars(pre, snapshotVars());
+      return;
+    }
+    if (n.type === "SwitchStatement") {
+      visit(n.discriminant, depth, dead);
+      const pre = snapshotVars();
+      let joined = pre;
+      for (const c of n.cases) {
+        restoreVars({
+          vars: new Map([...pre.vars].map(([k, v]) => [k, new Set(v)])),
+          prepared: new Map([...pre.prepared].map(([k, v]) => [k, new Set(v)])),
+        });
+        c.consequent.forEach((stmt) => visit(stmt, depth + 1, dead));
+        const caseSnap = snapshotVars();
+        restoreVars(joined);
+        mergeVars(joined, caseSnap);
+        joined = snapshotVars();
+      }
+      restoreVars(joined);
+      return;
+    }
+    if (n.type === "ConditionalExpression") {
+      visit(n.test, depth, dead);
+      const pre = snapshotVars();
+      visit(n.consequent, depth + 1, dead, resultVar);
+      const thenSnap = snapshotVars();
+      restoreVars(pre);
+      visit(n.alternate, depth + 1, dead, resultVar);
+      mergeVars(thenSnap, snapshotVars());
+      return;
+    }
+    if (n.type === "LogicalExpression") {
+      visit(n.left, depth, dead);
+      visit(n.right, depth + 1, dead, resultVar);
+      return;
+    }
+    if (n.type === "VariableDeclarator" && n.id?.type === "Identifier") {
+      const sqls = sqlStringsJs(n.init, vars);
+      if (sqls.size) vars.set(n.id.name, sqls);
+      if (n.init?.type === "CallExpression" &&
+          jsPropName(n.init.callee) === "prepare")
+        prepared.set(n.id.name, sqlStringsJs(n.init.arguments?.[0], vars));
+      const tokens = guardTokensJs(n.init);
+      if (tokens.size) aliases.set(n.id.name, tokens);
+      visit(n.init, depth, dead, n.id.name);
+      return;
+    }
+    if (n.type === "AssignmentExpression" && n.left?.type === "Identifier") {
+      const sqls = sqlStringsJs(n.right, vars);
+      if (sqls.size) vars.set(n.left.name, sqls);
+      else if (n.operator === "=") vars.delete(n.left.name);
+      if (n.right?.type === "CallExpression" &&
+          jsPropName(n.right.callee) === "prepare")
+        prepared.set(n.left.name, sqlStringsJs(n.right.arguments?.[0], vars));
+      const tokens = guardTokensJs(n.right);
+      if (tokens.size) aliases.set(n.left.name, tokens);
+      visit(n.right, depth, dead, n.left.name);
       return;
     }
     if (n.type === "CallExpression") {
       const prop = n.callee?.type === "MemberExpression"
-        ? (n.callee.computed ? constStringJs(n.callee.property)
-                             : n.callee.property.name) : null;
-      if (["query", "exec", "execute"].includes(prop)) {
-        const sql = constStringJs(n.arguments[0]);
-        if (sql !== null) events.push({ sql, depth, dead, seq: seq++ });
-      }
-      const fname = n.callee?.name || prop || "";
-      if (/(claim|reserve)[A-Za-z_]*[Ii]dempot|[Ii]dempot[A-Za-z_]*(claim|reserve)/.test(fname))
-        events.push({ sql: "INSERT idempotency claim", depth, dead, seq: seq++ });
+        ? jsPropName(n.callee) : null;
+      const objectVar = n.callee?.object?.type === "Identifier"
+        ? n.callee.object.name : null;
+      if (["query", "exec", "execute", "run", "all", "get"].includes(prop) &&
+          n.arguments?.length)
+        pushSql(sqlStringsJs(n.arguments[0], vars), depth, dead,
+          resultVar, objectVar);
+      if (["run", "execute", "all", "get"].includes(prop) &&
+          objectVar && prepared.has(objectVar) &&
+          !sqlStringsJs(n.arguments?.[0], vars).size)
+        pushSql(prepared.get(objectVar), depth, dead, resultVar, objectVar);
+      const info = claimHelperInfo(helperKeysForCall(fn, n), seen);
+      if (info)
+        events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
+          seq: seq++, resultVar, objectVar, claim: true, money: false,
+          tx: false, commit: false, rollback: false,
+          helperExits: info.exitsOnFail,
+          helperReturns: info.returnsGuard });
+      n.arguments.forEach((a) => visit(a, depth, dead));
+      if (n.callee?.object) visit(n.callee.object, depth, dead);
+      return;
     }
     for (const v of Object.values(n)) {
       if (Array.isArray(v)) v.forEach((c) => { if (c?.type) visit(c, depth, dead); });
@@ -1971,26 +3351,59 @@ function moneyEventsJs(fn) {
     }
   };
   visit(fn.body, 0, false);
-  return events;
+  return { events, guards, aliases };
+}
+function guardMatchesClaim(guard, claim, aliases) {
+  const tokens = claimTokens(claim);
+  const expanded = new Set(guard.tokens);
+  for (const t of guard.tokens)
+    for (const src of aliases?.get(t) || []) expanded.add(src);
+  return [...expanded].some((t) => tokens.has(t));
 }
 function moneyFunctionCheck(key, fn) {
-  // With a changed list, judge functions in changed files; a
-  // local full scan with no changed list judges every function.
   if (changed && !changed.has(fn.file.replace(/^\.\//, "")) &&
       !changed.has(fn.file)) return;
-  const events = fn.lang === "php" ? moneyEventsPhp(fn) : moneyEventsJs(fn);
-  const isUpdate = (sql) => /^\s*update\b/i.test(sql) &&
-    /(balance|amount_cents|wallet|ledger)/i.test(sql);
-  const isClaim = (sql) =>
-    (/\binsert\b/i.test(sql) && /idempot/i.test(sql)) ||
-    (/\bselect\b/i.test(sql) && /idempot/i.test(sql));
+  const { events, guards, aliases } = fn.lang === "php"
+    ? moneyEventsPhp(fn) : moneyEventsJs(fn);
   for (const ev of events) {
-    if (!isUpdate(ev.sql) || ev.dead) continue;
-    const claimed = events.some((c) => isClaim(c.sql) && !c.dead &&
-      c.seq < ev.seq && c.depth <= ev.depth);
-    if (!claimed)
+    if (!ev.money || ev.dead) continue;
+    if (isAtomicSql(ev.sql)) continue;
+    let waived = false;
+    for (const claim of events) {
+      if (!claim.claim || claim.dead) continue;
+      // Pattern A: dominating claim before the update, gated by
+      // an affected-rows check (or a helper that exits on duplicate).
+      if (claim.seq < ev.seq && claim.depth <= ev.depth) {
+        if (claim.helperExits) waived = true;
+        for (const g of guards) {
+          if (!guardMatchesClaim(g, claim, aliases)) continue;
+          if (g.kind === "after" && g.polarity === "failed" && g.exits &&
+              g.seq > claim.seq && g.endSeq <= ev.seq &&
+              g.depth <= ev.depth) waived = true;
+          if (g.kind === "inside" && g.polarity === "won" &&
+              ev.seq >= g.seq && ev.seq < g.endSeq &&
+              g.seq > claim.seq) waived = true;
+        }
+      }
+      // Pattern B: same-transaction claim after the update with
+      // an affected-rows rollback guard before COMMIT.
+      if (claim.seq > ev.seq) {
+        const tx = events.some((e) => e.tx && !e.dead &&
+          e.seq < ev.seq && e.depth <= ev.depth);
+        const commit = events.find((e) => e.commit && !e.dead &&
+          e.seq > claim.seq);
+        const rollbackGuard = guards.some((g) =>
+          g.kind === "after" && g.polarity === "failed" &&
+          (g.rollsBack || g.exits) && g.seq > claim.seq &&
+          (!commit || g.seq < commit.seq) &&
+          guardMatchesClaim(g, claim, aliases));
+        if (tx && commit && rollbackGuard) waived = true;
+      }
+      if (waived) break;
+    }
+    if (!waived)
       report(fn.file, line(fn.node), "non-idempotent-money",
-        `${key.split(/[:]/).pop()}() executes a balance/amount UPDATE with no dominating executed idempotency claim before it`);
+        `${key.split(/[:]/).pop()}() executes a money UPDATE with no dominating executed idempotency claim gating it (affected-rows guard or same-transaction claim with rollback)`);
   }
 }
 
@@ -1998,24 +3411,31 @@ function moneyFunctionCheck(key, fn) {
 function analyseFunction(key, fn, summary) {
   const ctx = newCtx(fn.file, fn.lang);
   ctx.summary = summary;
+  ctx.fnKey = key;
+  ctx.namespace = fn.namespace || "";
   ctx.paramNames = fn.params;
   if (fn.captures) for (const [k, v] of fn.captures) ctx.env.set(k, v);
   fn.params.forEach((p, i) => {
     if (p) {
       const label = "p@" + key + "@" + i;
       ctx.ownLabels.set(label, i);
-      ctx.env.set(p, isSensitiveName(p) ? SRC : new Set([label]));
+      ctx.env.set(p, isSensitiveName(p)
+        ? union(taintForName(p), [label]) : new Set([label]));
     }
   });
   if (fn.lang === "php") phpStmt(ctx, fn.body);
   else if (fn.body) jsStmt(ctx, fn.body);
   summary.returns = union(summary.returns, ctx.returns);
   for (const k of ctx.returnCb) summary.returnCb.add(k);
+  for (const [k, v] of ctx.returnKeyCb)
+    summary.returnKeyCb.set(k,
+      union(summary.returnKeyCb.get(k) || [], v));
 }
 const summaryState = () => JSON.stringify([...summaries.entries()].sort()
   .map(([k, s]) => [k, [...s.returns].sort(), [...s.sinkParams].sort(),
     [...s.sinkLabels].sort(), [...s.returnCb].sort(),
-    s.sinkSource, [...s.outParams.entries()].map(([i, t]) => [i, [...t].sort()])]));
+    s.sinkSource, [...s.outParams.entries()].map(([i, t]) => [i, [...t].sort()]),
+    [...(s.returnKeyCb || [])].map(([k, v]) => [k, [...v].sort()])]));
 function runFixpoint() {
   for (let pass = 0; pass < 60; pass++) {
     const before = summaryState();
@@ -2062,11 +3482,20 @@ for (const [key, fns] of functions) {
     report(fns[0].file, line(fns[0].node), "secrecy-leak",
       "REST callback returns a sensitive value");
   for (const fn of fns) moneyFunctionCheck(key, fn);
+  if (s.sinkLabels.size && !fnCalled &&
+      [...s.sinkLabels].some((t) => t.startsWith("dyn@")))
+    report(s.sinkAt?.file || fns[0].file, s.sinkAt?.line || line(fns[0].node),
+      "secrecy-leak",
+      "dynamic-key getter value reaches a sink in a function with no dominating admin capability guard and no guarded call site");
 }
+// Top-level money updates are judged too, not only functions.
+for (const { file, lang, ast } of parsed)
+  moneyFunctionCheck(file + ":top-level",
+    { file, lang, body: ast, node: ast });
 // Money-path and gate-dependency changes need policy approval
 // (reviewer + security PASS on exact head). Existing forbidden-path
 // behaviour in sabotage_suite.py is untouched.
-if (changed && !policyApproved)
+if (changed && !policyApproved && !skipMoneyPath)
   for (const f of changed) {
     const base = f.split("/").pop();
     if (["package.json", "package-lock.json", "composer.json",

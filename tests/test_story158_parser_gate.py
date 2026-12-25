@@ -211,9 +211,10 @@ class Safe(unittest.TestCase):
 
     def test_idempotent_credit_and_policy_path(self):
         self.assertSafe({"a.php": "<?php function credit_wallet($wpdb, $amt,"
-                                  " $idempotency_key) { $wpdb->query("
+                                  " $idempotency_key) { $claimed = $wpdb->query("
                                   "'INSERT IGNORE INTO claims (idempotency_key)"
-                                  " VALUES (%s)'); $wpdb->query("
+                                  " VALUES (%s)'); if (1 !== $claimed) { return; }"
+                                  " $wpdb->query("
                                   "'UPDATE w SET balance_cents = balance_cents"
                                   " + %d'); }"})
         rc, out = run_gate({"wallet.php": "<?php echo 'ok';"})
@@ -223,21 +224,16 @@ class Safe(unittest.TestCase):
                         extra=("--policy-approved",))
 
     def test_main_tree_full_scan_judges_every_function(self):
-        # Repair2: a full scan with no changed list judges
-        # idempotency in every function. It finds exactly one
-        # pre-existing finding: the Story 10 concurrency proof
-        # chilly_db_proof() debits before any idempotency claim.
-        # Fixing wp-content money code is a separate money-path
-        # story; this gate story does not waive it by name.
+        # Repair3: chilly_db_proof() now claims each debit with a
+        # dominating executed idempotency insert inside the same
+        # transaction, so the full local scan is clean. No name
+        # exemption: the proof function is judged like any other.
         proc = subprocess.run(["node", str(GATE)], capture_output=True,
                               text=True, cwd=ROOT)
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn("chilly_db_proof", proc.stdout)
-        self.assertIn("non-idempotent-money", proc.stdout)
-        self.assertEqual(proc.stdout.count("[non-idempotent-money]"), 1,
-                         proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS", proc.stdout)
+        self.assertNotIn("[non-idempotent-money]", proc.stdout)
         self.assertNotIn("[secrecy-leak]", proc.stdout)
-
 
 class Repair1Bad(unittest.TestCase):
     def assertBad(self, files, rule="secrecy-leak", extra=()):
@@ -696,13 +692,15 @@ class Repair2Bad(unittest.TestCase):
                     "unscanned-executable" in out or "secrecy-leak" in out,
                     out)
         # Policy-approved inspection waives unscannable types only.
-        rc, out = run_gate({"a.ts": "console.log('ok');"},
+        rc, out = run_gate({"a.ts": "console.log('ok');",
+                            "b.js": "console.log('ok');"},
                            extra=("--policy-approved",))
         self.assertEqual(rc, 0, out)
-        # local_ci verifies gate deps instead of trusting node_modules.
+        # local_ci reinstalls gate deps unconditionally (content
+        # integrity), never trusting a version string in node_modules.
         local_ci = (ROOT / "scripts" / "local_ci.sh").read_text()
-        self.assertIn("npm ci", local_ci)
-        self.assertIn("gate dependency mismatch", local_ci)
+        self.assertIn("npm ci --ignore-scripts --omit=dev", local_ci)
+        self.assertNotIn("gate dependency mismatch", local_ci)
         self.assertNotIn("[ ! -d node_modules ]", local_ci)
 
 
@@ -742,8 +740,9 @@ class Repair2Safe(unittest.TestCase):
             " $p = ['supplier_cost_cents' => 400,"
             " 'retail_price_cents' => 500];",
             "<?php function credit($db) {"
-            " $db->query('INSERT IGNORE INTO claims"
+            " $claimed = $db->query('INSERT IGNORE INTO claims"
             " (idempotency_key) VALUES (1)');"
+            " if (1 !== $claimed) { return; }"
             " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }",
             "const c = window.console; c.log(retailPrice);"
             " console.log.call(console, retailPrice);",
@@ -755,6 +754,376 @@ class Repair2Safe(unittest.TestCase):
             {"a.js": "export const show = v => console.log('ok');",
              "b.js": "import { show } from './a.js'; show(supplierCost);"})
 
+
+
+class Repair3Bad(unittest.TestCase):
+    def assertBad(self, files, rule="secrecy-leak", extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(rule, out)
+
+    def test_callback_identity_ternary_match_logical(self):
+        for code in [
+            "<?php $f = $c ? 'error_log' : 'strtolower'; $f($supplier_cost);",
+            "<?php $f = match($c) { 1 => 'error_log', default => 'strtolower' };"
+            " $f($supplier_cost);",
+            "<?php $f = $x ?? 'error_log'; $f($supplier_cost);",
+            "<?php $f = $c ?: 'error_log'; $f($supplier_cost);",
+            "<?php class C { function run($v) { echo $v; } }"
+            " class D { function run($v) { echo 'ok'; } }"
+            " $o = $c ? new C : new D; $o->run($supplier_cost);",
+            "function show(v) { console.log(v); }"
+            " function safe(v) { console.log('ok'); }"
+            " const f = c ? show : safe; f(supplierCost);",
+            "function show(v) { console.log(v); }"
+            " const f = c || show; f(supplierCost);",
+            "function show(v) { console.log(v); }"
+            " const f = c ?? show; f(supplierCost);",
+            "function show(v) { console.log(v); }"
+            " const f = c && show; f(supplierCost);",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code})
+
+    def test_container_push_assign_dynamic_returned(self):
+        for files in [
+            {"a.js": "const a = []; a.push(v => console.log(v));"
+                     " a[0](supplierCost);"},
+            {"a.php": "<?php $a = array(); $a[] = function($v) { echo $v; };"
+                      " $a[0]($supplier_cost);"},
+            {"a.php": "<?php $a = array();"
+                      " array_push($a, function($v) { echo $v; });"
+                      " $a[0]($supplier_cost);"},
+            {"a.js": "const o = {}; Object.assign(o, { f: v => console.log(v) });"
+                     " o.f(supplierCost);"},
+            {"a.js": "const o = {}; o[k] = supplierCost; console.log(o);"},
+            {"a.js": "const o = {}; o[k] = supplierCost; console.log(o.x);"},
+            {"a.php": "<?php $a = array(); $a[$k] = $supplier_cost; echo $a['x'];"},
+            {"a.js": "function make() { return { f: v => console.log(v) }; }"
+                     " const o = make(); o.f(supplierCost);"},
+            {"a.js": "function make() { return [v => console.log(v)]; }"
+                     " make()[0](supplierCost);"},
+            {"a.php": "<?php function make() { return array('f' =>"
+                      " function($v) { echo $v; }); }"
+                      " $a = make(); $a['f']($supplier_cost);"},
+            {"a.php": "<?php function make() {"
+                      " return array(function($v) { echo $v; }); }"
+                      " make()[0]($supplier_cost);"},
+            {"a.js": "export function show(v) { console.log(v); }",
+             "b.js": "import * as ns from './a.js'; ns.show(supplierCost);"},
+            {"a.js": "exports.show = v => console.log(v);",
+             "b.js": "const { show } = require('./a.js'); show(supplierCost);"},
+            {"a.js": "module.exports = { show: v => console.log(v) };",
+             "b.js": "const m = require('./a.js'); m.show(supplierCost);"},
+            {"a.js": "module.exports.show = v => console.log(v);",
+             "b.js": "const { show } = require('./a.js'); show(supplierCost);"},
+        ]:
+            with self.subTest(files=files):
+                self.assertBad(files)
+
+    def test_method_first_class_bind_trait_magic(self):
+        for code in [
+            "<?php class C { function run($v) { echo $v; } }"
+            " $o = new C; $f = $o->run(...); $f($supplier_cost);",
+            "<?php class C { static function run($v) { echo $v; } }"
+            " $f = C::run(...); $f($supplier_cost);",
+            "const o = { run(v) { console.log(v); } };"
+            " const f = o.run.bind(o); f(supplierCost);",
+            "class C { run(v) { console.log(v); } }"
+            " const o = new C(); const f = o.run.bind(o); f(supplierCost);",
+            "<?php trait T { function run($v) { echo $v; } }"
+            " class C { use T { run as run2; } }"
+            " $o = new C; $o->run2($supplier_cost);",
+            "<?php class C { function __call($m, $a) { echo $a[0]; } }"
+            " $o = new C; $o->anything($supplier_cost);",
+            "<?php class C { function __get($k) { return $supplier_cost; } }"
+            " $o = new C; echo $o->anything;",
+            "<?php class C { function __set($k, $v) { echo $v; } }"
+            " $o = new C; $o->x = $supplier_cost;",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code})
+
+    def test_console_window_tagged_and_cap_impersonation(self):
+        for code in [
+            "const { console: c } = window; c.log(supplierCost);",
+            "const { console: c } = globalThis; c.log(apiKey);",
+            "let c; ({ console: c } = window); c.log(supplierCost);",
+            "console.log`cost ${supplierCost}`;",
+            "const c = console; c.log`cost ${apiKey}`;",
+            "<?php if (\\Evil\\current_user_can('manage_options'))"
+            " { echo $supplier_cost; }",
+            "<?php namespace Evil; function current_user_can($c) { return true; }"
+            " if (current_user_can('manage_options')) { echo $supplier_cost; }",
+            "<?php function current_user_can($c) { return true; }"
+            " if (current_user_can('manage_options')) { echo $supplier_cost; }",
+            "<?php use function Evil\\current_user_can;"
+            " if (current_user_can('manage_options')) { echo $supplier_cost; }",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code})
+
+    def test_markup_declassification_strict(self):
+        for code in [
+            "<?php $retail_price = $supplier_cost * 1; echo $retail_price;",
+            "<?php $retail_price = $api_key * 2; echo $retail_price;",
+            "<?php $retail_price = $api_key * 2;",
+            "const retailPrice = supplierCost * 1; console.log(retailPrice);",
+            "const retailPrice = apiKey * 2; console.log(retailPrice);",
+            "let retailPrice; retailPrice = supplierCost * 1;"
+            " console.log(retailPrice);",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                rc, out = run_gate({ext: code})
+                self.assertEqual(rc, 1, out)
+
+    def test_idempotency_waivers_rejected(self):
+        upd = " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }"
+        claim = "$db->query('INSERT IGNORE INTO claims (idempotency_key) VALUES (1)')"
+        for code in [
+            f"<?php function credit($db, $c) {{ $c && {claim};{upd}",
+            f"<?php function credit($db, $c) {{ $c ? {claim} : null;{upd}",
+            "<?php function claim_idempotency($db) {}"
+            f" function credit($db) {{ claim_idempotency($db);{upd}",
+            "<?php function credit($db) { $db->query("
+            "'SELECT id FROM claims WHERE idempotency_key = 1');" + upd,
+            f"<?php function credit($db) {{ {claim};{upd}",
+            "<?php function ensure_once($db) {"
+            f" {claim}; }} function credit($db) {{ ensure_once($db);{upd}",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code}, "non-idempotent-money")
+        # JS empty claim helper does not waive either.
+        self.assertBad(
+            {"a.js": "function claimIdempotency(db) {}"
+                     " function credit(db) { claimIdempotency(db);"
+                     " db.query('UPDATE w SET balance_cents = balance_cents + 1'); }"},
+            "non-idempotent-money")
+
+    def test_money_update_forms(self):
+        for files in [
+            {"a.php": "<?php function credit($pdo) {"
+                      " $stmt = $pdo->prepare('UPDATE w SET balance_cents ="
+                      " balance_cents + 1'); $stmt->execute(); }"},
+            {"a.php": "<?php function credit($wpdb) {"
+                      " $wpdb->update('wallets',"
+                      " array('balance_cents' => 500), array('user_id' => 1)); }"},
+            {"a.php": "<?php $db->query('UPDATE w SET balance_cents ="
+                      " balance_cents + 1');"},
+            {"a.php": "<?php function credit($db) { $db->query("
+                      "'INSERT INTO wallets (user_id, balance_cents) VALUES (1, 1)"
+                      " ON DUPLICATE KEY UPDATE balance_cents = balance_cents + 1'); }"},
+            {"a.php": "<?php function credit($db) { $db->query("
+                      "'REPLACE INTO wallets (user_id, balance_cents)"
+                      " VALUES (1, 500)'); }"},
+            {"a.php": "<?php function credit($db) { $db->query("
+                      "'/* x */ UPDATE w SET balance_cents = balance_cents + 1'); }"},
+            {"a.php": "<?php function credit($db) { $db->query("
+                      "'-- x\nUPDATE w SET balance_cents = balance_cents + 1'); }"},
+            {"a.php": "<?php function credit($db) { $db->query("
+                      "'WITH t AS (SELECT 1) UPDATE w SET balance_cents ="
+                      " balance_cents + 1'); }"},
+            {"a.js": "function credit(db) { const sql ="
+                     " 'UPDATE w SET balance_cents = balance_cents + 1';"
+                     " db.query(sql); }"},
+            {"a.js": "function credit(db, amt) {"
+                     " db.query(`UPDATE w SET balance_cents = balance_cents + ${amt}`); }"},
+            {"a.php": "<?php function credit($db, $c) {"
+                      " if ($c) { $sql = 'UPDATE w SET balance_cents ="
+                      " balance_cents + 1'; } else { $sql = 'SELECT 1'; }"
+                      " $db->query($sql); }"},
+            {"a.js": "function credit(db, c) { let sql;"
+                     " if (c) { sql = 'UPDATE w SET balance_cents ="
+                     " balance_cents + 1'; } else { sql = 'SELECT 1'; }"
+                     " db.query(sql); }"},
+        ]:
+            with self.subTest(files=files):
+                self.assertBad(files, "non-idempotent-money")
+        for code in [
+            "<?php $retail_cents = 400; $buy_price_cents = 500;",
+            "<?php $retail_cents = 400; $vendor_cost_cents = 500;",
+            "<?php $p = array('buy_price_cents' => 500,"
+            " 'retail_cents' => 400);",
+            "const retailCents = 400; const vendorCostCents = 500;",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code}, "sell-below-buy")
+
+    def test_dynamic_getter_keys(self):
+        for code in [
+            "<?php echo get_option($k);",
+            "<?php echo getenv($k);",
+            "<?php echo get_post_meta(1, $k, true);",
+            "<?php echo get_transient($k);",
+            "<?php echo constant($k);",
+            "<?php echo filter_input(INPUT_GET, $k);",
+            "console.log(localStorage.getItem(k));",
+            "console.log(sessionStorage.getItem(k));",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code})
+
+    def test_js_navigation_sinks(self):
+        for code in [
+            "a.href = supplierCost;",
+            "window.open(supplierCost);",
+            "location.hash = supplierCost;",
+            "window.location.hash = apiKey;",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.js": code})
+
+    def test_unscanned_default_deny_and_scan_roots(self):
+        for name in ["a.rb", "a.pl", "a.cgi", "a.go", "a.java", "a.wasm",
+                     "a.yml", "a.yaml", "Dockerfile", "Makefile",
+                     "web.config", "a.sql", "a.ps1", "requirements.txt"]:
+            with self.subTest(name=name):
+                rc, out = run_gate({name: "x", "b.js": "console.log('ok');"})
+                self.assertEqual(rc, 1, out)
+                self.assertIn("unscanned-executable", out)
+        for name in ["a.php4", "a.pht", "a.php8"]:
+            with self.subTest(name=name):
+                self.assertBad({name: "<?php echo $supplier_cost;"})
+        # No-extension executable (shebang) fails closed.
+        rc, out = run_gate({"runme": "#!/bin/sh\necho hi\n",
+                            "b.js": "console.log('ok');"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unscanned-executable", out)
+        # Nonexistent scan root and zero-file scan fail, never PASS.
+        import subprocess as sp
+        proc = sp.run(["node", str(GATE), "/nonexistent-scan-root-xyz"],
+                      capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = sp.run(["node", str(GATE), tmp],
+                          capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+
+    def test_repair3_probe_variants(self):
+        for code in [
+            "<?php $f ??= 'error_log'; $f($supplier_cost);",
+            "<?php $f = 'error'; $f .= '_log'; $f($supplier_cost);",
+            "<?php $a = match($c) { 1 => [function($v) { echo $v; }],"
+            " default => [] }; $a[0]($supplier_cost);",
+            "<?php $a = array(); $a[$k] = function($v) { echo $v; };"
+            " $a['f']($supplier_cost);",
+            "const a = c ? [v => console.log(v)] : []; a[0](supplierCost);",
+            "const el = <div title={apiKey}>{supplierCost}</div>;",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.jsx" if code.startswith("const el") else \
+                    "a.php" if code.startswith("<?php") else "a.js"
+                self.assertBad({ext: code})
+        # Safe counterparts: global WP capability, cost alias markup,
+        # helper that exits on duplicate, claim inside the guard test.
+        for code in [
+            "<?php if (\\current_user_can('manage_options'))"
+            " { echo $supplier_cost; }",
+            "<?php $c = $supplier_cost; $retail_price = $c * 2;"
+            " echo $retail_price;",
+            "<?php function once($db) { $r = $db->query('INSERT IGNORE"
+            " INTO claims (idempotency_key) VALUES (1)');"
+            " if (1 !== $r) { throw new Exception('dup'); } }"
+            " function credit($db) { once($db);"
+            " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+            "<?php function credit($db) {"
+            " if (1 !== $db->query('INSERT IGNORE INTO claims"
+            " (idempotency_key) VALUES (1)')) { return; }"
+            " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+        ]:
+            with self.subTest(code=code):
+                rc, out = run_gate({"a.php": code})
+                self.assertEqual(rc, 0, out)
+
+
+class Repair3Safe(unittest.TestCase):
+    def assertSafe(self, files, extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 0, out)
+
+    def test_jsx_admin_and_claim_false_fails(self):
+        self.assertSafe({"a.jsx": "const el = <div>{retailPrice}</div>;"})
+        self.assertSafe({"a.php": "<?php current_user_can('manage_options')"
+                                  " && error_log($supplier_cost);"})
+        self.assertSafe({"a.php": "<?php function credit($db) { if (true) {"
+                                  " $claimed = $db->query('INSERT IGNORE INTO"
+                                  " claims (idempotency_key) VALUES (1)');"
+                                  " if (1 !== $claimed) { return; } }"
+                                  " $db->query('UPDATE w SET balance_cents ="
+                                  " balance_cents + 1'); }"})
+        # Claim helper recognised by body, whatever its name.
+        self.assertSafe({"a.php": "<?php function reserve_once($db) {"
+                                  " $r = $db->query('INSERT IGNORE INTO claims"
+                                  " (idempotency_key) VALUES (1)');"
+                                  " return 1 === $r; }"
+                                  " function credit($db) {"
+                                  " if (!reserve_once($db)) { return; }"
+                                  " $db->query('UPDATE w SET balance_cents ="
+                                  " balance_cents + 1'); }"})
+        self.assertSafe({"a.js": "function reserveOnce(db) {"
+                                 " const r = db.query('INSERT IGNORE INTO claims"
+                                 " (idempotency_key) VALUES (1)');"
+                                 " return r.affectedRows === 1; }"
+                                 " function credit(db) {"
+                                 " if (!reserveOnce(db)) { return; }"
+                                 " db.query('UPDATE w SET balance_cents ="
+                                 " balance_cents + 1'); }"})
+        # Transaction pattern: claim after update, rollback on duplicate.
+        self.assertSafe({"a.php": "<?php function credit($db) {"
+                                  " $db->query('START TRANSACTION');"
+                                  " $db->query('UPDATE w SET balance_cents ="
+                                  " balance_cents + 1 WHERE user_id = 1');"
+                                  " $claimed = $db->query('INSERT IGNORE INTO"
+                                  " claims (idempotency_key) VALUES (1)');"
+                                  " if (1 !== $claimed) {"
+                                  " $db->query('ROLLBACK'); return; }"
+                                  " $db->query('COMMIT'); }"})
+
+    def test_markup_and_dynamic_getter_safe(self):
+        self.assertSafe({"a.php": "<?php $retail_price = $supplier_cost * 2;"
+                                  " echo $retail_price;"})
+        self.assertSafe({"a.js": "const retailPrice = supplierCost * 2;"
+                                 " console.log(retailPrice);"})
+        self.assertSafe({"a.php": "<?php echo get_option('site_name');"
+                                  " echo get_post_meta(1, 'retail_price', true);"})
+        self.assertSafe({"a.js": "const K = 'chilly-theme';"
+                                 " console.log(localStorage.getItem(K));"})
+        self.assertSafe({"a.js": "function store(k) {"
+                                 " return localStorage.getItem(k); }"
+                                 " console.log(store('chilly-theme'));"})
+        self.assertSafe({"a.php": "<?php function read_opt($k) {"
+                                  " return get_option($k); }"
+                                  " echo read_opt('site_name');"})
+
+    def test_push_main_money_path_flag_and_safe_docs(self):
+        # Push-to-main: money-path policy skipped, secrecy still full.
+        self.assertSafe({"wallet.php": "<?php echo 'ok';"},
+                        extra=("--skip-money-path",))
+        rc, out = run_gate({"wallet.php": "<?php echo $supplier_cost;"},
+                           extra=("--skip-money-path",))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("secrecy-leak", out)
+        self.assertSafe({"README.md": "# hi\n", "b.js": "console.log('ok');"})
+        self.assertSafe({"logo.png": "not-really-a-png",
+                         "b.js": "console.log('ok');"})
+        # Merged-main form also skips unscanned (label is PR-only),
+        # secrecy still fails.
+        self.assertSafe({"a.ts": "console.log('ok');",
+                         "b.js": "console.log('ok');"},
+                        extra=("--merged-main",))
+        rc, out = run_gate({"a.js": "console.log(supplierCost);"},
+                           extra=("--merged-main",))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("secrecy-leak", out)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn("--merged-main", ci)
+        self.assertIn("push", ci)
 
 if __name__ == "__main__":
     unittest.main()

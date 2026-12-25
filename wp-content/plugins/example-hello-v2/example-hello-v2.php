@@ -1878,18 +1878,37 @@ function chilly_db_proof(): void {
 	$debits_ok = 0;
 	for ( $i = 0; $i < 20; $i++ ) {
 		$c = $conns[ $i % 5 ];
-		$c->query( "UPDATE $w SET balance_cents = balance_cents - 1000 WHERE user_id = 999001 AND balance_cents >= 1000" );
-		if ( 1 === $c->affected_rows ) {
-			$debits_ok++;
-			$c->query( "INSERT INTO $l (user_id, cents, kind) VALUES (999001, -1000, 'debit')" );
+		// Each debit is claimed first, in the same transaction on
+		// the same connection: the unique idempotency key gates
+		// the debit, a duplicate claim or a failed conditional
+		// debit rolls the whole attempt back, and the ledger row
+		// commits with the debit. Replay of one attempt can never
+		// debit twice.
+		$c->query( 'START TRANSACTION' );
+		$c->query( "INSERT IGNORE INTO $o (idempotency_key, user_id) VALUES ('proof-debit-999001-$i', 999001)" );
+		if ( 1 !== $c->affected_rows ) {
+			$c->query( 'ROLLBACK' );
+			continue;
 		}
+		$c->query( "UPDATE $w SET balance_cents = balance_cents - 1000 WHERE user_id = 999001 AND balance_cents >= 1000" );
+		if ( 1 !== $c->affected_rows ) {
+			$c->query( 'ROLLBACK' );
+			continue;
+		}
+		$c->query( "INSERT INTO $l (user_id, cents, kind) VALUES (999001, -1000, 'debit')" );
+		if ( 1 !== $c->affected_rows ) {
+			$c->query( 'ROLLBACK' );
+			continue;
+		}
+		$c->query( 'COMMIT' );
+		$debits_ok++;
 	}
 	for ( $i = 0; $i < 10; $i++ ) {
 		$conns[ $i % 5 ]->query( "INSERT IGNORE INTO $o (idempotency_key, user_id) VALUES ('proof-key-999001', 999001)" );
 	}
 	foreach ( $conns as $c ) { $c->close(); }
 	$balance = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $w WHERE user_id = %d", 999001 ) ); // phpcs:ignore
-	$orders  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE user_id = %d", 999001 ) ); // phpcs:ignore
+	$orders  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $o WHERE user_id = %d AND idempotency_key = %s", 999001, 'proof-key-999001' ) ); // phpcs:ignore
 	$ledger  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $l WHERE user_id = %d", 999001 ) ); // phpcs:ignore
 	update_option( 'chilly_db_proof', array( 'debits_ok' => $debits_ok, 'balance' => $balance, 'orders' => $orders, 'ledger' => $ledger ) );
 	update_option( 'chilly_db_proof_schema', EXAMPLE_HELLO_V2_SCHEMA_VERSION );

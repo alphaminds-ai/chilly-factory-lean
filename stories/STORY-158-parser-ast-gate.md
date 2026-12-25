@@ -13,7 +13,8 @@ refund or supplier order. No supplier cost or key value anywhere.
 ## Contract
 - Real parsers, pinned exact in package.json and package-lock.json,
   installed in CI with npm ci --ignore-scripts: php-parser 3.7.0
-  (BSD-3-Clause) for PHP, acorn 8.19.2 (MIT) for JavaScript. No
+  (BSD-3-Clause) for PHP, acorn 8.19.2 (MIT) plus acorn-jsx
+  5.3.2 (MIT) for JavaScript/JSX. No
   paid service, no secrets. Existing tooling checked first: the
   repo had no PHP or JS parser dependency (composer: phpcs, WPCS,
   phpunit, phpstan; npm: playwright only), so these two free
@@ -80,16 +81,16 @@ refund or supplier order. No supplier cost or key value anywhere.
   executing call site, an HTTP response that echoes a secret back
   (responses are treated as fresh data), a literal-regex match
   whose captures are literal alternations (treated as constrained),
-  TypeScript/Python/shell/server-config files (changed ones fail
-  unscanned unless policy-approved inspection, they are not
-  parsed), and identity tracking that unions possible callbacks,
-  classes and container entries rather than proving exact runtime
-  identity (safe-direction over-approximation, some false
-  positives possible). The idempotency claim test is a dominance
-  approximation: an executed idempotency insert/select or claim
-  call before the update and not nested deeper than it; it does
-  not prove the claim and update share a transaction or that the
-  claim key matches. Runtime controls, independent review and
+  TypeScript/Python/shell/server-config and other unparseable
+  files (changed ones fail unscanned unless policy-approved
+  inspection, they are not parsed), and identity tracking that
+  unions possible callbacks, classes and container entries rather
+  than proving exact runtime identity (safe-direction
+  over-approximation, some false positives possible). The
+  idempotency claim test is a dominance approximation: it does
+  not prove the claim key matches the update, that the claim
+  table has a unique key, or that every path through a helper
+  honours the guard. Runtime controls, independent review and
   security verdict on the exact head cover these; the gate proves
   only its fixtures.
 - Follow-up slices, not claimed here: file and network egress
@@ -111,9 +112,11 @@ refund or supplier order. No supplier cost or key value anywhere.
   runtime dependencies, Playwright stays dev), then the gate as a
   full scan of the repository with the changed-file list passed
   NUL-separated for money-path and unscanned-executable checks
-  only; findings are never suppressed by the changed list.
-  local_ci verifies gate dependency versions and runs
-  npm ci on mismatch, failing closed.
+  only; findings are never suppressed by the changed list. On
+  push to main the policy-dependent rules are skipped (the label
+  exists only on the pull request event) while secrecy, parse
+  and idempotency checks run in full. local_ci runs
+  npm ci --ignore-scripts --omit=dev unconditionally.
 - Repair2 (reviewer and security FAIL on 5f50e34): branch joins
   for short-circuit and switch in PHP and JS; callback and class
   identity union at joins; container closures (PHP/JS array and

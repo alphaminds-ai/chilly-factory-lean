@@ -80,6 +80,11 @@ jobs:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          # Push to main: the merged head already passed the
+          # money-path/unscanned policy checks on its pull request
+          # (the label exists only on the PR event), so skip those
+          # policy rules; secrecy/parse/idempotency run in full.
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then POLICY="$POLICY --merged-main"; fi
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000)
             node scripts/factory/parser_gate.mjs $POLICY;;
             *) git diff -z --name-only "$BASE_SHA" "$HEAD_SHA" > /tmp/changed.z
