@@ -16,7 +16,7 @@ final class DoubleEntryLedger {
 	public const SCHEMA_VERSION = 1;
 
 	/** @var array<int,string> */
-	public const KINDS = array( 'topup', 'debit', 'refund', 'commission', 'correction', 'adjustment', 'hold', 'release' );
+	public const KINDS = array( 'topup', 'debit', 'refund', 'commission', 'correction', 'adjustment', 'hold', 'release', 'capture' );
 
 	/** @var array<int,string> */
 	public const ACCOUNTS = array(

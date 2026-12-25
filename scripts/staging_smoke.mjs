@@ -122,6 +122,9 @@ try {
     const wallet = await page.evaluate(() => document.querySelector("[data-wallet-service-proof]")?.dataset || null);
     if (!wallet || wallet.applied !== "6" || wallet.duplicate !== "1" || wallet.mismatch !== "1" || wallet.insufficient !== "1" || wallet.forbidden !== "3" || wallet.invalid !== "5" || wallet.overflow !== "2" || wallet.race !== "1" || wallet.audit !== "6" || wallet.migration !== "1" || wallet.downgrade !== "1" || wallet.balance !== "0" || wallet.held !== "0" || wallet.schema !== "1" || wallet.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: walletServiceProof ${JSON.stringify(wallet)}`);
+    const booking = await page.evaluate(() => document.querySelector("[data-order-booking-proof]")?.dataset || null);
+    if (!booking || booking.applied !== "5" || booking.duplicate !== "4" || booking.mismatch !== "2" || booking.oversell !== "1" || booking.insufficient !== "1" || booking.transitions !== "4" || booking.forbidden !== "3" || booking.invalid !== "6" || booking.overflow !== "2" || booking.race !== "1" || booking.audit !== "5" || booking.migration !== "1" || booking.downgrade !== "1" || booking.balance !== "7000" || booking.held !== "0" || booking.available !== "1" || booking.reserved !== "0" || booking.sold !== "2" || booking.schema !== "1" || booking.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: orderBookingProof ${JSON.stringify(booking)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

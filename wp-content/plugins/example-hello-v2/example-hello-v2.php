@@ -1103,6 +1103,751 @@ function chilly_wallet_service_marker(): void {
 add_action( 'wp_footer', 'chilly_wallet_service_marker', 33 );
 
 /**
+ * Story 157: dry-run order and inventory booking on the Story
+ * 155 journal and Story 156 wallet. Reserve holds wallet money
+ * and inventory, capture settles the hold into revenue and the
+ * quantity into sold, release returns both. One transaction
+ * per applied operation: conditional wallet and inventory
+ * updates, balanced journal and legs, hold and booking state,
+ * old-ledger mirror where available balance moves, idempotency
+ * claim and audit row. Test2 host only, dry-run ON, no public
+ * trigger, no payment, provisioning or supplier call.
+ *
+ * @return array{0:string,1:string,2:string,3:string} Inventory, bookings, claims and audit table names.
+ */
+function chilly_order_booking_tables(): array {
+	global $wpdb;
+	return array(
+		$wpdb->prefix . 'chilly_booking_inventory',
+		$wpdb->prefix . 'chilly_booking_orders',
+		$wpdb->prefix . 'chilly_booking_claims',
+		$wpdb->prefix . 'chilly_booking_audit',
+	);
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_order_booking_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/OrderBooking.php';
+	global $wpdb;
+	list( $inventory, $bookings, $claims, $audit_table ) = chilly_order_booking_tables();
+	$exists = array();
+	foreach ( array( $inventory, $bookings, $claims, $audit_table ) as $table ) {
+		$exists[] = $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( ! in_array( false, $exists, true )
+		&& \ChillyLean\OrderBooking::SCHEMA_VERSION === (int) get_option( 'chilly_booking_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\OrderBooking::createSql( $inventory, $bookings, $claims, $audit_table, $wpdb->get_charset_collate() );
+	if ( 4 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$ok = true;
+	foreach ( array( $inventory, $bookings, $claims, $audit_table ) as $table ) {
+		$ok = $ok && $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( $ok ) {
+		update_option( 'chilly_booking_schema_version', \ChillyLean\OrderBooking::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_order_booking_migrate', 8 );
+
+/**
+ * Append one audit row. Audit is insert-only: no update or
+ * delete path exists. Returns false when the row did not land,
+ * so callers fail closed instead of booking unaudited.
+ */
+function chilly_order_booking_audit( int $booking_id, int $wallet_user_id, int $actor_user_id, string $operation, int $product_id, int $quantity, int $amount_cents, string $state, int $journal_id, int $hold_id, string $idempotency_key ): bool {
+	global $wpdb;
+	list( $inventory, $bookings, $claims, $audit_table ) = chilly_order_booking_tables();
+	unset( $inventory, $bookings, $claims );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (booking_id, wallet_user_id, actor_user_id, operation, product_id, quantity, amount_cents, currency, state, journal_id, hold_id, idempotency_key) VALUES (%d, %d, %d, %s, %d, %d, %d, 'USD', %s, %d, %d, %s)",
+			$booking_id,
+			$wallet_user_id,
+			$actor_user_id,
+			$operation,
+			$product_id,
+			$quantity,
+			$amount_cents,
+			$state,
+			$journal_id,
+			$hold_id,
+			$idempotency_key
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Audit one rejected outcome and build its result. Balance and
+ * available quantity are -1 (unknown or not disclosed) on
+ * every rejection, and no booking row is created by a refusal.
+ *
+ * @return array{state:string,booking_id:int,journal_id:int,hold_id:int,balance_cents:int,available_quantity:int,booking_state:string}
+ */
+function chilly_order_booking_reject( int $booking_id, int $wallet_user_id, int $actor_user_id, string $operation, int $product_id, int $quantity, int $amount_cents, string $state, int $hold_id, string $idempotency_key ): array {
+	$audited = chilly_order_booking_audit( $booking_id, $wallet_user_id, $actor_user_id, $operation, $product_id, $quantity, $amount_cents, $state, 0, $hold_id, $idempotency_key );
+	return array(
+		'state'              => $audited ? $state : 'failed',
+		'booking_id'         => 0,
+		'journal_id'         => 0,
+		'hold_id'            => 0,
+		'balance_cents'      => -1,
+		'available_quantity' => -1,
+		'booking_state'      => '',
+	);
+}
+
+/**
+ * Build a duplicate-replay result from the first claim: first
+ * booking and journal ids, current balance, available quantity
+ * and booking state, one duplicate audit row. Nothing moves
+ * on a replay.
+ *
+ * @return array{state:string,booking_id:int,journal_id:int,hold_id:int,balance_cents:int,available_quantity:int,booking_state:string}
+ */
+function chilly_order_booking_duplicate( int $booking_id, int $wallet_user_id, int $actor_user_id, string $operation, int $product_id, int $quantity, int $amount_cents, int $journal_id, string $idempotency_key ): array {
+	global $wpdb;
+	list( $inventory, $bookings, $claims, $audit_table ) = chilly_order_booking_tables();
+	unset( $claims, $audit_table );
+	$hold_id       = 0;
+	$booking_state = '';
+	if ( $booking_id > 0 ) {
+		$booking = $wpdb->get_row( $wpdb->prepare( "SELECT product_id, quantity, amount_cents, state, hold_id FROM $bookings WHERE id = %d", $booking_id ) );
+		if ( null !== $booking ) {
+			$product_id    = (int) $booking->product_id;
+			$quantity      = (int) $booking->quantity;
+			$amount_cents  = (int) $booking->amount_cents;
+			$booking_state = (string) $booking->state;
+			$hold_id       = (int) $booking->hold_id;
+		}
+	}
+	$balance   = $wallet_user_id > 0
+		? $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $wallet_user_id ) )
+		: null;
+	$available = $product_id > 0
+		? $wpdb->get_var( $wpdb->prepare( "SELECT available_quantity FROM $inventory WHERE product_id = %d", $product_id ) )
+		: null;
+	$audited   = chilly_order_booking_audit( $booking_id, $wallet_user_id, $actor_user_id, $operation, $product_id, $quantity, $amount_cents, 'duplicate', $journal_id, $hold_id, $idempotency_key );
+	return array(
+		'state'              => $audited ? 'duplicate' : 'failed',
+		'booking_id'         => $booking_id,
+		'journal_id'         => $journal_id,
+		'hold_id'            => $hold_id,
+		'balance_cents'      => null === $balance ? -1 : (int) $balance,
+		'available_quantity' => null === $available ? -1 : (int) $available,
+		'booking_state'      => $booking_state,
+	);
+}
+
+/**
+ * Apply one booking operation, internal code only.
+ *
+ * Request keys: operation, wallet_user_id, product_id,
+ * quantity, amount_cents, currency, idempotency_key,
+ * booking_id. Actor keys: id, roles, can_manage. Lock order is
+ * always wallet row, then inventory row, then booking row,
+ * then hold row, so racing reserve, capture and release
+ * operations serialise without deadlock; stock takes only the
+ * inventory row. Unique claim, booking and journal keys settle
+ * cross-wallet key races, with the loser's changes rolled
+ * back. Replay returns duplicate, replay with a different
+ * payload returns mismatch, and neither moves money or stock.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,booking_id:int,journal_id:int,hold_id:int,balance_cents:int,available_quantity:int,booking_state:string}
+ */
+function chilly_order_booking_apply( array $request, array $actor ): array {
+	$failed = array(
+		'state'              => 'failed',
+		'booking_id'         => 0,
+		'journal_id'         => 0,
+		'hold_id'            => 0,
+		'balance_cents'      => -1,
+		'available_quantity' => -1,
+		'booking_state'      => '',
+	);
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/OrderBooking.php';
+	require_once __DIR__ . '/src/WalletService.php';
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	$raw_operation = $request['operation'] ?? null;
+	$raw_wallet    = $request['wallet_user_id'] ?? null;
+	$raw_product   = $request['product_id'] ?? null;
+	$raw_quantity  = $request['quantity'] ?? null;
+	$raw_amount    = $request['amount_cents'] ?? null;
+	$raw_currency  = $request['currency'] ?? null;
+	$raw_key       = $request['idempotency_key'] ?? null;
+	$raw_booking   = $request['booking_id'] ?? 0;
+	$actor_id      = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$audit_op      = is_string( $raw_operation ) && in_array( $raw_operation, \ChillyLean\OrderBooking::OPERATIONS, true ) ? $raw_operation : 'invalid';
+	$audit_wallet  = is_int( $raw_wallet ) && $raw_wallet > 0 ? $raw_wallet : 0;
+	$audit_product = is_int( $raw_product ) && $raw_product > 0 ? $raw_product : 0;
+	$audit_qty     = is_int( $raw_quantity ) ? $raw_quantity : 0;
+	$audit_amount  = is_int( $raw_amount ) ? $raw_amount : 0;
+	$audit_booking = is_int( $raw_booking ) && $raw_booking > 0 ? $raw_booking : 0;
+	$audit_key     = is_string( $raw_key ) && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/', $raw_key ) ? $raw_key : '';
+	$valid         = \ChillyLean\OrderBooking::validateRequest( $raw_operation, $raw_wallet, $raw_product, $raw_quantity, $raw_amount, $raw_currency, $raw_key, $raw_booking );
+	if ( ! $valid->isOk() ) {
+		$state = in_array( $valid->error(), array( 'amount overflow', 'quantity overflow' ), true ) ? 'overflow' : 'invalid';
+		return chilly_order_booking_reject( $audit_booking, $audit_wallet, $actor_id, $audit_op, $audit_product, $audit_qty, $audit_amount, $state, 0, $audit_key );
+	}
+	$clean          = $valid->value();
+	$operation      = (string) $clean['operation'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$product_id     = (int) $clean['product_id'];
+	$quantity       = (int) $clean['quantity'];
+	$amount_cents   = (int) $clean['amount_cents'];
+	$key            = (string) $clean['idempotency_key'];
+	$booking_id     = (int) $clean['booking_id'];
+	if ( ! \ChillyLean\OrderBooking::authorize( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $operation, $wallet_user_id ) ) {
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'forbidden', 0, $key );
+	}
+	$hash = \ChillyLean\OrderBooking::payloadHash( $clean );
+	global $wpdb;
+	$wallets    = $wpdb->prefix . 'chilly_wallets';
+	$old_ledger = $wpdb->prefix . 'chilly_ledger';
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	list( $holds, $wallet_audit ) = chilly_wallet_service_tables();
+	unset( $wallet_audit );
+	list( $inventory, $bookings, $claims, $audit_table ) = chilly_order_booking_tables();
+	unset( $audit_table );
+	// Capture and release learn the product from the booking
+	// before locking; every field is re-read under the locks.
+	if ( 'capture' === $operation || 'release' === $operation ) {
+		$peek = $wpdb->get_row( $wpdb->prepare( "SELECT product_id FROM $bookings WHERE id = %d", $booking_id ) );
+		if ( null === $peek ) {
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, 0, 0, 0, 'invalid', 0, $key );
+		}
+		$product_id = (int) $peek->product_id;
+	}
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', 0, $key );
+	}
+	$balance_cents = -1;
+	if ( 'stock' !== $operation ) {
+		$wallet_row = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $wallets (user_id, balance_cents) VALUES (%d, 0)", $wallet_user_id ) );
+		$balance    = false === $wallet_row ? null : $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $wallets WHERE user_id = %d FOR UPDATE", $wallet_user_id ) );
+		if ( null === $balance ) {
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', 0, $key );
+		}
+		$balance_cents = (int) $balance;
+		$claim         = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
+		if ( null !== $claim ) {
+			$same = hash_equals( (string) $claim->payload_hash, $hash );
+			$wpdb->query( 'ROLLBACK' );
+			if ( $same ) {
+				return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
+			}
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'mismatch', 0, $key );
+		}
+	}
+	$inventory_row = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $inventory (product_id, available_quantity, reserved_quantity, sold_quantity) VALUES (%d, 0, 0, 0)", $product_id ) );
+	$stock_row     = false === $inventory_row ? null : $wpdb->get_row( $wpdb->prepare( "SELECT available_quantity, reserved_quantity, sold_quantity FROM $inventory WHERE product_id = %d FOR UPDATE", $product_id ) );
+	if ( null === $stock_row ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', 0, $key );
+	}
+	$available = (int) $stock_row->available_quantity;
+	$reserved  = (int) $stock_row->reserved_quantity;
+	if ( 'stock' === $operation ) {
+		$claim = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
+		if ( null !== $claim ) {
+			$same = hash_equals( (string) $claim->payload_hash, $hash );
+			$wpdb->query( 'ROLLBACK' );
+			if ( $same ) {
+				return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
+			}
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'mismatch', 0, $key );
+		}
+	}
+	$hold_id = 0;
+	if ( 'capture' === $operation || 'release' === $operation ) {
+		$booking = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, product_id, quantity, amount_cents, currency, state, hold_id FROM $bookings WHERE id = %d FOR UPDATE", $booking_id ) );
+		if ( null === $booking || $wallet_user_id !== (int) $booking->wallet_user_id
+			|| $product_id !== (int) $booking->product_id || 'USD' !== (string) $booking->currency
+			|| ! \ChillyLean\OrderBooking::transitionAllowed( (string) $booking->state, $operation ) ) {
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'invalid', 0, $key );
+		}
+		$quantity     = (int) $booking->quantity;
+		$amount_cents = (int) $booking->amount_cents;
+		$hold_id      = (int) $booking->hold_id;
+		$hold         = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, amount_cents, currency, state FROM $holds WHERE id = %d FOR UPDATE", $hold_id ) );
+		if ( null === $hold || $wallet_user_id !== (int) $hold->wallet_user_id
+			|| $amount_cents !== (int) $hold->amount_cents || 'USD' !== (string) $hold->currency
+			|| 'booked' !== (string) $hold->state ) {
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'invalid', $hold_id, $key );
+		}
+	}
+	$inventory_allowed = \ChillyLean\OrderBooking::inventoryAllows( $operation, $available, $reserved, $quantity );
+	if ( ! $inventory_allowed->isOk() ) {
+		$state = 'oversell' === $inventory_allowed->error() ? 'oversell'
+			: ( 'overflow' === $inventory_allowed->error() ? 'overflow' : 'failed' );
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, $state, $hold_id, $key );
+	}
+	if ( 'reserve' === $operation || 'release' === $operation ) {
+		$wallet_op = 'reserve' === $operation ? 'hold' : 'release';
+		$allowed   = \ChillyLean\WalletService::balanceAllows( $wallet_op, $balance_cents, $amount_cents );
+		if ( ! $allowed->isOk() ) {
+			$state = 'insufficient' === $allowed->error() ? 'insufficient'
+				: ( 'overflow' === $allowed->error() ? 'overflow' : 'failed' );
+			$wpdb->query( 'ROLLBACK' );
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, $state, $hold_id, $key );
+		}
+	}
+	$kind = \ChillyLean\OrderBooking::journalKind( $operation );
+	$legs = \ChillyLean\OrderBooking::legs( $operation, $wallet_user_id, $amount_cents );
+	if ( 'stock' !== $operation
+		&& ( '' === $kind || ! \ChillyLean\DoubleEntryLedger::validate( $kind, 'USD', $legs, $key )->isOk() ) ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'invalid', $hold_id, $key );
+	}
+	$max_inventory = \ChillyLean\OrderBooking::MAX_INVENTORY;
+	if ( 'stock' === $operation ) {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $inventory SET available_quantity = available_quantity + %d WHERE product_id = %d AND available_quantity <= %d", $quantity, $product_id, $max_inventory - $quantity ) );
+	} elseif ( 'reserve' === $operation ) {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $wallets SET balance_cents = balance_cents - %d WHERE user_id = %d AND balance_cents >= %d", $amount_cents, $wallet_user_id, $amount_cents ) );
+		if ( 1 === (int) $updated ) {
+			$updated = $wpdb->query( $wpdb->prepare( "UPDATE $inventory SET available_quantity = available_quantity - %d, reserved_quantity = reserved_quantity + %d WHERE product_id = %d AND available_quantity >= %d", $quantity, $quantity, $product_id, $quantity ) );
+		}
+	} elseif ( 'capture' === $operation ) {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $inventory SET reserved_quantity = reserved_quantity - %d, sold_quantity = sold_quantity + %d WHERE product_id = %d AND reserved_quantity >= %d", $quantity, $quantity, $product_id, $quantity ) );
+	} else {
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $wallets SET balance_cents = balance_cents + %d WHERE user_id = %d AND balance_cents <= %d", $amount_cents, $wallet_user_id, \ChillyLean\WalletService::MAX_CENTS - $amount_cents ) );
+		if ( 1 === (int) $updated ) {
+			$updated = $wpdb->query( $wpdb->prepare( "UPDATE $inventory SET reserved_quantity = reserved_quantity - %d, available_quantity = available_quantity + %d WHERE product_id = %d AND reserved_quantity >= %d AND available_quantity <= %d", $quantity, $quantity, $product_id, $quantity, $max_inventory - $quantity ) );
+		}
+	}
+	if ( 1 !== (int) $updated ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', $hold_id, $key );
+	}
+	$journal_id = 0;
+	$writes_ok  = true;
+	if ( 'stock' !== $operation ) {
+		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, %s, 'USD', %d, 0)", $key, $hash, $kind, $amount_cents ) );
+		if ( 1 !== (int) $inserted ) {
+			// Cross-wallet race on one key: a unique key settled
+			// it, rollback undoes balance and inventory changes.
+			$wpdb->query( 'ROLLBACK' );
+			$claim = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
+			if ( null !== $claim && hash_equals( (string) $claim->payload_hash, $hash ) ) {
+				return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
+			}
+			if ( null !== $claim ) {
+				return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'mismatch', $hold_id, $key );
+			}
+			$journal = $wpdb->get_row( $wpdb->prepare( "SELECT id FROM $journals WHERE idempotency_key = %s", $key ) );
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, null !== $journal ? 'mismatch' : 'failed', $hold_id, $key );
+		}
+		$journal_id = (int) $wpdb->insert_id;
+		$writes_ok  = $journal_id > 0;
+		if ( $writes_ok ) {
+			foreach ( $legs as $leg ) {
+				$leg_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $journal_id, $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] ) );
+				if ( 1 !== (int) $leg_inserted ) {
+					$writes_ok = false;
+					break;
+				}
+			}
+		}
+	}
+	if ( $writes_ok && 'reserve' === $operation ) {
+		$hold_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $holds (wallet_user_id, amount_cents, currency, state, hold_journal_id) VALUES (%d, %d, 'USD', 'booked', %d)", $wallet_user_id, $amount_cents, $journal_id ) );
+		$writes_ok     = 1 === (int) $hold_inserted;
+		$hold_id       = $writes_ok ? (int) $wpdb->insert_id : 0;
+	}
+	if ( $writes_ok && 'capture' === $operation ) {
+		$captured  = $wpdb->query( $wpdb->prepare( "UPDATE $holds SET state = 'captured' WHERE id = %d AND state = 'booked'", $hold_id ) );
+		$writes_ok = 1 === (int) $captured;
+	}
+	if ( $writes_ok && 'release' === $operation ) {
+		$released  = $wpdb->query( $wpdb->prepare( "UPDATE $holds SET state = 'released', release_journal_id = %d, released_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'booked'", $journal_id, $hold_id ) );
+		$writes_ok = 1 === (int) $released;
+	}
+	if ( $writes_ok && 'reserve' === $operation ) {
+		$booking_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $bookings (idempotency_key, payload_hash, wallet_user_id, product_id, quantity, amount_cents, currency, state, hold_id, reserve_journal_id) VALUES (%s, %s, %d, %d, %d, %d, 'USD', 'reserved', %d, %d)", $key, $hash, $wallet_user_id, $product_id, $quantity, $amount_cents, $hold_id, $journal_id ) );
+		$writes_ok        = 1 === (int) $booking_inserted;
+		$booking_id       = $writes_ok ? (int) $wpdb->insert_id : 0;
+	}
+	if ( $writes_ok && 'capture' === $operation ) {
+		$booking_updated = $wpdb->query( $wpdb->prepare( "UPDATE $bookings SET state = 'captured', capture_journal_id = %d, updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'reserved'", $journal_id, $booking_id ) );
+		$writes_ok       = 1 === (int) $booking_updated;
+	}
+	if ( $writes_ok && 'release' === $operation ) {
+		$booking_updated = $wpdb->query( $wpdb->prepare( "UPDATE $bookings SET state = 'released', release_journal_id = %d, updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'reserved'", $journal_id, $booking_id ) );
+		$writes_ok       = 1 === (int) $booking_updated;
+	}
+	$delta = \ChillyLean\OrderBooking::availableDelta( $operation, $amount_cents );
+	if ( $writes_ok && 0 !== $delta ) {
+		$mirrored  = $wpdb->insert(
+			$old_ledger,
+			array(
+				'user_id' => $wallet_user_id,
+				'cents'   => $delta,
+				'kind'    => 'booking_' . $operation,
+			)
+		);
+		$writes_ok = 1 === (int) $mirrored;
+	}
+	if ( $writes_ok ) {
+		$claimed   = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $claims (idempotency_key, payload_hash, operation, wallet_user_id, product_id, booking_id, journal_id) VALUES (%s, %s, %s, %d, %d, %d, %d)", $key, $hash, $operation, $wallet_user_id, $product_id, $booking_id, $journal_id ) );
+		$writes_ok = 1 === (int) $claimed;
+		if ( ! $writes_ok ) {
+			$wpdb->query( 'ROLLBACK' );
+			$claim = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
+			if ( null !== $claim && hash_equals( (string) $claim->payload_hash, $hash ) ) {
+				return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
+			}
+			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, null !== $claim ? 'mismatch' : 'failed', $hold_id, $key );
+		}
+	}
+	if ( $writes_ok ) {
+		$writes_ok = chilly_order_booking_audit( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'applied', $journal_id, $hold_id, $key );
+	}
+	if ( ! $writes_ok ) {
+		$wpdb->query( 'ROLLBACK' );
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', $hold_id, $key );
+	}
+	if ( false === $wpdb->query( 'COMMIT' ) ) {
+		// Outcome unknown; replaying the same key resolves it as
+		// duplicate or applies it once, never twice.
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'failed', $hold_id, $key );
+	}
+	$available_after = match ( $operation ) {
+		'stock', 'release' => $available + $quantity,
+		'reserve' => $available - $quantity,
+		default => $available,
+	};
+	return array(
+		'state'              => 'applied',
+		'booking_id'         => $booking_id,
+		'journal_id'         => $journal_id,
+		'hold_id'            => $hold_id,
+		'balance_cents'      => 'stock' === $operation ? -1 : $balance_cents + $delta,
+		'available_quantity' => $available_after,
+		'booking_state'      => \ChillyLean\OrderBooking::stateAfter( $operation ),
+	);
+}
+
+/**
+ * WordPress boundary: the actor comes from the current user
+ * and capability, never from request data.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced by apply.
+ * @return array{state:string,booking_id:int,journal_id:int,hold_id:int,balance_cents:int,available_quantity:int,booking_state:string}
+ */
+function chilly_order_booking_apply_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_order_booking_apply( $request, $actor );
+}
+
+/**
+ * Story 157 proof, once, test2 only, throwaway wallet 999010
+ * and inventory product 999013. Stock, reserve, capture and
+ * release cycle, duplicate and mismatch replay, oversell and
+ * insufficient refusals, terminal transition refusals,
+ * forbidden actors, float, string and bool amounts, bad
+ * quantities, overflow, inventory row lock race, migration
+ * repeat and downgrade shadow drop. Dry-run records only: no
+ * payment, provisioning or supplier call exists.
+ */
+function chilly_order_booking_proof(): void {
+	if ( get_option( 'chilly_order_booking_proof_v1' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/OrderBooking.php';
+	global $wpdb;
+	list( $inventory, $bookings, $claims, $audit_table ) = chilly_order_booking_tables();
+	unset( $claims );
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	unset( $journals );
+	list( $holds, $wallet_audit ) = chilly_wallet_service_tables();
+	unset( $wallet_audit );
+	$user    = 999010;
+	$product = 999013;
+	$admin   = array( 'id' => 999011, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner   = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$other   = array( 'id' => 999012, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$anon    = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
+	$make    = static function ( string $operation, mixed $quantity, mixed $amount_cents, string $key, int $booking_id = 0 ) use ( $user, $product ): array {
+		return array(
+			'operation'       => $operation,
+			'wallet_user_id'  => 'stock' === $operation ? 0 : $user,
+			'product_id'      => ( 'capture' === $operation || 'release' === $operation ) ? 0 : $product,
+			'quantity'        => $quantity,
+			'amount_cents'    => $amount_cents,
+			'currency'        => 'USD',
+			'idempotency_key' => $key,
+			'booking_id'      => $booking_id,
+		);
+	};
+	$credit = chilly_wallet_service_apply(
+		array(
+			'operation'            => 'credit',
+			'wallet_user_id'       => $user,
+			'amount_cents'         => 10000,
+			'currency'             => 'USD',
+			'idempotency_key'      => 'story157-proof-credit',
+			'hold_id'              => 0,
+			'reference_journal_id' => 0,
+		),
+		$admin
+	);
+	$applied_states = array( 'applied', 'duplicate' );
+	$stock   = chilly_order_booking_apply( $make( 'stock', 3, 0, 'story157-proof-stock' ), $admin );
+	$reserve = chilly_order_booking_apply( $make( 'reserve', 2, 3000, 'story157-proof-reserve' ), $owner );
+	$booking_id = $reserve['booking_id'];
+	$oversell_result     = chilly_order_booking_apply( $make( 'reserve', 2, 100, 'story157-proof-oversell' ), $owner );
+	$insufficient_result = chilly_order_booking_apply( $make( 'reserve', 1, 8000, 'story157-proof-insufficient' ), $owner );
+	$capture = chilly_order_booking_apply( $make( 'capture', 0, 0, 'story157-proof-capture', $booking_id ), $owner );
+	$reserve_two = chilly_order_booking_apply( $make( 'reserve', 1, 2000, 'story157-proof-reserve-two' ), $owner );
+	$booking_two = $reserve_two['booking_id'];
+	$release = chilly_order_booking_apply( $make( 'release', 0, 0, 'story157-proof-release', $booking_two ), $owner );
+	$applied = 0;
+	foreach ( array( $stock, $reserve, $capture, $reserve_two, $release ) as $result ) {
+		if ( in_array( $result['state'], $applied_states, true ) ) {
+			$applied++;
+		}
+	}
+	$credit_ok    = in_array( $credit['state'], $applied_states, true ) ? 1 : 0;
+	$oversell     = 'oversell' === $oversell_result['state'] ? 1 : 0;
+	$insufficient = 'insufficient' === $insufficient_result['state'] ? 1 : 0;
+	$duplicate    = 0;
+	$duplicate_results = array(
+		chilly_order_booking_apply( $make( 'stock', 3, 0, 'story157-proof-stock' ), $admin ),
+		chilly_order_booking_apply( $make( 'reserve', 2, 3000, 'story157-proof-reserve' ), $owner ),
+		chilly_order_booking_apply( $make( 'capture', 0, 0, 'story157-proof-capture', $booking_id ), $owner ),
+		chilly_order_booking_apply( $make( 'release', 0, 0, 'story157-proof-release', $booking_two ), $owner ),
+	);
+	foreach ( $duplicate_results as $result ) {
+		if ( 'duplicate' === $result['state'] ) {
+			$duplicate++;
+		}
+	}
+	$mismatch = 0;
+	$mismatch_results = array(
+		chilly_order_booking_apply( $make( 'stock', 4, 0, 'story157-proof-stock' ), $admin ),
+		chilly_order_booking_apply( $make( 'reserve', 2, 3001, 'story157-proof-reserve' ), $owner ),
+	);
+	foreach ( $mismatch_results as $result ) {
+		if ( 'mismatch' === $result['state'] ) {
+			$mismatch++;
+		}
+	}
+	$transitions = 0;
+	$transition_results = array(
+		chilly_order_booking_apply( $make( 'capture', 0, 0, 'story157-proof-capture-again', $booking_id ), $owner ),
+		chilly_order_booking_apply( $make( 'release', 0, 0, 'story157-proof-release-captured', $booking_id ), $owner ),
+		chilly_order_booking_apply( $make( 'release', 0, 0, 'story157-proof-release-again', $booking_two ), $owner ),
+		chilly_order_booking_apply( $make( 'capture', 0, 0, 'story157-proof-capture-released', $booking_two ), $owner ),
+	);
+	foreach ( $transition_results as $result ) {
+		if ( 'invalid' === $result['state'] ) {
+			$transitions++;
+		}
+	}
+	$forbidden = 0;
+	$forbidden_results = array(
+		chilly_order_booking_apply( $make( 'reserve', 1, 100, 'story157-proof-forbidden-other' ), $other ),
+		chilly_order_booking_apply( $make( 'stock', 1, 0, 'story157-proof-forbidden-stock' ), $owner ),
+		chilly_order_booking_apply( $make( 'capture', 0, 0, 'story157-proof-forbidden-anon', $booking_id ), $anon ),
+	);
+	foreach ( $forbidden_results as $result ) {
+		if ( 'forbidden' === $result['state'] ) {
+			$forbidden++;
+		}
+	}
+	$invalid = 0;
+	$invalid_results = array(
+		chilly_order_booking_apply( $make( 'reserve', 1, 10.5, 'story157-proof-float' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', 1, '100', 'story157-proof-string' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', 1, true, 'story157-proof-bool' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', 1, 0, 'story157-proof-zero-amount' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', 0, 100, 'story157-proof-zero-quantity' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', -1, 100, 'story157-proof-negative-quantity' ), $owner ),
+	);
+	foreach ( $invalid_results as $result ) {
+		if ( 'invalid' === $result['state'] ) {
+			$invalid++;
+		}
+	}
+	$overflow = 0;
+	$overflow_results = array(
+		chilly_order_booking_apply( $make( 'reserve', 1, \ChillyLean\OrderBooking::MAX_CENTS + 1, 'story157-proof-overflow-amount' ), $owner ),
+		chilly_order_booking_apply( $make( 'reserve', \ChillyLean\OrderBooking::MAX_QUANTITY + 1, 100, 'story157-proof-overflow-quantity' ), $owner ),
+	);
+	foreach ( $overflow_results as $result ) {
+		if ( 'overflow' === $result['state'] ) {
+			$overflow++;
+		}
+	}
+	// Race proof (story157-proof-race): one connection holds the
+	// inventory row lock the service takes before reserving, a
+	// second claiming the same row must wait and time out, then
+	// succeed after commit. Racing reserves therefore serialise
+	// on this row and cannot oversell.
+	$race_ok = 0;
+	try {
+		$conn_a = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		$conn_b = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		if ( ! $conn_a->connect_errno && ! $conn_b->connect_errno ) {
+			$claim = "SELECT available_quantity FROM $inventory WHERE product_id = $product FOR UPDATE";
+			$conn_a->query( 'START TRANSACTION' );
+			$conn_a->query( $claim );
+			$conn_b->query( 'SET SESSION innodb_lock_wait_timeout = 2' );
+			$conn_b->query( 'START TRANSACTION' );
+			try {
+				$blocked = false === $conn_b->query( $claim );
+			} catch ( mysqli_sql_exception $blocked_error ) {
+				$blocked = true;
+			}
+			$conn_b->query( 'ROLLBACK' );
+			$conn_a->query( 'COMMIT' );
+			$conn_b->query( 'START TRANSACTION' );
+			$after   = $conn_b->query( $claim );
+			$race_ok = $blocked && false !== $after ? 1 : 0;
+			$conn_b->query( 'ROLLBACK' );
+		}
+		$conn_a->close();
+		$conn_b->close();
+	} catch ( mysqli_sql_exception $race_error ) {
+		$race_ok = 0;
+	}
+	// Migration repeat changes nothing.
+	$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_order_booking_migrate();
+	chilly_order_booking_migrate();
+	$after        = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $before === $after
+		&& \ChillyLean\OrderBooking::SCHEMA_VERSION === (int) get_option( 'chilly_booking_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_inventory = $wpdb->prefix . 'chilly_booking_inventory_shadow157';
+	$shadow_bookings  = $wpdb->prefix . 'chilly_booking_orders_shadow157';
+	$shadow_claims    = $wpdb->prefix . 'chilly_booking_claims_shadow157';
+	$shadow_audit     = $wpdb->prefix . 'chilly_booking_audit_shadow157';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\OrderBooking::dropSql( $shadow_inventory, $shadow_bookings, $shadow_claims, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\OrderBooking::createSql( $shadow_inventory, $shadow_bookings, $shadow_claims, $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\OrderBooking::dropSql( $shadow_inventory, $shadow_bookings, $shadow_claims, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_bookings ) ) );
+	$downgrade_ok = $shadow_gone ? 1 : 0;
+	$balance      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$held         = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(amount_cents),0) FROM $holds WHERE wallet_user_id = %d AND state IN ('held', 'booked')", $user ) );
+	$old_sum      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM {$wpdb->prefix}chilly_ledger WHERE user_id = %d", $user ) );
+	$journal_sum  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $legs_table WHERE account = %s AND user_id = %d", 'wallet:user', $user ) );
+	$stock_final  = $wpdb->get_row( $wpdb->prepare( "SELECT available_quantity, reserved_quantity, sold_quantity FROM $inventory WHERE product_id = %d", $product ) );
+	$available    = null === $stock_final ? -1 : (int) $stock_final->available_quantity;
+	$reserved_qty = null === $stock_final ? -1 : (int) $stock_final->reserved_quantity;
+	$sold_qty     = null === $stock_final ? -1 : (int) $stock_final->sold_quantity;
+	$booking_rows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $bookings WHERE wallet_user_id = %d", $user ) );
+	$audit_applied = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM $audit_table WHERE state = 'applied' AND idempotency_key IN (%s, %s, %s, %s, %s)",
+			'story157-proof-stock',
+			'story157-proof-reserve',
+			'story157-proof-capture',
+			'story157-proof-reserve-two',
+			'story157-proof-release'
+		)
+	);
+	if ( 1 !== $credit_ok || 5 !== $applied || 4 !== $duplicate || 2 !== $mismatch
+		|| 1 !== $oversell || 1 !== $insufficient || 4 !== $transitions
+		|| 3 !== $forbidden || 6 !== $invalid || 2 !== $overflow || 1 !== $race_ok
+		|| 1 !== $migration_ok || 1 !== $downgrade_ok || 7000 !== $balance || 0 !== $held
+		|| 7000 !== $old_sum || 7000 !== $journal_sum || 1 !== $available
+		|| 0 !== $reserved_qty || 2 !== $sold_qty || 2 !== $booking_rows
+		|| 5 !== $audit_applied ) {
+		return;
+	}
+	update_option(
+		'chilly_order_booking_proof_v1',
+		array(
+			'applied'      => $applied,
+			'duplicate'    => $duplicate,
+			'mismatch'     => $mismatch,
+			'oversell'     => $oversell,
+			'insufficient' => $insufficient,
+			'transitions'  => $transitions,
+			'forbidden'    => $forbidden,
+			'invalid'      => $invalid,
+			'overflow'     => $overflow,
+			'race'         => $race_ok,
+			'audit'        => $audit_applied,
+			'migration'    => $migration_ok,
+			'downgrade'    => $downgrade_ok,
+			'balance'      => $balance,
+			'held'         => $held,
+			'available'    => $available,
+			'reserved'     => $reserved_qty,
+			'sold'         => $sold_qty,
+			'schema'       => (int) get_option( 'chilly_booking_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_order_booking_proof', 27 );
+
+/** Story 157 proof marker for smoke; unknown renders fail values. */
+function chilly_order_booking_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_order_booking_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-order-booking-proof="1" data-applied="' . esc_attr( $g( 'applied' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-mismatch="' . esc_attr( $g( 'mismatch' ) )
+		. '" data-oversell="' . esc_attr( $g( 'oversell' ) )
+		. '" data-insufficient="' . esc_attr( $g( 'insufficient' ) )
+		. '" data-transitions="' . esc_attr( $g( 'transitions' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
+		. '" data-overflow="' . esc_attr( $g( 'overflow' ) )
+		. '" data-race="' . esc_attr( $g( 'race' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-balance="' . esc_attr( $g( 'balance' ) )
+		. '" data-held="' . esc_attr( $g( 'held' ) )
+		. '" data-available="' . esc_attr( $g( 'available' ) )
+		. '" data-reserved="' . esc_attr( $g( 'reserved' ) )
+		. '" data-sold="' . esc_attr( $g( 'sold' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>order booking proof</p>';
+}
+add_action( 'wp_footer', 'chilly_order_booking_marker', 34 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
