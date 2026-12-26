@@ -169,6 +169,38 @@ closed for manual review and never resurrects the order.
   through payment_complete and its verification. Webhook bodies
   over 16 KiB and invoice responses over 64 KiB are refused
   before decoding.
+- Completion lock covers every row completion depends on:
+  order row plus all order meta rows (legacy postmeta total,
+  currency, method, transaction, date_paid and bound keys; HPOS
+  wc_orders_meta bound keys) and the HPOS operational-data
+  date_paid row, locked in one transaction before the final
+  CAS, with a locking pre-commit reverify of the completed
+  bound state so an inserted duplicate/foreign row rolls the
+  completion back instead of being committed over. The
+  transaction is exception-safe (finally rolls back if still
+  open). Side-effects decision: payment_complete hooks (stock,
+  emails) fire inside the transaction before commit; database
+  writes roll back on failure, non-database effects such as a
+  sent email cannot be recalled, accepted for this testnet
+  gateway with committed database state as completion proof.
+  A CAS database error (deadlock/lock timeout) is transient:
+  claim released, webhook 503 for redelivery, never terminal
+  400; zero-row CAS stays terminal. Commit failure rolls back
+  first, re-reads outside the transaction, keeps the claim only
+  when proven paid by this invoice and releases the exact claim
+  when proven unpaid. Reconciliation checks the deposit
+  reservation against the deposit re-read exact from the fresh
+  bound order, never the entry-captured value. Invoice
+  responses use a cap+1 transport limit plus a Content-Length
+  check so an over-cap body is refused, never truncated into a
+  decodable prefix. Blocks checkout requires cartTotals with
+  USD; missing totals fail closed.
+- Kill switch: disabling the gateway stops new checkout,
+  process_payment and deposit instructions (instructions
+  re-read settings fresh and show a do-not-pay warning, never
+  the address/amount). Intended exception: a signed webhook
+  for an invoice already paid still completes the order, so
+  paid funds are never stranded behind the kill switch.
 
 ## Evidence
 - Unit: tests/test_story160_sweeproute.py (contract mirror +

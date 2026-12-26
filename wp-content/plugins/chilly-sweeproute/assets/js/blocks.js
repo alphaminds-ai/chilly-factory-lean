@@ -21,7 +21,8 @@
 				return false;
 			}
 			var totals = args && args.cartTotals;
-			return ! totals || totals.currency_code === 'USD';
+			/* Missing totals fail closed: no USD proof, no method. */
+			return !! totals && totals.currency_code === 'USD';
 		},
 		ariaLabel: decode( settings.title || 'USDC (Base Sepolia testnet)' ),
 		supports: { features: settings.supports || [ 'products' ] }

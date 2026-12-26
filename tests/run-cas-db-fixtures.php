@@ -102,10 +102,11 @@ function maybe_serialize( mixed $data ): mixed {
  * the call sites expect, query()/get_var() execute for real.
  */
 class CasFixtureWpdb {
-	public string $prefix   = 'wp_';
-	public string $posts    = 'wp_posts';
-	public string $postmeta = 'wp_postmeta';
-	public string $options = 'wp_options';
+	public string $prefix     = 'wp_';
+	public string $posts      = 'wp_posts';
+	public string $postmeta   = 'wp_postmeta';
+	public string $options    = 'wp_options';
+	public string $last_error = '';
 	private PDO $pdo;
 	private bool $mysql;
 
@@ -170,17 +171,41 @@ class CasFixtureWpdb {
 	}
 
 	public function query( string $sql ): int|false {
-		$result = $this->pdo->exec( $this->dialect( $sql ) );
+		$this->last_error = '';
+		try {
+			$result = $this->pdo->exec( $this->dialect( $sql ) );
+		} catch ( PDOException $error ) {
+			$this->last_error = $error->getMessage();
+			return false;
+		}
 		return false === $result ? false : $result;
 	}
 
 	public function get_var( string $sql ): mixed {
-		$stmt = $this->pdo->query( $this->dialect( $sql ) );
+		$this->last_error = '';
+		try {
+			$stmt = $this->pdo->query( $this->dialect( $sql ) );
+		} catch ( PDOException $error ) {
+			$this->last_error = $error->getMessage();
+			return null;
+		}
 		if ( false === $stmt ) {
 			return null;
 		}
 		$value = $stmt->fetchColumn();
 		return false === $value ? null : $value;
+	}
+
+	/** @return array<int,mixed> */
+	public function get_col( string $sql ): array {
+		$this->last_error = '';
+		try {
+			$stmt = $this->pdo->query( $this->dialect( $sql ) );
+		} catch ( PDOException $error ) {
+			$this->last_error = $error->getMessage();
+			return array();
+		}
+		return false === $stmt ? array() : $stmt->fetchAll( PDO::FETCH_COLUMN );
 	}
 
 	public function raw( string $sql ): void {
@@ -231,16 +256,16 @@ $bound_values = array(
 	'_chilly_sweeproute_received_units'       => '0',
 );
 
-$reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {
+$reset = static function ( bool $hpos, string $status ) use ( $wpdb, $mysql ): void {
 	foreach ( array( 'wp_options', 'wp_wc_orders', 'wp_wc_order_operational_data', 'wp_wc_orders_meta', 'wp_posts', 'wp_postmeta' ) as $table ) {
 		$wpdb->raw( "DROP TABLE IF EXISTS {$table}" );
 	}
 	$wpdb->raw( 'CREATE TABLE wp_options (option_name VARCHAR(191) UNIQUE, option_value TEXT, autoload VARCHAR(20))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_orders (id INT, type VARCHAR(50), status VARCHAR(50), payment_method VARCHAR(100), currency VARCHAR(10), total_amount VARCHAR(50), transaction_id VARCHAR(255), date_updated_gmt VARCHAR(50))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_order_operational_data (order_id INT, date_paid_gmt VARCHAR(50))' );
-	$wpdb->raw( 'CREATE TABLE wp_wc_orders_meta (order_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
+	$wpdb->raw( 'CREATE TABLE wp_wc_orders_meta (' . ( $mysql ? 'id INT AUTO_INCREMENT PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT' ) . ', order_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
 	$wpdb->raw( 'CREATE TABLE wp_posts (ID INT, post_type VARCHAR(50), post_status VARCHAR(50), post_modified VARCHAR(50), post_modified_gmt VARCHAR(50))' );
-	$wpdb->raw( 'CREATE TABLE wp_postmeta (post_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
+	$wpdb->raw( 'CREATE TABLE wp_postmeta (' . ( $mysql ? 'meta_id INT AUTO_INCREMENT PRIMARY KEY' : 'meta_id INTEGER PRIMARY KEY AUTOINCREMENT' ) . ', post_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
 	$wpdb->raw(
 		"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('woocommerce_custom_orders_table_enabled', '"
 		. ( $hpos ? 'yes' : 'no' ) . "', 'no')"
@@ -571,6 +596,59 @@ $check( 'completion lock commit ok', chilly_sweeproute_commit_completion_lock() 
 $check( 'completion lock begin again ok', chilly_sweeproute_begin_completion_lock( 42 ) );
 chilly_sweeproute_rollback_completion_lock();
 $check( 'completion lock missing order refused', ! chilly_sweeproute_begin_completion_lock( 999 ) );
+
+// Repair: completion lock also locks meta + operational rows
+// (SQL executed here; lock blocking itself needs MySQL), and
+// the pre-commit reverify proves the completed bound state.
+$reset( true, 'wc-on-hold' );
+$seed_bound( true );
+$wpdb->raw( "INSERT INTO wp_wc_order_operational_data (order_id, date_paid_gmt) VALUES (42, NULL)" );
+$check( 'completion lock hpos meta operational begin ok', chilly_sweeproute_begin_completion_lock( 42 ) );
+$check( 'completion lock hpos meta operational commit ok', chilly_sweeproute_commit_completion_lock() );
+$reset( false, 'wc-on-hold' );
+$seed_legacy_core();
+$seed_bound( false );
+$check( 'completion lock legacy postmeta begin ok', chilly_sweeproute_begin_completion_lock( 42 ) );
+chilly_sweeproute_rollback_completion_lock();
+
+$reset( true, 'wc-processing' );
+$seed_bound( true );
+$wpdb->raw( "UPDATE wp_wc_orders SET transaction_id = '{$invoice}' WHERE id = 42" );
+$wpdb->raw( "INSERT INTO wp_wc_order_operational_data (order_id, date_paid_gmt) VALUES (42, '2026-01-01 00:00:00')" );
+$check( 'completion reverify hpos ok', chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+$seed_meta( true, array( array( '_chilly_sweeproute_invoice_id', $invoice ) ) );
+$check( 'completion reverify hpos duplicate bound refused', ! chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+$reset( true, 'wc-processing' );
+$seed_bound( true );
+$wpdb->raw( "UPDATE wp_wc_orders SET transaction_id = '{$invoice}' WHERE id = 42" );
+$check( 'completion reverify hpos no date paid refused', ! chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+
+$reset( false, 'wc-processing' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_transaction_id', $invoice ), array( '_date_paid', '1800000000' ) ) );
+$check( 'completion reverify legacy ok', chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+$seed_meta( false, array( array( '_date_paid', '1800009999' ) ) );
+$check( 'completion reverify legacy foreign date paid refused', ! chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+$reset( false, 'wc-processing' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_transaction_id', $invoice ), array( '_transaction_id', 'foreign-txn' ), array( '_date_paid', '1800000000' ) ) );
+$check( 'completion reverify legacy foreign transaction refused', ! chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+$reset( false, 'wc-processing' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_transaction_id', $invoice ), array( '_date_paid', '1800000000' ), array( '_order_total', '99.00' ) ) );
+$check( 'completion reverify legacy duplicate total refused', ! chilly_sweeproute_completion_reverify( 42, '10.00', $bound_values, $invoice ) );
+
+// Repair: CAS database error is transient 'error', distinct
+// from zero-row 'no_match', so callers answer 503 not 400.
+$reset( true, 'wc-on-hold' );
+$seed_bound( true );
+$check( 'cas result no match distinct', 'no_match' === chilly_sweeproute_cas_order_on_hold_result( 42, '99.00', $bound_values ) );
+$wpdb->raw( 'DROP TABLE wp_wc_orders_meta' );
+$check( 'cas result db error distinct', 'error' === chilly_sweeproute_cas_order_on_hold_result( 42, '10.00', $bound_values ) );
+$check( 'cas bool wrapper db error false', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
 
 echo 0 === $fail ? 'CAS DB FIXTURES PASS' . PHP_EOL : "CAS DB FIXTURES FAIL {$fail}" . PHP_EOL;
 exit( 0 === $fail ? 0 : 1 );

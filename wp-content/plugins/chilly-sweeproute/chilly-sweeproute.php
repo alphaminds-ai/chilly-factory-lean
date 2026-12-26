@@ -566,43 +566,51 @@ function chilly_sweeproute_hpos_total_string( string $total ): ?string {
  * chain, fee terms, split, creation and expiry rows too).
  * An incomplete or unknown key set fails closed before any SQL.
  *
+ * Returns 'ok' (exactly the transition landed), 'no_match'
+ * (zero rows: the order state is not the bound state, a
+ * terminal answer for this attempt) or 'error' (the UPDATE
+ * itself failed, e.g. deadlock or lock wait timeout: transient,
+ * the caller must release its claim and answer retryable 503,
+ * never a terminal 400/manual-review that strands a paid
+ * order). Invalid caller input is 'no_match', never 'error'.
+ *
  * @param array<string,string|null> $bound_meta Every written key.
  * @param array<int,string> $allowed_statuses Unprefixed statuses.
  */
-function chilly_sweeproute_cas_order_on_hold(
+function chilly_sweeproute_cas_order_on_hold_result(
 	int $order_id,
 	string $total,
 	array $bound_meta,
 	array $allowed_statuses = array( 'pending', 'on-hold' )
-): bool {
+): string {
 	global $wpdb;
 	$prefix = $wpdb->prefix;
 	$bound  = array();
 	foreach ( chilly_sweeproute_bound_meta_keys() as $meta_key ) {
 		if ( ! array_key_exists( $meta_key, $bound_meta ) ) {
-			return false; // Unbound written key: fail closed.
+			return 'no_match'; // Unbound written key: fail closed.
 		}
 		$bound[ $meta_key ] = $bound_meta[ $meta_key ];
 	}
 	if ( count( $bound_meta ) !== count( $bound ) ) {
-		return false; // Unknown key: fail closed.
+		return 'no_match'; // Unknown key: fail closed.
 	}
 	// Whitelist only: caller values can never reach SQL as text.
 	$status_sql = array();
 	foreach ( $allowed_statuses as $allowed_status ) {
 		if ( ! in_array( $allowed_status, array( 'pending', 'on-hold', 'failed' ), true ) ) {
-			return false;
+			return 'no_match';
 		}
 		$status_sql[] = "'wc-" . $allowed_status . "'";
 	}
 	if ( array() === $status_sql ) {
-		return false;
+		return 'no_match';
 	}
 	$status_in = implode( ', ', array_unique( $status_sql ) );
 	if ( chilly_sweeproute_hpos_enabled() ) {
 		$hpos_total = chilly_sweeproute_hpos_total_string( $total );
 		if ( null === $hpos_total ) {
-			return false;
+			return 'no_match';
 		}
 		$from   = "{$prefix}wc_orders o";
 		$where  = "o.id = %d AND BINARY o.type = BINARY 'shop_order'"
@@ -623,7 +631,7 @@ function chilly_sweeproute_cas_order_on_hold(
 		// Table names come from $wpdb; every value is prepared.
 		// The toggled timestamp makes every match a real write.
 		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = CASE WHEN o.date_updated_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END WHERE {$where}", ...$params ) );
-		return false !== $updated && $updated >= 1;
+		return false === $updated || '' !== (string) $wpdb->last_error ? 'error' : ( $updated >= 1 ? 'ok' : 'no_match' );
 	}
 	$from   = "{$wpdb->posts} p";
 	$where  = "p.ID = %d AND BINARY p.post_type = BINARY 'shop_order'"
@@ -654,35 +662,189 @@ function chilly_sweeproute_cas_order_on_hold(
 	}
 	// Table names come from $wpdb; every value is prepared.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = CASE WHEN p.post_modified_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END, p.post_modified_gmt = CASE WHEN p.post_modified_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END WHERE {$where}", ...$params ) );
-	return false !== $updated && $updated >= 1;
+	return false === $updated || '' !== (string) $wpdb->last_error ? 'error' : ( $updated >= 1 ? 'ok' : 'no_match' );
+}
+
+
+/**
+ * Boolean CAS gate for callers that cannot act on the
+ * transient/terminal distinction; completion paths use the
+ * result variant so a deadlock is a retryable 503 with the
+ * claim released, not a terminal rejection.
+ *
+ * @param array<string,string|null> $bound_meta Every written key.
+ * @param array<int,string> $allowed_statuses Unprefixed statuses.
+ */
+function chilly_sweeproute_cas_order_on_hold(
+	int $order_id,
+	string $total,
+	array $bound_meta,
+	array $allowed_statuses = array( 'pending', 'on-hold' )
+): bool {
+	return 'ok' === chilly_sweeproute_cas_order_on_hold_result( $order_id, $total, $bound_meta, $allowed_statuses );
+}
+/**
+ * Lock every row a locking SELECT matches; false on any database
+ * error (deadlock victim, lock wait timeout, missing table), so
+ * the caller rolls back and fails closed instead of completing
+ * over a row it does not actually hold.
+ */
+function chilly_sweeproute_lock_rows( string $sql ): bool {
+	global $wpdb;
+	$wpdb->get_col( $sql );
+	return '' === (string) $wpdb->last_error;
 }
 
 /**
  * Begin the atomic completion transition: a transaction holding
- * a row lock (SELECT ... FOR UPDATE) on the order row, held
- * through payment_complete and its database-fresh verification,
- * so an external status/total/method/transaction change cannot
- * land between the final CAS and completion. The caller must
- * commit or roll back exactly once. Same-connection writes by
- * payment_complete proceed under the lock; other connections
- * block on the row until commit/rollback.
+ * row locks (SELECT ... FOR UPDATE) on every row the final CAS
+ * and payment_complete depend on, held through payment_complete
+ * and its pre-commit reverify. Locking only wc_orders/posts was
+ * not enough: legacy total/currency/method/transaction/date_paid
+ * and every bound invoice key live in postmeta, HPOS bound keys
+ * live in wc_orders_meta and HPOS date_paid lives in
+ * wc_order_operational_data, none of which the order-row lock
+ * blocks. An external writer changing any of those rows now
+ * either lands before these locks (the final CAS, a current
+ * read, then fails on the changed value) or blocks until commit
+ * or rollback (linearised after completion, never overwritten
+ * by it, and never overwriting it mid-transition). All meta
+ * rows for the order are locked, not only the known keys, in
+ * meta_key/id order: the scan also gap-locks the order's meta
+ * index range under repeatable read, and the pre-commit
+ * reverify below catches an inserted duplicate even where gap
+ * locks are not held. The caller must commit or roll back
+ * exactly once. Same-connection writes by payment_complete
+ * proceed under the locks.
  */
 function chilly_sweeproute_begin_completion_lock( int $order_id ): bool {
 	global $wpdb;
-	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+	if ( $order_id <= 0 || false === $wpdb->query( 'START TRANSACTION' ) ) {
 		return false;
 	}
 	$prefix = $wpdb->prefix;
-	if ( chilly_sweeproute_hpos_enabled() ) {
+	$hpos   = chilly_sweeproute_hpos_enabled();
+	if ( $hpos ) {
 		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$prefix}wc_orders o WHERE o.id = %d FOR UPDATE", $order_id ) );
 	} else {
 		$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p WHERE p.ID = %d FOR UPDATE", $order_id ) );
 	}
-	if ( null === $found ) {
+	if ( null === $found || '' !== (string) $wpdb->last_error ) {
+		$wpdb->query( 'ROLLBACK' );
+		return false;
+	}
+	if ( $hpos ) {
+		$locked = chilly_sweeproute_lock_rows(
+			$wpdb->prepare( "SELECT id FROM {$prefix}wc_orders_meta WHERE order_id = %d ORDER BY meta_key, id FOR UPDATE", $order_id )
+		) && chilly_sweeproute_lock_rows(
+			$wpdb->prepare( "SELECT order_id FROM {$prefix}wc_order_operational_data WHERE order_id = %d FOR UPDATE", $order_id )
+		);
+	} else {
+		$locked = chilly_sweeproute_lock_rows(
+			$wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_key, meta_id FOR UPDATE", $order_id )
+		);
+	}
+	if ( ! $locked ) {
 		$wpdb->query( 'ROLLBACK' );
 		return false;
 	}
 	return true;
+}
+
+/**
+ * Pre-commit reverify, inside the completion transaction after
+ * payment_complete: a locking current read (FOR UPDATE, so no
+ * snapshot can hide a concurrent insert) proving the completed
+ * order still carries exactly the bound state. Paid status,
+ * our method, USD, byte-exact total, this invoice as the only
+ * transaction id, a real date_paid (HPOS operational row;
+ * legacy _date_paid rows all holding one non-empty value) and
+ * exactly one row per bound meta key holding exactly the bound
+ * value. Any duplicate or foreign row inserted during
+ * completion, in a gap the row locks did not cover, fails here
+ * and the caller rolls the completion back instead of
+ * committing over it. $bound_meta must name every written key
+ * with its string value, as for the CAS; anything else fails
+ * closed before any SQL.
+ *
+ * @param array<string,string|null> $bound_meta Every written key.
+ */
+function chilly_sweeproute_completion_reverify(
+	int $order_id,
+	string $total,
+	array $bound_meta,
+	string $invoice_id
+): bool {
+	global $wpdb;
+	if ( $order_id <= 0 || '' === $invoice_id ) {
+		return false;
+	}
+	$bound = array();
+	foreach ( chilly_sweeproute_bound_meta_keys() as $meta_key ) {
+		if ( ! isset( $bound_meta[ $meta_key ] ) || ! is_string( $bound_meta[ $meta_key ] ) ) {
+			return false; // Unbound written key: fail closed.
+		}
+		$bound[ $meta_key ] = $bound_meta[ $meta_key ];
+	}
+	if ( count( $bound_meta ) !== count( $bound ) ) {
+		return false; // Unknown key: fail closed.
+	}
+	$prefix = $wpdb->prefix;
+	if ( chilly_sweeproute_hpos_enabled() ) {
+		$hpos_total = chilly_sweeproute_hpos_total_string( $total );
+		if ( null === $hpos_total ) {
+			return false;
+		}
+		$where  = "o.id = %d AND BINARY o.type = BINARY 'shop_order'"
+			. " AND BINARY o.status IN ('wc-processing', 'wc-completed')"
+			. " AND BINARY o.payment_method = BINARY 'chilly_sweeproute'"
+			. " AND BINARY o.currency = BINARY 'USD'"
+			. ' AND BINARY CAST(o.total_amount AS CHAR) = BINARY %s'
+			. ' AND BINARY o.transaction_id = BINARY %s'
+			. " AND EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od"
+			. ' WHERE od.order_id = o.id AND od.date_paid_gmt IS NOT NULL'
+			. " AND od.date_paid_gmt <> '0000-00-00 00:00:00')";
+		$params = array( $order_id, $hpos_total, $invoice_id );
+		foreach ( $bound as $meta_key => $meta_value ) {
+			$where .= chilly_sweeproute_cas_exact_meta( "{$prefix}wc_orders_meta", 'order_id', 'o.id', $meta_key, $meta_value, $params );
+		}
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$prefix}wc_orders o WHERE {$where} FOR UPDATE", ...$params ) );
+		return null !== $found && '' === (string) $wpdb->last_error;
+	}
+	$where  = "p.ID = %d AND BINARY p.post_type = BINARY 'shop_order'"
+		. " AND BINARY p.post_status IN ('wc-processing', 'wc-completed')";
+	$params = array( $order_id );
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_payment_method', 'chilly_sweeproute', $params );
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_order_currency', 'USD', $params );
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_order_total', $total, $params );
+	// This invoice is the only transaction id: at least one row
+	// holds it and no row holds anything else, null included.
+	$where   .= " AND EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_transaction_id'"
+		. ' AND BINARY mp.meta_value = BINARY %s)'
+		. " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_transaction_id'"
+		. ' AND (mp.meta_value IS NULL OR BINARY mp.meta_value <> BINARY %s))';
+	$params[] = $invoice_id;
+	$params[] = $invoice_id;
+	// One real date_paid: every _date_paid row holds the same
+	// non-empty, non-zero value payment_complete wrote; an
+	// inserted empty or foreign date row fails the reverify.
+	$where .= " AND EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
+		. " AND mp.meta_value IS NOT NULL AND BINARY mp.meta_value <> BINARY ''"
+		. " AND BINARY mp.meta_value <> BINARY '0')"
+		. " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
+		. " AND (mp.meta_value IS NULL OR BINARY mp.meta_value = BINARY ''"
+		. " OR BINARY mp.meta_value = BINARY '0'))"
+		. " AND 1 = (SELECT COUNT(DISTINCT mp.meta_value) FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_date_paid')";
+	foreach ( $bound as $meta_key => $meta_value ) {
+		$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key, $meta_value, $params );
+	}
+	$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p WHERE {$where} FOR UPDATE", ...$params ) );
+	return null !== $found && '' === (string) $wpdb->last_error;
 }
 
 /** Commit the completion transition; false when commit failed. */

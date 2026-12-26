@@ -60,6 +60,39 @@ final class SweepRouteCore {
 	/** Invoice response cap: fee terms included, still tiny. */
 	public const MAX_INVOICE_RESPONSE_BYTES = 65536;
 
+	/**
+	 * Invoice response size verdict. The transport limit must be
+	 * cap+1 (see Gateway): limiting at exactly the cap truncates
+	 * an over-cap body to cap bytes, and a valid-JSON prefix plus
+	 * padding would then decode and be accepted. With cap+1, any
+	 * body over the cap arrives at cap+1 bytes and is refused
+	 * here, never decoded truncated. A declared Content-Length
+	 * over the cap is refused even when the delivered body is
+	 * shorter (truncated or lying peer); a malformed or repeated
+	 * header is refused too. No header (chunked) is fine: the
+	 * cap+1 transport limit still bounds the delivered body.
+	 * Content-Length is not compared for equality: a compressed
+	 * body legitimately differs from its delivered length.
+	 */
+	public static function invoice_response_size_ok( int $body_bytes, mixed $content_length ): bool {
+		if ( $body_bytes < 0 || $body_bytes > self::MAX_INVOICE_RESPONSE_BYTES ) {
+			return false;
+		}
+		if ( null === $content_length || '' === $content_length ) {
+			return true;
+		}
+		if ( is_int( $content_length ) ) {
+			return $content_length >= 0 && $content_length <= self::MAX_INVOICE_RESPONSE_BYTES;
+		}
+		if ( ! is_string( $content_length ) || 1 !== preg_match( '/^\d+$/', trim( $content_length ) ) ) {
+			return false;
+		}
+		$declared = ltrim( trim( $content_length ), '0' );
+		$cap      = (string) self::MAX_INVOICE_RESPONSE_BYTES;
+		return strlen( $declared ) < strlen( $cap )
+			|| ( strlen( $declared ) === strlen( $cap ) && strcmp( $declared, $cap ) <= 0 );
+	}
+
 	/** Decimal string to integer smallest units (string, no float). */
 	public static function to_smallest_units( string $amount, int $decimals = self::USDC_DECIMALS ): ?string {
 		if ( $decimals < 0 || $decimals > 18 || 1 !== preg_match( '/^\d+(?:\.\d+)?$/', trim( $amount ) ) ) {

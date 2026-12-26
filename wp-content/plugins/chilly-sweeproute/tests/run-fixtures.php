@@ -71,6 +71,14 @@ $check( 'invoice amount mismatch refused', null === SweepRouteCore::validate_inv
 $bad = $body;
 $bad['chainId'] = 8453;
 $check( 'invoice mainnet refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$cap = SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES;
+$check( 'invoice response at cap ok', SweepRouteCore::invoice_response_size_ok( $cap, (string) $cap ) );
+$check( 'invoice response cap plus one refused', ! SweepRouteCore::invoice_response_size_ok( $cap + 1, null ) );
+$check( 'invoice response content length over cap refused', ! SweepRouteCore::invoice_response_size_ok( 10, (string) ( $cap + 1 ) ) );
+$check( 'invoice response content length huge refused', ! SweepRouteCore::invoice_response_size_ok( 10, '99999999999999999999' ) );
+$check( 'invoice response content length garbage refused', ! SweepRouteCore::invoice_response_size_ok( 10, '12x' ) );
+$check( 'invoice response content length repeated refused', ! SweepRouteCore::invoice_response_size_ok( 10, array( '10', '10' ) ) );
+$check( 'invoice response no content length ok', SweepRouteCore::invoice_response_size_ok( 10, null ) );
 
 $now       = 1800000000;
 $event     = array(

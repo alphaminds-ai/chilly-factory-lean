@@ -446,6 +446,9 @@ class TestStory160(unittest.TestCase):
         self.assertIn("split_sum_matches", guard)
         blocks_js = read(PLUGIN / "assets/js/blocks.js")
         self.assertIn("currency_code === 'USD'", blocks_js)
+        # Missing cartTotals fails closed, never passes as USD.
+        self.assertIn("!! totals && totals.currency_code === 'USD'", blocks_js)
+        self.assertNotIn("! totals ||", blocks_js)
         self.assertIn("settings.currency !== 'USD'", blocks_js)
         self.assertIn("'currency'", BLOCKS)
         for name in ["expiry after window refused",
@@ -857,10 +860,70 @@ class TestStory160(unittest.TestCase):
         self.assertLess(WEBHOOK.index("MAX_WEBHOOK_BODY_BYTES"),
                         WEBHOOK.index("verify_signature"))
         self.assertIn("body_too_large", WEBHOOK)
-        self.assertIn("'limit_response_size' => SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES",
+        # Cap+1 transport limit: limiting at the cap truncates
+        # an over-cap body into a decodable prefix.
+        self.assertIn("'limit_response_size' => SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES + 1",
                       GATEWAY)
+        self.assertIn("invoice_response_size_ok", GATEWAY)
+        self.assertIn("wp_remote_retrieve_header( $response, 'content-length' )",
+                      GATEWAY)
+        self.assertLess(GATEWAY.index("invoice_response_size_ok"),
+                        GATEWAY.index("json_decode( $raw_body"))
         self.assertLess(GATEWAY.index("MAX_INVOICE_RESPONSE_BYTES"),
                         GATEWAY.index("json_decode( $raw_body"))
+
+    def test_repair_completion_lock_transient_killswitch(self):
+        # Completion lock covers meta + operational rows, not
+        # only wc_orders/posts, in the same transaction.
+        for token in ["FROM {$prefix}wc_orders_meta WHERE order_id = %d ORDER BY meta_key, id FOR UPDATE",
+                      "FROM {$prefix}wc_order_operational_data WHERE order_id = %d FOR UPDATE",
+                      "FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_key, meta_id FOR UPDATE",
+                      "function chilly_sweeproute_completion_reverify",
+                      "function chilly_sweeproute_lock_rows"]:
+            self.assertIn(token, MAIN)
+        # Pre-commit reverify between payment_complete and
+        # commit in both completion paths; exception-safe
+        # rollback-if-open finally in both.
+        for text in [GATEWAY, WEBHOOK]:
+            seg = text[text.rindex("Atomic completion transition"):]
+            self.assertLess(seg.index("->payment_complete"),
+                            seg.index("chilly_sweeproute_completion_reverify"))
+            self.assertLess(seg.index("chilly_sweeproute_completion_reverify"),
+                            seg.index("chilly_sweeproute_commit_completion_lock"))
+            self.assertIn("$completion_open = true;", seg)
+            self.assertIn("} finally {", seg)
+            self.assertIn("if ( $completion_open ) {", seg)
+            self.assertIn("Side-effects decision", seg)
+        # CAS db error transient 503 + claim release, zero rows
+        # terminal; commit failure releases exact claim when
+        # proven unpaid after rollback-first re-read.
+        self.assertIn("function chilly_sweeproute_cas_order_on_hold_result", MAIN)
+        self.assertIn("'completion_transient', 503", WEBHOOK)
+        self.assertGreaterEqual(WEBHOOK.count("'error' === $cas"), 2)
+        self.assertGreaterEqual(GATEWAY.count("'error' === $cas"), 3)
+        wh = WEBHOOK[WEBHOOK.rindex("Atomic completion transition"):]
+        commit_fail = wh[wh.index("Commit outcome unknown"):]
+        self.assertLess(commit_fail.index("rollback_completion_lock"),
+                        commit_fail.index("release_claim"))
+        # Reconcile reservation checked against fresh bound
+        # deposit exact, never the captured value.
+        rec = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):
+                      GATEWAY.index("function reconcile_paid_state")]
+        self.assertIn("$bound_deposit   = (string) $bound->get_meta", rec)
+        self.assertIn("hash_equals( $deposit, $bound_deposit )", rec)
+        self.assertIn("chilly_sweeproute_deposit_reservation_key( $bound_deposit )", rec)
+        self.assertNotIn("chilly_sweeproute_deposit_reservation_key( $deposit )", rec)
+        # Kill switch suppresses deposit instructions when
+        # disabled; webhook paid completion intended/documented.
+        instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
+        self.assertIn("Kill switch", instr)
+        self.assertLess(instr.index("'yes' !== $this->enabled"),
+                        instr.index("Deposit address:"))
+        self.assertIn("Kill-switch decision, intended", WEBHOOK)
+        for name in ["invoice response cap plus one refused",
+                     "invoice response content length over cap refused",
+                     "invoice response content length repeated refused"]:
+            self.assertIn(name, FIXTURES)
 
     def test_cas_db_fixture_executed(self):
         self.assertTrue(CAS_FIXTURES)
@@ -893,6 +956,15 @@ class TestStory160(unittest.TestCase):
                      "remote attempt future skew refused",
                      "reconcile attempt inside window refused",
                      "completion lock begin ok",
+                     "completion lock hpos meta operational begin ok",
+                     "completion lock legacy postmeta begin ok",
+                     "completion reverify hpos ok",
+                     "completion reverify hpos duplicate bound refused",
+                     "completion reverify legacy ok",
+                     "completion reverify legacy foreign date paid refused",
+                     "completion reverify legacy foreign transaction refused",
+                     "cas result db error distinct",
+                     "cas result no match distinct",
                      "CHILLY_SR_CAS_MYSQL_DSN"]:
             self.assertIn(name, CAS_FIXTURES)
         # Executed in CI (php 8.3 installed there), like the other

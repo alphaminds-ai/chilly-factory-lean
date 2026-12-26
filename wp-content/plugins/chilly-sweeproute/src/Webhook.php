@@ -35,6 +35,14 @@ final class Webhook {
 	}
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
+		// Kill-switch decision, intended: the gateway enabled
+		// flag is deliberately NOT checked here. Disabling the
+		// gateway stops new checkout, process_payment and
+		// deposit instructions, but a signed payment.confirmed
+		// for an invoice the customer already paid must still
+		// complete the order; stranding paid funds behind the
+		// kill switch would be the worse failure. Every other
+		// guard below still applies in full.
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return self::reject( 'wrong_host', 404 ); // Test2 only.
 		}
@@ -212,13 +220,22 @@ final class Webhook {
 			// one matching row get_meta returned.
 			// Webhook CAS is payable-only: a failed order is
 			// terminal and never resurrected by a webhook.
-			$cas = chilly_sweeproute_cas_order_on_hold(
+			$cas = chilly_sweeproute_cas_order_on_hold_result(
 				$order->get_id(),
 				$order->get_total(),
 				chilly_sweeproute_order_bound_meta( $order ),
 				array( 'pending', 'on-hold' )
 			);
-			if ( ! $cas ) {
+			if ( 'error' === $cas ) {
+				// Deadlock / lock timeout / database error is
+				// transient, not a state verdict: release the
+				// exact claim and answer retryable 503 so the
+				// sender redelivers, never a terminal 400 that
+				// strands a paid order.
+				self::release_claim( $claim, $claim_value );
+				return self::reject( 'completion_transient', 503 );
+			}
+			if ( 'ok' !== $cas ) {
 				$paid_state = self::paid_state( $order->get_id(), $invoice_id );
 				if ( 'paid_invoice' === $paid_state ) {
 					return self::duplicate_response(); // Claim kept.
@@ -262,86 +279,139 @@ final class Webhook {
 			// Reservation re-verified at the last moment inside the
 			// order lock: a stale claim holder resuming on a second
 			// order sharing this invoice cannot complete it.
-			$deposit = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );
-			if ( ! chilly_sweeproute_invoice_deposit_reserved_for( $invoice_id, $deposit, $order->get_id() ) ) {
+			$bound_deposit = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );
+			if ( ! hash_equals( $deposit, $bound_deposit )
+				|| ! chilly_sweeproute_invoice_deposit_reserved_for( $invoice_id, $bound_deposit, $order->get_id() )
+			) {
 				self::release_claim( $claim, $claim_value );
 				self::note_rejection_once( $order, 'invoice_reservation_mismatch' );
 				return self::reject( 'invoice_reservation_mismatch', 400 );
 			}
-			// Atomic completion transition: row lock held in a
-			// transaction through the final payable-only CAS,
-			// payment_complete and its verification, so an external
-			// status, total, method or transaction change cannot
-			// land in between, and a failed order is never
-			// resurrected by this webhook.
+			// Atomic completion transition: row locks (order,
+			// meta, operational) held in a transaction through the
+			// final payable-only CAS, payment_complete and its
+			// pre-commit reverify, so an external status, total,
+			// method, transaction, date_paid or bound-meta change
+			// cannot land in between, and a failed order is never
+			// resurrected by this webhook. Exception-safe: the
+			// finally rolls back whenever the transaction is
+			// still open (any throw between begin and commit),
+			// so locks never leak to connection close.
+			// Side-effects decision: payment_complete hooks
+			// (stock, emails) fire inside the transaction, before
+			// commit. Database writes roll back on failure;
+			// non-database effects such as a sent email cannot
+			// be recalled. Accepted for this testnet gateway:
+			// completion proof is the committed database state,
+			// and a redelivery after rollback reprocesses under
+			// a fresh claim instead of double-completing.
 			if ( ! chilly_sweeproute_begin_completion_lock( $order->get_id() ) ) {
 				self::release_claim( $claim, $claim_value );
 				return self::reject( 'duplicate_in_progress', 503 );
 			}
-			$paid_state = self::paid_state( $order->get_id(), $invoice_id );
-			if ( 'paid_invoice' === $paid_state ) {
-				chilly_sweeproute_rollback_completion_lock();
-				return self::duplicate_response(); // Claim kept.
-			}
-			if ( 'paid_other' === $paid_state
-				|| ! chilly_sweeproute_cas_order_on_hold( $order->get_id(), $order->get_total(), chilly_sweeproute_order_bound_meta( $order ), array( 'pending', 'on-hold' ) )
-			) {
-				chilly_sweeproute_rollback_completion_lock();
-				self::release_claim( $claim, $claim_value );
-				self::note_rejection_once( $order, 'paid_other_route_manual_review' );
-				return self::reject( 'paid_other_route_manual_review', 400 );
-			}
+			$completion_open = true;
 			try {
-				$completed = $order->payment_complete( $invoice_id );
-			} catch ( \Throwable ) {
-				$completed = false; // Verified from the database below.
-			}
-			// Completion is proven from a database-fresh order
-			// inside the transaction, never from the return value
-			// alone. Paid with this invoice as transaction id
-			// commits and keeps the claim (a throw/false after it
-			// landed still reads duplicate); still unpaid or paid
-			// by another route rolls the partial completion back,
-			// then releases only our exact claim for a retry.
-			$paid_state = self::paid_state( $order->get_id(), $invoice_id );
-			if ( 'paid_invoice' === $paid_state && self::paid_now( $order->get_id() ) ) {
-				if ( ! chilly_sweeproute_commit_completion_lock() ) {
-					// Commit outcome unknown: re-read outside the
-					// transaction; only a proven paid order reads
-					// duplicate, never release its claim.
-					return 'paid_invoice' === self::paid_state( $order->get_id(), $invoice_id )
-						? self::duplicate_response()
-						: self::reject( 'completion_failed', 500 );
+				$paid_state = self::paid_state( $order->get_id(), $invoice_id );
+				if ( 'paid_invoice' === $paid_state ) {
+					chilly_sweeproute_rollback_completion_lock();
+					$completion_open = false;
+					return self::duplicate_response(); // Claim kept.
 				}
-				if ( ! $completed ) {
-					return self::duplicate_response();
+				$cas = 'paid_other' === $paid_state
+					? 'no_match'
+					: chilly_sweeproute_cas_order_on_hold_result( $order->get_id(), $order->get_total(), chilly_sweeproute_order_bound_meta( $order ), array( 'pending', 'on-hold' ) );
+				if ( 'ok' !== $cas ) {
+					chilly_sweeproute_rollback_completion_lock();
+					$completion_open = false;
+					self::release_claim( $claim, $claim_value );
+					if ( 'error' === $cas ) {
+						// Transient database error, not a verdict:
+						// retryable 503, claim already released.
+						return self::reject( 'completion_transient', 503 );
+					}
+					self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+					return self::reject( 'paid_other_route_manual_review', 400 );
 				}
-				// Audit note once, separate from completion: its
-				// failure must not turn a paid, exactly-once
-				// completion into a 500.
-				chilly_sweeproute_add_order_note_once(
-					$order,
-					'webhook_verified|' . $invoice_id,
-					sprintf(
-						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
-						$invoice_id,
-						$expected,
-						(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
-						(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
-						(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
-						(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
-					)
-				);
-				return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
+				try {
+					$completed = $order->payment_complete( $invoice_id );
+				} catch ( \Throwable ) {
+					$completed = false; // Verified from the database below.
+				}
+				// Completion is proven from a database-fresh order
+				// inside the transaction, never from the return
+				// value alone, plus the pre-commit reverify under
+				// the meta/operational row locks: a duplicate or
+				// foreign meta, transaction or date_paid row
+				// inserted during completion rolls the completion
+				// back instead of being committed over.
+				$paid_state = self::paid_state( $order->get_id(), $invoice_id );
+				$reverified = 'paid_invoice' === $paid_state
+					&& self::paid_now( $order->get_id() )
+					&& chilly_sweeproute_completion_reverify(
+						$order->get_id(),
+						$order->get_total(),
+						chilly_sweeproute_order_bound_meta( $order ),
+						$invoice_id
+					);
+				if ( $reverified ) {
+					if ( ! chilly_sweeproute_commit_completion_lock() ) {
+						// Commit outcome unknown. Roll back first:
+						// a no-op if the commit landed, ends the
+						// transaction if it did not, so the
+						// re-read below is truly outside it.
+						// Proven paid reads duplicate and keeps
+						// the claim; proven unpaid (or paid by
+						// another route) releases the exact
+						// claim so a redelivery can reprocess.
+						chilly_sweeproute_rollback_completion_lock();
+						$completion_open = false;
+						$paid_state      = self::paid_state( $order->get_id(), $invoice_id );
+						if ( 'paid_invoice' === $paid_state ) {
+							return self::duplicate_response(); // Claim kept.
+						}
+						self::release_claim( $claim, $claim_value );
+						if ( 'paid_other' === $paid_state ) {
+							self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+							return self::reject( 'paid_other_route_manual_review', 400 );
+						}
+						return self::reject( 'completion_transient', 503 );
+					}
+					$completion_open = false;
+					if ( ! $completed ) {
+						return self::duplicate_response();
+					}
+					// Audit note once, separate from completion:
+					// its failure must not turn a paid,
+					// exactly-once completion into a 500.
+					chilly_sweeproute_add_order_note_once(
+						$order,
+						'webhook_verified|' . $invoice_id,
+						sprintf(
+							'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
+							$invoice_id,
+							$expected,
+							(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
+							(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
+							(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
+							(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
+						)
+					);
+					return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
+				}
+				chilly_sweeproute_rollback_completion_lock();
+				$completion_open = false;
+				self::release_claim( $claim, $claim_value );
+				if ( 'paid_other' === $paid_state ) {
+					self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+					return self::reject( 'paid_other_route_manual_review', 400 );
+				}
+				self::note_rejection_once( $order, 'completion_failed' );
+				return self::reject( 'completion_failed', 500 );
+			} finally {
+				if ( $completion_open ) {
+					chilly_sweeproute_rollback_completion_lock();
+				}
 			}
-			chilly_sweeproute_rollback_completion_lock();
-			self::release_claim( $claim, $claim_value );
-			if ( 'paid_other' === $paid_state ) {
-				self::note_rejection_once( $order, 'paid_other_route_manual_review' );
-				return self::reject( 'paid_other_route_manual_review', 400 );
-			}
-			self::note_rejection_once( $order, 'completion_failed' );
-			return self::reject( 'completion_failed', 500 );
 		} finally {
 			chilly_sweeproute_unlock_order( $order->get_id() );
 		}
