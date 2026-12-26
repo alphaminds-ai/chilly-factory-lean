@@ -17,7 +17,9 @@
  * forbids without policy approval, so CI runs the SQLite proof
  * and the MySQL path stays ready for that approved change.
  *
- * Usage: php run-cas-db-fixtures.php ; exit 0 only if all pass.
+ * Usage: php tests/run-cas-db-fixtures.php ; exit 0 only if all pass.
+ * Lives in repo tests/, outside the PHPStan wp-content path, so
+ * its WordPress stubs cannot pollute analysis of real plugins.
  *
  * @package ChillySweepRoute
  */
@@ -182,7 +184,7 @@ $pdo->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
 $wpdb            = new CasFixtureWpdb( $pdo, $mysql );
 $GLOBALS['wpdb'] = $wpdb;
 
-require_once __DIR__ . '/../chilly-sweeproute.php';
+require_once __DIR__ . '/../wp-content/plugins/chilly-sweeproute/chilly-sweeproute.php';
 
 $fail  = 0;
 $check = static function ( string $name, bool $ok ) use ( &$fail ): void {

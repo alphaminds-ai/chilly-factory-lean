@@ -567,7 +567,8 @@ class Gateway extends \WC_Payment_Gateway {
 		// Ownership re-verified immediately before completion; if
 		// a takeover replaced our claim we must not complete and
 		// must not release the new holder's claim.
-		if ( ! chilly_sweeproute_claim_owned_now( $claim, $claim_value ) ) {
+		$raw_now = chilly_sweeproute_claim_raw( $claim );
+		if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 			return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
 		}
 		try {

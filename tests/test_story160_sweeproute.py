@@ -24,7 +24,7 @@ WEBHOOK = read(PLUGIN / "src/Webhook.php")
 BLOCKS = read(PLUGIN / "src/Blocks.php")
 MAIN = read(PLUGIN / "chilly-sweeproute.php")
 FIXTURES = read(PLUGIN / "tests/run-fixtures.php")
-CAS_FIXTURES = read(PLUGIN / "tests/run-cas-db-fixtures.php")
+CAS_FIXTURES = read(R / "tests/run-cas-db-fixtures.php")
 STORY = read(R / "stories/STORY-160-sweeproute-gateway.md")
 
 
@@ -586,7 +586,9 @@ class TestStory160(unittest.TestCase):
         complete = reconcile.index("payment_complete")
         self.assertGreaterEqual(
             reconcile[claim_at:complete].count(
-                "chilly_sweeproute_claim_owned_now"), 2)
+                "chilly_sweeproute_claim_owned_now")
+            + reconcile[claim_at:complete].count(
+                "chilly_sweeproute_claim_raw( $claim )"), 3)
         self.assertIn("reconcile_paid_state", reconcile[claim_at:complete])
 
     def test_duplicate_only_paid_by_this_invoice(self):
@@ -691,7 +693,7 @@ class TestStory160(unittest.TestCase):
             self.assertNotIn("CI", os.environ)
             return
         proc = subprocess.run(
-            [php, str(PLUGIN / "tests/run-cas-db-fixtures.php")],
+            [php, str(R / "tests/run-cas-db-fixtures.php")],
             capture_output=True, text=True)
         print(proc.stdout)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
