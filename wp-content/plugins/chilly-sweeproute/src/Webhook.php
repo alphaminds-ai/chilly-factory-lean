@@ -23,6 +23,9 @@ final class Webhook {
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return; // Test2 only: never register on any other host.
 		}
+		if ( ! chilly_sweeproute_module_enabled( 'webhook' ) ) {
+			return; // Story 162: webhook module off, no route exists.
+		}
 		register_rest_route(
 			self::ROUTE_NAMESPACE,
 			self::ROUTE_PATH,
@@ -43,7 +46,15 @@ final class Webhook {
 		// complete the order; stranding paid funds behind the
 		// kill switch would be the worse failure. Every other
 		// guard below still applies in full.
-		if ( ! chilly_sweeproute_on_test2() ) {
+		// Story 162 drain mode is the same decision at module
+		// level: the gateway module flag is not checked here
+		// either, so webhook on and gateway off still completes
+		// an already-paid order. The webhook module flag itself
+		// is checked below: with it off, no completion endpoint
+		// exists at all.
+		if ( ! chilly_sweeproute_on_test2()
+			|| ! chilly_sweeproute_module_enabled( 'webhook' )
+		) {
 			return self::reject( 'wrong_host', 404 ); // Test2 only.
 		}
 		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );

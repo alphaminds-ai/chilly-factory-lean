@@ -87,6 +87,14 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return false;
 		}
+		// Story 162: gateway and operator_client modules must
+		// both resolve on; a database setting can never enable
+		// a module whose flag constant is absent or not true.
+		if ( ! chilly_sweeproute_module_enabled( 'gateway' )
+			|| ! chilly_sweeproute_module_enabled( 'operator_client' )
+		) {
+			return false;
+		}
 		chilly_sweeproute_bust_settings_cache();
 		$this->init_settings();
 		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
@@ -109,6 +117,15 @@ class Gateway extends \WC_Payment_Gateway {
 	public function process_payment( $order_id ): array {
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return $this->fail( __( 'This payment gateway runs on the test2 test merchant only. No payment was taken.', 'chilly-sweeproute' ) );
+		}
+		// Story 162 defence in depth: even if this class was
+		// loaded some other way, no outbound operator call and
+		// no invoice binding happens unless the gateway and
+		// operator_client modules both resolve on right now.
+		if ( ! chilly_sweeproute_module_enabled( 'gateway' )
+			|| ! chilly_sweeproute_module_enabled( 'operator_client' )
+		) {
+			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
 		}
 		// Enabled state and order state re-read from the database,
 		// never from object cache, before any remote call.
@@ -984,7 +1001,13 @@ class Gateway extends \WC_Payment_Gateway {
 		chilly_sweeproute_bust_settings_cache();
 		$this->init_settings();
 		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
-		if ( 'yes' !== $this->enabled ) {
+		// Story 162: a gateway or operator_client module that
+		// resolves off is the same kill switch as the database
+		// setting: the deposit address is never shown again.
+		if ( 'yes' !== $this->enabled
+			|| ! chilly_sweeproute_module_enabled( 'gateway' )
+			|| ! chilly_sweeproute_module_enabled( 'operator_client' )
+		) {
 			echo '<section class="chilly-sweeproute-instructions">';
 			echo '<h2>' . esc_html__( 'Payment gateway disabled', 'chilly-sweeproute' ) . '</h2>';
 			echo '<p><strong>' . esc_html__( 'Do not pay this invoice; contact support for manual review.', 'chilly-sweeproute' ) . '</strong></p>';

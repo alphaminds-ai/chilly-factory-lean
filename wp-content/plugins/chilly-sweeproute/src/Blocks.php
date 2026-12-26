@@ -26,7 +26,15 @@ class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\Abstra
 
 	/** @return bool */
 	public function is_active(): bool {
-		return chilly_sweeproute_on_test2() && 'yes' === ( $this->settings['enabled'] ?? 'no' ) && 'USD' === get_woocommerce_currency();
+		// Story 162: blocks, gateway and operator_client modules
+		// must all resolve on; the database setting alone can
+		// never activate a module whose flag is absent or off.
+		return chilly_sweeproute_on_test2()
+			&& chilly_sweeproute_module_enabled( 'blocks' )
+			&& chilly_sweeproute_module_enabled( 'gateway' )
+			&& chilly_sweeproute_module_enabled( 'operator_client' )
+			&& 'yes' === ( $this->settings['enabled'] ?? 'no' )
+			&& 'USD' === get_woocommerce_currency();
 	}
 
 	/** @return array<int,string> */
@@ -35,7 +43,7 @@ class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\Abstra
 			'chilly-sweeproute-blocks',
 			plugins_url( '../assets/js/blocks.js', __FILE__ ),
 			array( 'wc-blocks-registry', 'wp-element', 'wp-html-entities' ),
-			'0.2.0',
+			'0.3.0',
 			true
 		);
 		return array( 'chilly-sweeproute-blocks' );

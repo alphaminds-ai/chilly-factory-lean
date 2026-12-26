@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Chilly SweepRoute Gateway (testnet)
- * Description: Story 160. Native WooCommerce gateway for SweepRoute, test2 test merchant only, Base Sepolia test USDC. Dry-run provisioning stays on; no real money, no mainnet. Operator-issued secrets are wp-config constants: CHILLY_SWEEPROUTE_API_TOKEN, CHILLY_SWEEPROUTE_WEBHOOK_SECRET. Never printed or committed.
- * Version: 0.2.0
+ * Description: Story 160/161/162. Native WooCommerce gateway for SweepRoute, test2 test merchant only, Base Sepolia test USDC. Dry-run provisioning stays on; no real money, no mainnet. Every module is off by default and turns on only through its wp-config flag constant set to exactly boolean true. Operator-issued secrets are wp-config constants: CHILLY_SWEEPROUTE_API_TOKEN, CHILLY_SWEEPROUTE_WEBHOOK_SECRET. Never printed or committed.
+ * Version: 0.3.0
  * Requires PHP: 8.3
  * WC requires at least: 8.0
  *
@@ -26,6 +26,42 @@ function chilly_sweeproute_constant( string $name ): string {
 	}
 	$value = constant( $name );
 	return is_string( $value ) ? trim( $value ) : '';
+}
+
+/**
+ * Story 162 raw module flags, read only from wp-config constants.
+ * Never a database option, a request value or a filter, so no
+ * other plugin, admin screen or request can turn a module on.
+ * An absent constant reads as null, which resolves to off.
+ *
+ * @return array<string,mixed> Raw flag values by module name.
+ */
+function chilly_sweeproute_module_flags(): array {
+	$constants = array(
+		'operator_client' => 'CHILLY_SWEEPROUTE_MODULE_OPERATOR_CLIENT',
+		'gateway'         => 'CHILLY_SWEEPROUTE_MODULE_GATEWAY',
+		'webhook'         => 'CHILLY_SWEEPROUTE_MODULE_WEBHOOK',
+		'blocks'          => 'CHILLY_SWEEPROUTE_MODULE_BLOCKS',
+	);
+	$flags     = array();
+	foreach ( $constants as $module => $constant_name ) {
+		$flags[ $module ] = defined( $constant_name )
+			? constant( $constant_name )
+			: null;
+	}
+	return $flags;
+}
+
+/**
+ * True only when the named module resolves on: its wp-config
+ * flag constant is exactly boolean true and every dependency
+ * is on too. Unknown module names are always off.
+ */
+function chilly_sweeproute_module_enabled( string $module ): bool {
+	return SweepRouteCore::module_enabled(
+		chilly_sweeproute_module_flags(),
+		$module
+	);
 }
 
 /**
@@ -872,8 +908,17 @@ add_action(
 			return; // Test2 only: declare/register nothing elsewhere.
 		}
 		if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
-			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
-			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+			// Story 162: declare only what an enabled module uses.
+			// Blocks compatibility needs the blocks module; order
+			// table compatibility needs gateway or webhook.
+			if ( chilly_sweeproute_module_enabled( 'blocks' ) ) {
+				\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
+			}
+			if ( chilly_sweeproute_module_enabled( 'gateway' )
+				|| chilly_sweeproute_module_enabled( 'webhook' )
+			) {
+				\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+			}
 		}
 	}
 );
@@ -887,21 +932,31 @@ function chilly_sweeproute_init(): void {
 	if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
 		return;
 	}
-	require_once __DIR__ . '/src/Gateway.php';
-	require_once __DIR__ . '/src/Webhook.php';
-	add_filter(
-		'woocommerce_payment_gateways',
-		static function ( array $gateways ): array {
-			$gateways[] = 'ChillySweepRoute\\Gateway';
-			return $gateways;
-		}
-	);
-	add_action( 'rest_api_init', array( 'ChillySweepRoute\\Webhook', 'register_routes' ) );
-	add_action(
-		'woocommerce_blocks_payment_method_type_registration',
-		static function ( object $registry ): void {
-			require_once __DIR__ . '/src/Blocks.php';
-			$registry->register( new \ChillySweepRoute\Blocks() );
-		}
-	);
+	// Story 162: a module that is off is not loaded and not
+	// registered. With no flag constants set, nothing below runs
+	// and the plugin is inert. The webhook module may run alone
+	// (drain mode) while the gateway module is off.
+	if ( chilly_sweeproute_module_enabled( 'gateway' ) ) {
+		require_once __DIR__ . '/src/Gateway.php';
+		add_filter(
+			'woocommerce_payment_gateways',
+			static function ( array $gateways ): array {
+				$gateways[] = 'ChillySweepRoute\\Gateway';
+				return $gateways;
+			}
+		);
+	}
+	if ( chilly_sweeproute_module_enabled( 'webhook' ) ) {
+		require_once __DIR__ . '/src/Webhook.php';
+		add_action( 'rest_api_init', array( 'ChillySweepRoute\\Webhook', 'register_routes' ) );
+	}
+	if ( chilly_sweeproute_module_enabled( 'blocks' ) ) {
+		add_action(
+			'woocommerce_blocks_payment_method_type_registration',
+			static function ( object $registry ): void {
+				require_once __DIR__ . '/src/Blocks.php';
+				$registry->register( new \ChillySweepRoute\Blocks() );
+			}
+		);
+	}
 }

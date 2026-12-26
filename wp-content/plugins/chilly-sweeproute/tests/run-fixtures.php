@@ -312,4 +312,48 @@ $check( 'retry binding uppercase invoice ok', 'ok' === $bind( $upper_salt, '1000
 $check( 'reload binding uppercase invoice ok', 'ok' === $reload( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'webhook guard transaction present refused', 'transaction_id_present' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000', false, 'foreign-txn' ) );
 
+// Story 162: modular flags. Off by default, exactly boolean true
+// enables, dependencies enforced, webhook may drain alone.
+$mods = static fn ( array $flags ): array => SweepRouteCore::modules_from( $flags );
+$all_on = array(
+	'operator_client' => true,
+	'gateway'         => true,
+	'webhook'         => true,
+	'blocks'          => true,
+);
+$all_off = array(
+	'operator_client' => false,
+	'gateway'         => false,
+	'webhook'         => false,
+	'blocks'          => false,
+);
+$check( 'modules off profile', $all_off === $mods( array() ) );
+$minimal = $all_on;
+$minimal['blocks'] = false;
+$check( 'modules minimal profile', $minimal === $mods( array( 'operator_client' => true, 'gateway' => true, 'webhook' => true ) ) );
+$check( 'modules all profile', $all_on === $mods( $all_on ) );
+$one_off = $all_on;
+$one_off['gateway'] = false;
+$one_off['blocks']  = false;
+$check( 'modules gateway off removes blocks', $one_off === $mods( array_merge( $all_on, array( 'gateway' => false ) ) ) );
+$one_off = $all_on;
+$one_off['operator_client'] = false;
+$one_off['gateway']         = false;
+$one_off['blocks']          = false;
+$check( 'modules operator off removes gateway and blocks', $one_off === $mods( array_merge( $all_on, array( 'operator_client' => false ) ) ) );
+$one_off = $all_on;
+$one_off['webhook'] = false;
+$check( 'modules webhook off alone', $one_off === $mods( array_merge( $all_on, array( 'webhook' => false ) ) ) );
+$check( 'modules blocks off alone', $minimal === $mods( array_merge( $all_on, array( 'blocks' => false ) ) ) );
+$drain = $all_off;
+$drain['webhook'] = true;
+$check( 'modules webhook drain alone', $drain === $mods( array( 'webhook' => true ) ) );
+$operator_only = $all_off;
+$operator_only['operator_client'] = true;
+$check( 'modules blocks without gateway refused', $operator_only === $mods( array( 'operator_client' => true, 'blocks' => true ) ) );
+$check( 'modules gateway without operator refused', $all_off === $mods( array( 'gateway' => true ) ) );
+$check( 'modules string flag refused', $all_off === $mods( array( 'operator_client' => 'yes', 'gateway' => 1, 'webhook' => 'true', 'blocks' => 1 ) ) );
+$check( 'modules unknown module off', ! SweepRouteCore::module_enabled( $all_on, 'nope' ) && ! SweepRouteCore::module_enabled( array(), 'gateway' ) );
+$check( 'modules unknown flag key ignored', $all_off === $mods( array( 'everything' => true ) ) );
+
 exit( $fail > 0 ? 1 : 0 );
