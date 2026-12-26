@@ -6,3 +6,4 @@ parameters:
         - wp-content
     scanFiles:
         - stubs/woocommerce.php
+        - stubs/woo-blocks.php
