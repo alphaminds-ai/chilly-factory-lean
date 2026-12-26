@@ -781,7 +781,7 @@ function chilly_sweeproute_completion_reverify(
 	}
 	$bound = array();
 	foreach ( chilly_sweeproute_bound_meta_keys() as $meta_key ) {
-		if ( ! isset( $bound_meta[ $meta_key ] ) || ! is_string( $bound_meta[ $meta_key ] ) ) {
+		if ( ! array_key_exists( $meta_key, $bound_meta ) || null === $bound_meta[ $meta_key ] ) {
 			return false; // Unbound written key: fail closed.
 		}
 		$bound[ $meta_key ] = $bound_meta[ $meta_key ];
