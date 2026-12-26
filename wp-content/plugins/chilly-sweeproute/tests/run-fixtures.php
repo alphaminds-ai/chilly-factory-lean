@@ -169,6 +169,7 @@ $check( 'claim far future stale', SweepRouteCore::claim_is_stale( $claim_a, $now
 
 // Repair: deposit instructions reachable on order-received page:
 // on-hold is a payable/instruction status, never order-pay only.
-$check( 'instructions status on-hold reachable', in_array( 'on-hold', SweepRouteCore::PAYABLE_STATUSES, true ) );
+$instruction_status = static fn ( string $s ): bool => in_array( $s, SweepRouteCore::PAYABLE_STATUSES, true );
+$check( 'instructions status on-hold reachable', $instruction_status( 'on-hold' ) && ! $instruction_status( 'cancelled' ) );
 
 exit( $fail > 0 ? 1 : 0 );

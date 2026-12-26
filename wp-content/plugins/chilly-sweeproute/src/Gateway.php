@@ -193,6 +193,8 @@ class Gateway extends \WC_Payment_Gateway {
 		// order may be cancelled. Reload and re-run every guard on
 		// the fresh order before any meta or status write, so a paid
 		// or cancelled order is never forced back to on-hold.
+		$this->init_settings();
+		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
 		if ( 'yes' !== $this->enabled ) {
 			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
 		}
