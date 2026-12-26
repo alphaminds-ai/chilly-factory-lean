@@ -588,7 +588,7 @@ const constStringJs = (n) => {
 };
 const CTX_MAPS = ["env", "keyEnv", "cbEnv", "keyCb", "classEnv",
   "superAlias", "numEnv", "strEnv", "arrayKeyStrs",
-  "affineEnv", "keyAffineEnv"];
+  "affineEnv", "keyAffineEnv", "containerCanon"];
 const CTX_SETS = ["consoleAlias", "consoleMethod", "docAlias", "windowAlias",
   "namespaceImports"];
 const jsPropName = (member) => {
@@ -628,7 +628,13 @@ function mergeInto(ctx, a, b) {
   };
   const snap = {};
   for (const k of CTX_MAPS) {
-    if (k === "affineEnv" || k === "keyAffineEnv") {
+    if (k === "containerCanon") {
+      const out = new Map();
+      for (const key of new Set([...a[k].keys(), ...b[k].keys()]))
+        out.set(key, a[k].get(key) === b[k].get(key)
+          ? a[k].get(key) : key + "\0unknown");
+      snap[k] = out;
+    } else if (k === "affineEnv" || k === "keyAffineEnv") {
       // A cost-derived form survives a join only if both
       // paths agree exactly; otherwise it is unknown-derived
       // (null) and can never declassify as a markup.
@@ -648,6 +654,7 @@ function newCtx(file, lang) {
     keyCb: new Map(), classEnv: new Map(), numEnv: new Map(),
     superAlias: new Map(), strEnv: new Map(), arrayKeyStrs: new Map(),
     affineEnv: new Map(), keyAffineEnv: new Map(),
+    containerCanon: new Map(),
     namespaceImports: new Set(),
     consoleAlias: new Set(["console"]),
     consoleMethod: new Set(), docAlias: new Set(["document"]),
@@ -657,7 +664,7 @@ function newCtx(file, lang) {
     topLevel: false, fnKey: null, namespace: "", className: null,
     lastClosure: null, lastCallCb: new Set(), lastReturnKeyCb: new Map(),
     globalVars: new Set(), extracted: null, paramNames: [],
-    loopDepth: 0, switchDepth: 0 };
+    loopDepth: 0, switchDepth: 0, hasGoto: false };
 }
 
 // ---------- PHP ----------
@@ -1406,13 +1413,27 @@ function phpCall(ctx, n) {
     if (args[0]?.kind === "array")
       for (const item of args[0].items.filter(Boolean)) {
         const k = item.key?.kind === "string" ? item.key.value : null;
-        if (k) ctx.env.set(k, phpEval(ctx, item.value));
+        if (k) {
+          const t = phpEval(ctx, item.value);
+          ctx.env.set(k, t);
+          recordAffine(ctx, k, item.value, t);
+        }
       }
     else {
-      if (args[0]?.kind === "variable" && typeof args[0].name === "string")
+      if (args[0]?.kind === "variable" && typeof args[0].name === "string") {
         for (const [k, v] of ctx.keyEnv)
           if (k.startsWith(args[0].name + "\0"))
             ctx.env.set(k.slice(args[0].name.length + 1), v);
+        for (const [k, v] of ctx.keyAffineEnv)
+          if (k.startsWith(args[0].name + "\0"))
+            ctx.affineEnv.set(k.slice(args[0].name.length + 1),
+                              cloneAffine(v));
+      }
+      // Unknown extract keys can overwrite any variable with
+      // a cost-derived value: provenance becomes unknown.
+      if ((argTaints[0] || new Set()).has("cost"))
+        for (const k of [...ctx.affineEnv.keys()])
+          ctx.affineEnv.set(k, null);
       ctx.env.set("\0extracted",
         union(ctx.env.get("\0extracted"), argTaints[0] || []));
     }
@@ -1425,6 +1446,8 @@ function phpCall(ctx, n) {
       if (target?.kind === "variable" && typeof target.name === "string") {
         ctx.env.set(target.name,
           union(phpVarTaint(ctx, target.name), argTaints[i] || []));
+        recordKeyAffine(ctx, target.name, "*", args[i],
+                        argTaints[i] || new Set());
         if (itemCbs.size) {
           ctx.keyCb.set(target.name + "\0*",
             union(ctx.keyCb.get(target.name + "\0*") || [], itemCbs));
@@ -1706,6 +1729,7 @@ function phpBlock(ctx, stmts) {
   // or continues dominates the rest of the enclosing loop
   // or switch body, but nothing after that construct.
   const branchLeaves = (branch) => {
+    if (ctx.hasGoto) return false; // goto can jump past any guard
     const k = exitKindPhp(
       { file: ctx.file, namespace: ctx.namespace,
         className: ctx.className }, branch, true);
@@ -1715,6 +1739,21 @@ function phpBlock(ctx, stmts) {
   };
   for (const s of stmts || []) {
     phpStmt({ ...ctx, guarded }, s);
+    // do { if (!cap) break 2; } while (...); sink in the outer
+    // loop: the inner body runs at least once, and reaching
+    // the sink proves the capability check passed.
+    if (!ctx.hasGoto && (ctx.loopDepth || 0) > 0 && s.kind === "do") {
+      const body = s.body?.kind === "block" ? s.body.children : [s.body];
+      const breaksOut = (branch) => {
+        const stmts2 = branch?.kind === "block"
+          ? branch.children : [branch];
+        return (stmts2 || []).some((x) => x?.kind === "break" &&
+          Number(x.level?.value || 1) >= 2);
+      };
+      if ((body || []).some((x) => x?.kind === "if" &&
+            capPolarity(ctx, x.test) === "neg" && breaksOut(x.body)))
+        guarded = true;
+    }
     if (s.kind === "if" && capPolarity(ctx, s.test) === "neg" &&
         branchLeaves(s.body))
       guarded = true; // non-admin path leaves; fallthrough is admin
@@ -1764,11 +1803,13 @@ function phpStmt(ctx, n) {
       phpEval(ctx, n.test);
       const pol = capPolarity(ctx, n.test);
       const pre = snapshot(ctx);
-      phpStmt({ ...ctx, guarded: ctx.guarded || pol === "pos" }, n.body);
+      phpStmt({ ...ctx, guarded: ctx.guarded ||
+        (!ctx.hasGoto && pol === "pos") }, n.body);
       const thenSnap = snapshot(ctx);
       restore(ctx, snapshot({ ...ctx, ...pre }));
       if (n.alternate)
-        phpStmt({ ...ctx, guarded: ctx.guarded || pol === "neg" }, n.alternate);
+        phpStmt({ ...ctx, guarded: ctx.guarded ||
+          (!ctx.hasGoto && pol === "neg") }, n.alternate);
       const elseSnap = snapshot(ctx);
       mergeInto(ctx, thenSnap, elseSnap); // branch join: union, never erase
       return;
@@ -2018,6 +2059,9 @@ function recordJsContainer(ctx, name, node) {
     ctx.keyEnv.set(name + "\0" + k,
       /(sell|retail|price)/i.test(k) && isProvableMarkup(ctx, v, vt)
         ? new Set() : vt);
+    const canonName = ctx.containerCanon?.get(name) || name;
+    if (canonName !== name)
+      ctx.keyEnv.set(canonName + "\0" + k, ctx.keyEnv.get(name + "\0" + k));
     recordKeyAffine(ctx, name, k, v, vt);
     const cbs = jsCallbackKeys(ctx, v);
     if (cbs.size) {
@@ -2046,7 +2090,10 @@ function jsEval(ctx, n) {
         return SRC; // getter returning a sensitive value
       if (prop && isSensitiveName(prop)) return taintForName(prop);
       if (n.object.type === "Identifier" && prop) {
-        const kt = ctx.keyEnv.get(n.object.name + "\0" + prop);
+        const kt = ctx.keyEnv.get(n.object.name + "\0" + prop) ||
+          ctx.keyEnv.get((ctx.containerCanon?.get(n.object.name) ||
+                          n.object.name) + "\0" + prop) ||
+          ctx.keyEnv.get(n.object.name + "\0*");
         if (kt) return kt;
       }
       if (prop && propEnv.has(prop))
@@ -2225,6 +2272,10 @@ function jsAssign(ctx, n) {
         ctx.numEnv.set(n.left.name, new Set([lit]));
         moneyLiteralPairCheck(ctx, n);
       } else ctx.numEnv.delete(n.left.name);
+      if (n.right?.type === "Identifier")
+        ctx.containerCanon.set(n.left.name,
+          ctx.containerCanon.get(n.right.name) || n.right.name);
+      else ctx.containerCanon.delete(n.left.name);
       recordJsContainer(ctx, n.left.name, n.right);
     }
     noteConsoleBinding(ctx, n.left.name, n.right);
@@ -2266,8 +2317,12 @@ function jsAssign(ctx, n) {
       ctx.env.set(n.left.object.name,
         union(jsVarTaint(ctx, n.left.object.name), right));
       const key = prop !== null && prop !== undefined ? prop : "*";
-      if (prop !== null && prop !== undefined)
+      if (prop !== null && prop !== undefined) {
         ctx.keyEnv.set(n.left.object.name + "\0" + prop, right);
+        const canonName = ctx.containerCanon?.get(n.left.object.name) ||
+          n.left.object.name;
+        ctx.keyEnv.set(canonName + "\0" + prop, right);
+      }
       recordKeyAffine(ctx, n.left.object.name, prop, n.right, right);
       if (cbs.size) {
         ctx.keyCb.set(n.left.object.name + "\0" + key,
@@ -2432,6 +2487,13 @@ function jsCall(ctx, n) {
     if (["push", "unshift", "splice", "add", "set"].includes(prop) &&
         obj.type === "Identifier") {
       ctx.env.set(obj.name, union(jsVarTaint(ctx, obj.name), ...argTaints));
+      n.arguments.forEach((argNode, i) => {
+        recordKeyAffine(ctx, obj.name, "*", argNode,
+                        argTaints[i] || new Set());
+        ctx.keyEnv.set(obj.name + "\0*",
+          union(ctx.keyEnv.get(obj.name + "\0*") || [],
+                argTaints[i] || []));
+      });
       // a.push(fn) then a[0](...) / a[i](...): wildcard index entry.
       for (const argNode of n.arguments) {
         const cbs = jsCallbackKeys(ctx, argNode);
@@ -2583,6 +2645,10 @@ function jsStmt(ctx, n) {
           ctx.lastReturnKeyCb = new Map();
           noteConsoleBinding(ctx, d.id.name, d.init);
           if (cbs.size) ctx.cbEnv.set(d.id.name, cbs);
+          if (d.init?.type === "Identifier")
+            ctx.containerCanon.set(d.id.name,
+              ctx.containerCanon.get(d.init.name) || d.init.name);
+          else ctx.containerCanon.delete(d.id.name);
           recordJsContainer(ctx, d.id.name, d.init);
           if (d.init?.type === "Literal" && typeof d.init.value === "number") {
             ctx.numEnv.set(d.id.name, new Set([d.init.value]));
@@ -2778,11 +2844,14 @@ function exprHasNonCostSecret(ctx, n) {
   visit(n);
   return bad;
 }
-const affineEqual = (a, b) => a && b && a.constant === b.constant &&
+const affineEqual = (a, b) => a && b && a.lo === b.lo && a.hi === b.hi &&
   a.coeff.size === b.coeff.size &&
   [...a.coeff].every(([k, v]) => b.coeff.get(k) === v);
 const cloneAffine = (a) => a
-  ? { coeff: new Map(a.coeff), constant: a.constant } : null;
+  ? { coeff: new Map(a.coeff), lo: a.lo, hi: a.hi } : null;
+// Constant term is an interval [lo, hi]: branch-joined
+// numerics (discount -10 on one path, 10 on another) must
+// declassify on the worst case, never the best.
 // Affine provenance: an expression's form as coefficients of
 // original supplier-cost atoms plus a constant, following
 // assignments, aliases and container entries. An intermediate
@@ -2800,22 +2869,23 @@ function affineOfExpr(ctx, n) {
       ? -lit(y.argument) : null;
   const constOf = (y) => {
     const k = lit(y);
-    if (k !== null && Number.isFinite(k)) return k;
+    if (k !== null && Number.isFinite(k)) return [k, k];
     const name = y?.kind === "variable" && typeof y.name === "string"
       ? y.name : y?.type === "Identifier" ? y.name : null;
     if (name && ctx.numEnv?.has(name) && !ctx.affineEnv?.has(name)) {
       const vals = [...ctx.numEnv.get(name)];
       if (vals.length && vals.every((v) => Number.isFinite(v)))
-        return Math.min(...vals);
+        return [Math.min(...vals), Math.max(...vals)];
     }
     return null;
   };
   const scale = (a, k) => ({
     coeff: new Map([...a.coeff].map(([m, v]) => [m, v * k])),
-    constant: a.constant * k,
+    lo: k >= 0 ? a.lo * k : a.hi * k,
+    hi: k >= 0 ? a.hi * k : a.lo * k,
   });
   const k0 = constOf(n);
-  if (k0 !== null) return { coeff: new Map(), constant: k0 };
+  if (k0 !== null) return { coeff: new Map(), lo: k0[0], hi: k0[1] };
   if (n.kind === "cast") return affineOfExpr(ctx, n.expr);
   if ((n.kind === "unary" && n.type === "-") ||
       (n.type === "UnaryExpression" && n.operator === "-")) {
@@ -2835,15 +2905,17 @@ function affineOfExpr(ctx, n) {
       const coeff = new Map(a.coeff);
       for (const [m, v] of b.coeff)
         coeff.set(m, (coeff.get(m) || 0) + sign * v);
-      return { coeff, constant: a.constant + sign * b.constant };
+      return { coeff,
+        lo: a.lo + (sign > 0 ? b.lo : -b.hi),
+        hi: a.hi + (sign > 0 ? b.hi : -b.lo) };
     }
     if (op === "*") {
-      if (!a.coeff.size) return scale(b, a.constant);
-      if (!b.coeff.size) return scale(a, b.constant);
+      if (!a.coeff.size && a.lo === a.hi) return scale(b, a.lo);
+      if (!b.coeff.size && b.lo === b.hi) return scale(a, b.lo);
       return null;
     }
-    if (!b.coeff.size && b.constant !== 0)
-      return scale(a, 1 / b.constant);
+    if (!b.coeff.size && b.lo === b.hi && b.lo !== 0)
+      return scale(a, 1 / b.lo);
     return null;
   }
   // Variable: recorded provenance wins over the name; a
@@ -2857,7 +2929,7 @@ function affineOfExpr(ctx, n) {
     const t = ctx.lang === "php" ? phpVarTaint(ctx, varName)
       : jsVarTaint(ctx, varName);
     if (t.has("cost") || isCostName(varName))
-      return { coeff: new Map([["var:" + varName, 1]]), constant: 0 };
+      return { coeff: new Map([["var:" + varName, 1]]), lo: 0, hi: 0 };
     return null;
   }
   const key = n.kind === "offsetlookup" && n.offset?.kind === "string"
@@ -2871,25 +2943,27 @@ function affineOfExpr(ctx, n) {
     : n.object?.type === "Identifier" ? n.object.name
     : n.what?.name || n.object?.name || null;
   if (key && base) {
-    const ck = base + "\0" + key;
+    const canonBase = ctx.containerCanon?.get(base) || base;
+    const ck = canonBase + "\0" + key;
     if (ctx.keyAffineEnv?.has(ck))
       return cloneAffine(ctx.keyAffineEnv.get(ck));
-    if (ctx.keyAffineEnv?.has(base + "\0*")) return null;
+    if (ctx.keyAffineEnv?.has(canonBase + "\0*"))
+      return cloneAffine(ctx.keyAffineEnv.get(canonBase + "\0*"));
   }
   if (key && isCostName(key))
     return { coeff: new Map([["prop:" + (base || "?") + "." + key, 1]]),
-             constant: 0 };
+             lo: 0, hi: 0 };
   if (base && key) {
     const t = ctx.lang === "php" ? phpVarTaint(ctx, base)
       : jsVarTaint(ctx, base);
     if (t.has("cost"))
       return { coeff: new Map([["prop:" + base + "." + key, 1]]),
-               constant: 0 };
+               lo: 0, hi: 0 };
   }
   const nm = (n.what?.name || n.callee?.name || "");
   if (nm && isCostName(nm.split("\\").pop()))
     return { coeff: new Map([["call:" + nm.toLowerCase(), 1]]),
-             constant: 0 };
+             lo: 0, hi: 0 };
   return null;
 }
 function recordAffine(ctx, name, expr, taint, operator = "=") {
@@ -2913,15 +2987,21 @@ function recordAffine(ctx, name, expr, taint, operator = "=") {
       const coeff = new Map(prev.coeff);
       for (const [m, v] of rhs.coeff)
         coeff.set(m, (coeff.get(m) || 0) + sign * v);
-      form = { coeff, constant: prev.constant + sign * rhs.constant };
-    } else if (operator === "*=" && !rhs.coeff.size)
+      form = { coeff,
+        lo: prev.lo + (sign > 0 ? rhs.lo : -rhs.hi),
+        hi: prev.hi + (sign > 0 ? rhs.hi : -rhs.lo) };
+    } else if (operator === "*=" && !rhs.coeff.size &&
+               rhs.lo === rhs.hi)
       form = { coeff: new Map([...prev.coeff].map(([m, v]) =>
-                 [m, v * rhs.constant])),
-               constant: prev.constant * rhs.constant };
-    else if (operator === "/=" && !rhs.coeff.size && rhs.constant !== 0)
+                 [m, v * rhs.lo])),
+               lo: rhs.lo >= 0 ? prev.lo * rhs.lo : prev.hi * rhs.lo,
+               hi: rhs.lo >= 0 ? prev.hi * rhs.lo : prev.lo * rhs.lo };
+    else if (operator === "/=" && !rhs.coeff.size &&
+             rhs.lo === rhs.hi && rhs.lo !== 0)
       form = { coeff: new Map([...prev.coeff].map(([m, v]) =>
-                 [m, v / rhs.constant])),
-               constant: prev.constant / rhs.constant };
+                 [m, v / rhs.lo])),
+               lo: rhs.lo > 0 ? prev.lo / rhs.lo : prev.hi / rhs.lo,
+               hi: rhs.lo > 0 ? prev.hi / rhs.lo : prev.lo / rhs.lo };
   }
   if (form && form.coeff.size) ctx.affineEnv.set(name, form);
   else if (taint?.has("cost") || ctx.affineEnv.has(name))
@@ -2929,6 +3009,7 @@ function recordAffine(ctx, name, expr, taint, operator = "=") {
 }
 function recordKeyAffine(ctx, base, key, expr, taint) {
   if (!base) return;
+  base = ctx.containerCanon?.get(base) || base;
   if (key === null || key === undefined) {
     // Dynamic-key write may overwrite any entry.
     for (const k of [...ctx.keyAffineEnv.keys()])
@@ -2937,6 +3018,13 @@ function recordKeyAffine(ctx, base, key, expr, taint) {
     return;
   }
   const form = affineOfExpr(ctx, expr);
+  if (key === "*" && ctx.keyAffineEnv.has(base + "\0*")) {
+    const prev = ctx.keyAffineEnv.get(base + "\0*");
+    if (!prev || !form || !affineEqual(prev, form)) {
+      ctx.keyAffineEnv.set(base + "\0*", null);
+      return;
+    }
+  }
   if (form && form.coeff.size)
     ctx.keyAffineEnv.set(base + "\0" + key, form);
   else if (taint?.has("cost"))
@@ -2957,8 +3045,8 @@ function isProvableMarkup(ctx, n, taint) {
     if (!a || !a.coeff.size) return false;
     const coeffs = [...a.coeff.values()];
     if (coeffs.some((v) => !(v >= 1))) return false;
-    if (coeffs.some((v) => v > 1)) return a.constant >= 0;
-    return a.constant > 0;
+    if (coeffs.some((v) => v > 1)) return a.lo >= 0;
+    return a.lo > 0;
   };
   return check(n);
 }
@@ -3042,6 +3130,19 @@ function moneyLiteralPairCheck(ctx, node) {
 // Every function and the top level are judged in every run,
 // changed list or not: CI judges the whole tree, so an
 // untouched non-idempotent money function still fails.
+// SQL string provenance sets are capped: repeated .= on a
+// long HTML string must not explode combinatorially. Past
+// the cap the set collapses to one unknown placeholder that
+// still carries money words, so a money update stays judged
+// and no atomic proof can rely on the collapsed string.
+const capSqlSet = (set) => {
+  let total = 0;
+  for (const x of set) total += x.length;
+  if (set.size <= 8 && total <= 4000) return set;
+  const money = [...set].some((x) =>
+    /(balance|amount_cents|wallet|ledger|credits?)/i.test(x));
+  return new Set([money ? "UPDATE ? balance_cents ?" : " ? "]);
+};
 function sqlStringsPhp(n, vars) {
   if (!n) return new Set();
   const direct = constStringPhp(n);
@@ -3058,7 +3159,7 @@ function sqlStringsPhp(n, vars) {
     const out = new Set();
     for (const x of a.size ? a : [" ? "])
       for (const y of b.size ? b : [" ? "]) out.add(x + y);
-    return out;
+    return capSqlSet(out);
   }
   if (n.kind === "retif")
     return union(sqlStringsPhp(n.trueExpr || n.test, vars),
@@ -3067,8 +3168,23 @@ function sqlStringsPhp(n, vars) {
     return union(...(n.arms || []).map((a) => sqlStringsPhp(a.body, vars)));
   if (n.kind === "bin" && n.type === "??")
     return union(sqlStringsPhp(n.left, vars), sqlStringsPhp(n.right, vars));
-  if (n.kind === "call") // $wpdb->prepare(fmt, ...) / sprintf(fmt, ...)
-    return sqlStringsPhp(n.arguments?.[0], vars);
+  if (n.kind === "call") {
+    // $wpdb->prepare(fmt, ...) / sprintf(fmt, ...): an argument
+    // can inject SQL text (sprintf("... x=%s", "1 OR 1=1")), so
+    // substitute every known argument string into the format;
+    // unknown arguments become a ? placeholder that no atomic
+    // proof can rely on.
+    let out = sqlStringsPhp(n.arguments?.[0], vars);
+    for (const arg of (n.arguments || []).slice(1)) {
+      const vals = sqlStringsPhp(arg, vars);
+      const next = new Set();
+      for (const fmt of out)
+        for (const v of vals.size ? vals : [" ? "])
+          next.add(fmt.replace(/%[sdif]/, () => v));
+      out = capSqlSet(next);
+    }
+    return out;
+  }
   if (n.kind === "cast") return sqlStringsPhp(n.expr, vars);
   return new Set();
 }
@@ -3076,8 +3192,18 @@ function sqlStringsJs(n, vars) {
   if (!n) return new Set();
   const direct = constStringJs(n);
   if (direct !== null) return new Set([direct]);
-  if (n.type === "TemplateLiteral")
-    return new Set([n.quasis.map((q) => q.value.cooked || "").join(" ? ")]);
+  if (n.type === "TemplateLiteral") {
+    let out = new Set([n.quasis[0]?.value.cooked || ""]);
+    n.expressions.forEach((expr, i) => {
+      const vals = sqlStringsJs(expr, vars);
+      const next = new Set();
+      for (const prefix of out)
+        for (const v of vals.size ? vals : [" ? "])
+          next.add(prefix + v + (n.quasis[i + 1]?.value.cooked || ""));
+      out = capSqlSet(next);
+    });
+    return out;
+  }
   if (n.type === "Identifier") return new Set(vars.get(n.name) || []);
   if (n.type === "BinaryExpression" && n.operator === "+") {
     const a = sqlStringsJs(n.left, vars), b = sqlStringsJs(n.right, vars);
@@ -3085,7 +3211,7 @@ function sqlStringsJs(n, vars) {
     const out = new Set();
     for (const x of a.size ? a : [" ? "])
       for (const y of b.size ? b : [" ? "]) out.add(x + y);
-    return out;
+    return capSqlSet(out);
   }
   if (n.type === "ConditionalExpression")
     return union(sqlStringsJs(n.consequent, vars),
@@ -3094,9 +3220,38 @@ function sqlStringsJs(n, vars) {
     return union(sqlStringsJs(n.left, vars), sqlStringsJs(n.right, vars));
   return new Set();
 }
-const normalizeSql = (sql) => String(sql)
-  .replace(/^\s*(--[^\n]*\n|#[^\n]*\n|\/\*[\s\S]*?\*\/\s*)+/, "")
-  .trim();
+// Strip SQL comments (--, #, /* */) outside string literals:
+// a fake assignment inside a comment (/* status='done' */)
+// must never count as a SET, and a comment marker inside a
+// literal must not eat the rest of the statement.
+const stripSqlComments = (sql) => {
+  const text = String(sql);
+  let out = "", quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], next = text[i + 1] || "";
+    if (quote) {
+      out += ch;
+      if (ch === quote && text[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") { quote = ch; out += ch; continue; }
+    if (ch === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      out += " ";
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if ((ch === "-" && next === "-") || ch === "#") {
+      const end = text.indexOf("\n", i);
+      out += " ";
+      i = end < 0 ? text.length : end - 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+};
+const normalizeSql = (sql) => stripSqlComments(sql).trim();
 function sqlVerb(sql) {
   const s = normalizeSql(sql);
   const m = s.match(/^(update|insert|replace|delete|select|start|begin|commit|rollback)\b/i);
@@ -3111,7 +3266,7 @@ function sqlVerb(sql) {
 const isMoneySql = (sql) => {
   const verb = sqlVerb(sql);
   const money = /(balance|amount_cents|wallet|ledger|held_cents|available_cents|reserved_cents|funds_cents|\bcredits?\b)/i
-    .test(sql);
+    .test(normalizeSql(sql));
   if (!money) return false;
   if (verb === "update" || verb === "replace") return true;
   if (verb === "insert" && /on\s+duplicate\s+key\s+update/i.test(sql))
@@ -3165,11 +3320,37 @@ const isAtomicSql = (sql) => {
     .replace(/\b(order\s+by|group\s+by|limit|having|for\s+update)\b[\s\S]*$/i, "")
     .trim();
   // SET assignments: column -> literal value (or null marker).
+  const splitCommas = (text) => {
+    const parts = []; let depth = 0, quote = null, last = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) { if (ch === quote) quote = null; continue; }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      else if (ch === "," && depth === 0) {
+        parts.push(text.slice(last, i)); last = i + 1;
+      }
+    }
+    parts.push(text.slice(last));
+    return parts.map((x) => x.trim()).filter(Boolean);
+  };
   const setVals = new Map();
-  for (const m of setPart.matchAll(
-         /`?(\w+)`?\s*=\s*(?:'([^']*)'|"([^"]*)"|(\?|%[sdif]|null\b|now\s*\(\s*\)|current_timestamp\b|[\w.]+(?:\s*\([^)]*\))?))/gi))
-    setVals.set(m[1].toLowerCase(),
-      (m[2] ?? m[3] ?? null)?.toLowerCase() ?? "\0nonnull");
+  const setSelfRef = new Set();
+  for (const part of splitCommas(setPart.replace(/^set\b/i, ""))) {
+    const m = part.match(/^`?(\w+)`?\s*=\s*([\s\S]+)$/);
+    if (!m) continue;
+    const col = m[1].toLowerCase(), rhs = m[2].trim();
+    const lit = rhs.match(/^'([^']*)'$/) || rhs.match(/^"([^"]*)"$/);
+    if (lit) setVals.set(col, lit[1].toLowerCase());
+    else if (/^null$/i.test(rhs)) setVals.set(col, "null");
+    else if (/^(now\s*\(\s*\)|current_timestamp\b)/i.test(rhs) ||
+             /^\d+(\.\d+)?$/.test(rhs))
+      setVals.set(col, "\0nonnull");
+    else setVals.set(col, "\0unknown");
+    if (new RegExp(`\\b${col}\\b`, "i").test(rhs))
+      setSelfRef.add(col);
+  }
   const selfIncrement = /\b(\w+)\s*=\s*\1\s*[+-]/i.test(setPart);
   const claimRefSet = new RegExp(
     `\\b(?:${CLAIM_KEY_COLUMN}|claim_reference)\\s*=`, "i").test(setPart);
@@ -3268,8 +3449,9 @@ const isAtomicSql = (sql) => {
       const col = m[1].toLowerCase();
       // SET assigns a non-null value to a column that must
       // currently be NULL: replay finds it non-NULL.
-      return setVals.has(col) && setVals.get(col) !== "null" &&
-        !new RegExp(`\\b${col}\\s*[+\\-*/]`).test(setPart);
+      const set = setVals.get(col);
+      return !!set && set !== "null" && set !== "\0unknown" &&
+        set !== "" && !setSelfRef.has(col);
     }
     // Parameterised old state with a claim-reference SET and
     // no self-increment (existing repair4 safe shape).
@@ -3358,7 +3540,7 @@ function guardPolarity(test, lang, claim, proof) {
   const versioned = (raw) => {
     if (raw.startsWith("\0")) return raw;
     if (raw.startsWith("affected:")) {
-      const obj = raw.slice(9);
+      const obj = proof?.objCanon?.get(raw.slice(9)) || raw.slice(9);
       return `affected:${obj}@${proof?.epoch || 0}:` +
         `${proof?.objVersions?.get(obj) ?? 0}`;
     }
@@ -3544,9 +3726,10 @@ function claimHelperInfo(keys, seen = new Set()) {
   let info = { claim: true, exitsOnFail: true, returnsGuard: true };
   for (const fn of candidates) {
     if (seen.has(fn)) { info = null; break; }
-    const { events, guards, aliases } = fn.lang === "php"
+    const { events, guards, aliases, hasGoto } = fn.lang === "php"
       ? moneyEventsPhp(fn, new Set([...seen, fn]))
       : moneyEventsJs(fn, new Set([...seen, fn]));
+    if (hasGoto) { info = null; break; }
     const claim = events.find((e) => e.claim && !e.dead &&
       e.depth === 0 && !(e.path || []).length && !(e.loops || []).length);
     if (!claim) { info = null; break; }
@@ -3656,6 +3839,37 @@ function helperKeysForCall(fn, n, varClasses = null) {
   return [];
 }
 
+// Shallow definite exit for else-return dominance: direct
+// return/throw/exit in the branch, or nested if/else where
+// both sides shallow-exit (bounded depth; full exitKind on
+// every if is quadratic on large functions).
+const shallowExitPhp = (n, depth = 0) => {
+  if (!n || depth > 3) return false;
+  if (Array.isArray(n)) return n.some((x) => shallowExitPhp(x, depth));
+  if (["return", "throw", "exit", "die"].includes(n.kind)) return true;
+  if (n.kind === "block" || n.kind === "program")
+    return shallowExitPhp(n.children || [], depth);
+  if (n.kind === "if" && n.alternate)
+    return shallowExitPhp(n.body, depth + 1) &&
+      shallowExitPhp(n.alternate, depth + 1);
+  if (n.kind === "expressionstatement" &&
+      n.expression?.kind === "call" &&
+      (n.expression.what?.name || "").toLowerCase() === "wp_die")
+    return true;
+  return false;
+};
+const shallowExitJs = (n, depth = 0) => {
+  if (!n || depth > 3) return false;
+  if (Array.isArray(n)) return n.some((x) => shallowExitJs(x, depth));
+  if (["ReturnStatement", "ThrowStatement"].includes(n.type))
+    return true;
+  if (n.type === "BlockStatement")
+    return shallowExitJs(n.body || [], depth);
+  if (n.type === "IfStatement" && n.alternate)
+    return shallowExitJs(n.consequent, depth + 1) &&
+      shallowExitJs(n.alternate, depth + 1);
+  return false;
+};
 function moneyEventsPhp(fn, seen = new Set()) {
   const events = [], guards = [];
   let vars = new Map();       // var -> Set of possible SQL strings
@@ -3665,30 +3879,42 @@ function moneyEventsPhp(fn, seen = new Set()) {
   let versions = new Map();   // var -> version id
   let objVersions = new Map();// object var -> affected-rows version
   let refGroups = new Map();  // var -> Set of reference-linked vars
+  let objCanon = new Map();   // var -> canonical object identity
+  const pendingClosures = new Map(); // var -> by-ref captured names
+  const canon = (name) => objCanon.get(name) || name;
   let epoch = 0;              // extract()/$$ invalidates everything
   let counter = 0;
   let seq = 0;
   const branchStack = [], loopStack = [];
+  const branchExits = new Map();
+  let hasGoto = false;
   const tokenOf = (name) =>
     `${name}@${epoch}:${versions.get(name) ?? 0}`;
   const affectedOf = (obj) =>
-    `affected:${obj}@${epoch}:${objVersions.get(obj) ?? 0}`;
+    `affected:${canon(obj)}@${epoch}:${objVersions.get(canon(obj)) ?? 0}`;
   const proofSnap = () => ({
     aliases: new Map([...aliases].map(([k, v]) => [k, new Set(v)])),
     versions: new Map(versions), objVersions: new Map(objVersions),
-    epoch,
+    objCanon: new Map(objCanon), epoch,
   });
   const invalidate = (name) => {
     if (!name || typeof name !== "string") { epoch++; return; }
     const group = refGroups.get(name) || new Set([name]);
     for (const member of group) versions.set(member, ++counter);
   };
+  const invalidateObject = (name) => {
+    if (!name) return;
+    objVersions.set(canon(name), ++counter);
+    for (const [k, v] of objCanon)
+      if (v === canon(name)) versions.set(k, ++counter);
+    versions.set(name, ++counter);
+  };
   const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
     vars: cloneMap(vars), prepared: cloneMap(prepared),
     varClasses: cloneMap(varClasses), aliases: cloneMap(aliases),
     versions: new Map(versions), objVersions: new Map(objVersions),
-    refGroups: cloneMap(refGroups), epoch,
+    refGroups: cloneMap(refGroups), objCanon: new Map(objCanon), epoch,
   });
   const restoreVars = (snap) => {
     vars = snap.vars; prepared = snap.prepared;
@@ -3697,6 +3923,7 @@ function moneyEventsPhp(fn, seen = new Set()) {
     versions = snap.versions || new Map();
     objVersions = snap.objVersions || new Map();
     refGroups = snap.refGroups || new Map();
+    objCanon = snap.objCanon || new Map();
     epoch = snap.epoch || 0;
   };
   const mergeVars = (a, b) => {
@@ -3730,12 +3957,18 @@ function moneyEventsPhp(fn, seen = new Set()) {
     objVersions = mergeVersions(a.objVersions || new Map(),
                                 b.objVersions || new Map());
     epoch = a.epoch === b.epoch ? a.epoch : ++counter;
+    objCanon = new Map();
+    for (const k of new Set([...(a.objCanon || new Map()).keys(),
+                             ...(b.objCanon || new Map()).keys()]))
+      objCanon.set(k, a.objCanon?.get(k) === b.objCanon?.get(k)
+        ? a.objCanon.get(k) : k + "\0unknown" + (++counter));
   };
   const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
     // Executing a statement sets affected rows to a fresh
     // version; the event token is that version, and any
     // later statement bumps it again.
-    if (objectVar && sqls.size) objVersions.set(objectVar, ++counter);
+    if (objectVar && sqls.size)
+      objVersions.set(canon(objectVar), ++counter);
     for (const sql of sqls)
       events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
         path: [...branchStack], loops: [...loopStack],
@@ -3755,6 +3988,55 @@ function moneyEventsPhp(fn, seen = new Set()) {
   const versionedTokens = (n) => new Set(
     [...guardTokensPhp(n)].map((t) => t.startsWith("affected:")
       ? affectedOf(t.slice(9)) : tokenOf(t)));
+  // Alias proof only for positive single-source forms:
+  // $ok = 1 === $r, $ok = $r, $ok = $c && 1 === $r. Forms
+  // like $ok = $ok || true or $r = $c ? 1 : $r prove nothing
+  // and record no alias.
+  const positiveTokens = (n) => {
+    if (!n) return null;
+    if (["variable", "propertylookup", "nullsafepropertylookup"]
+        .includes(n.kind)) return versionedTokens(n);
+    if (n.kind === "cast") return positiveTokens(n.expr);
+    if (n.kind === "unary" && n.type === "!") {
+      const inner = n.what;
+      if (inner?.kind === "call" &&
+          (inner.what?.name || "").toLowerCase() === "empty")
+        return positiveTokens(inner.arguments?.[0]);
+      if (inner?.kind === "bin" &&
+          ["!==", "!=", "===", "=="].includes(inner.type)) {
+        const lit = (x) => x?.kind === "number" ? Number(x.value)
+          : x?.kind === "boolean" ? x.value : null;
+        const neg = (["!==", "!="].includes(inner.type) &&
+                     [lit(inner.left), lit(inner.right)]
+                       .some((v) => v === 1 || v === true)) ||
+          (["===", "=="].includes(inner.type) &&
+           [lit(inner.left), lit(inner.right)]
+             .some((v) => v === 0 || v === false));
+        if (neg) return versionedTokens(inner);
+      }
+      return null;
+    }
+    if (n.kind === "bin" && ["&&", "and"].includes(n.type)) {
+      const a = positiveTokens(n.left), b = positiveTokens(n.right);
+      if (!a && !b) return null;
+      return union(a || [], b || []);
+    }
+    if (n.kind === "bin" &&
+        ["===", "==", ">=", ">", "!==", "!="].includes(n.type)) {
+      const lit = (x) => x?.kind === "number" ? Number(x.value)
+        : x?.kind === "boolean" ? x.value : null;
+      const vals = [lit(n.left), lit(n.right)];
+      const positive =
+        (["===", "=="].includes(n.type) &&
+         vals.some((v) => v === 1 || v === true)) ||
+        (n.type === ">=" && vals.includes(1)) ||
+        (n.type === ">" && vals.includes(0)) ||
+        (["!==", "!="].includes(n.type) &&
+         vals.some((v) => v === 0 || v === false));
+      return positive ? versionedTokens(n) : null;
+    }
+    return null;
+  };
   const visitExpr = (n, depth, dead, resultVar = null) => {
     if (!n || typeof n !== "object" || !n.kind) return;
     if (n.kind === "closure") {
@@ -3773,7 +4055,7 @@ function moneyEventsPhp(fn, seen = new Set()) {
         for (const member of group) refGroups.set(member, group);
         const tokens = versionedTokens(right);
         invalidate(left.name);
-        if (tokens.size) aliases.set(tokenOf(left.name), tokens);
+        if (tokens?.size) aliases.set(tokenOf(left.name), tokens);
       } else epoch++;
       visitExpr(right, depth, dead);
       return;
@@ -3793,7 +4075,30 @@ function moneyEventsPhp(fn, seen = new Set()) {
             (n.right.what?.name || "").toLowerCase() === "mysqli_prepare")
           prepared.set(left.name,
             sqlStringsPhp(n.right.arguments?.[1], vars));
-        const tokens = versionedTokens(n.right);
+        const tokens = positiveTokens(n.right);
+        if (n.right?.kind === "variable" &&
+            typeof n.right.name === "string")
+          objCanon.set(left.name, canon(n.right.name));
+        else objCanon.delete(left.name);
+        pendingClosures.delete(left.name);
+        if (n.right?.kind === "closure") {
+          const captured = (n.right.uses || [])
+            .filter((u) => u.byref && typeof u.name === "string")
+            .map((u) => u.name);
+          if (captured.length) pendingClosures.set(left.name, captured);
+        } else if (n.right?.kind === "variable" &&
+                   pendingClosures.has(n.right.name))
+          pendingClosures.set(left.name,
+            pendingClosures.get(n.right.name));
+        if (n.right?.kind === "array")
+          for (const item of n.right.items || [])
+            if (item?.byRef && item.value?.kind === "variable" &&
+                typeof item.value.name === "string") {
+              const group = union(
+                refGroups.get(left.name) || [left.name],
+                refGroups.get(item.value.name) || [item.value.name]);
+              for (const member of group) refGroups.set(member, group);
+            }
         if (n.right?.kind === "variable" && n.right.byref) {
           // $a =& $b links both: writing either invalidates both.
           const group = union(refGroups.get(left.name) || [left.name],
@@ -3801,7 +4106,7 @@ function moneyEventsPhp(fn, seen = new Set()) {
           for (const member of group) refGroups.set(member, group);
         }
         invalidate(left.name);
-        if (tokens.size) aliases.set(tokenOf(left.name), tokens);
+        if (tokens?.size) aliases.set(tokenOf(left.name), tokens);
         if (n.right?.kind === "new" && n.right.what?.name)
           varClasses.set(left.name, new Set([
             String(n.right.what.name).toLowerCase().split("\\").pop()]));
@@ -3809,8 +4114,28 @@ function moneyEventsPhp(fn, seen = new Set()) {
                  varClasses.has(n.right.name))
           varClasses.set(left.name, new Set(varClasses.get(n.right.name)));
         else varClasses.delete(left.name);
-        visitExpr(n.right, depth, dead, left.name);
+        // Assigned closure: by-ref captures invalidate only
+        // if the closure is called or escapes, not on define.
+        if (n.right?.kind !== "closure")
+          visitExpr(n.right, depth, dead, left.name);
         return;
+      }
+      // Compound string assignment updates the recorded SQL:
+      // $sql .= " OR 1=1" must judge the final string, never
+      // the stale atomic prefix. Unknown suffix becomes a ?
+      // placeholder no atomic proof can rely on.
+      if (left?.kind === "variable" && typeof left.name === "string" &&
+          n.operator === ".=") {
+        const prev = vars.get(left.name) || new Set([" ? "]);
+        const add = sqlStringsPhp(n.right, vars);
+        const out = new Set();
+        for (const x of prev)
+          for (const y of add.size ? add : [" ? "]) out.add(x + y);
+        vars.set(left.name, capSqlSet(out));
+      } else if (left?.kind === "variable" &&
+                 typeof left.name === "string" && n.operator !== "=") {
+        vars.delete(left.name);
+        prepared.delete(left.name);
       }
       // Compound assignment, container/property write,
       // destructuring, variable-variable: the proof value
@@ -3892,7 +4217,8 @@ function moneyEventsPhp(fn, seen = new Set()) {
           aliases: cloneMap(pre.aliases),
           versions: new Map(pre.versions),
           objVersions: new Map(pre.objVersions),
-          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
+          refGroups: cloneMap(pre.refGroups),
+          objCanon: new Map(pre.objCanon), epoch: pre.epoch,
         });
         branchStack.push(`${id}:arm${i}`);
         visitExpr(arm.body, depth + 1, dead, resultVar);
@@ -3910,7 +4236,14 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const fname = (n.what?.name || "").toLowerCase().split("\\").pop();
       const objectVar = n.what?.what?.kind === "variable"
         ? n.what.what.name : null;
-      if (["extract", "parse_str"].includes(fname)) epoch++;
+      if (["parse_str", "mb_parse_str"].includes(fname)) epoch++;
+      if (fname === "extract" &&
+          n.arguments?.[1]?.name !== "EXTR_SKIP") epoch++;
+      if (n.what?.kind === "variable" &&
+          pendingClosures.has(n.what.name)) {
+        for (const name of pendingClosures.get(n.what.name))
+          invalidate(name);
+      }
       // Known by-reference parameters mutate their argument.
       const candidates = helperKeysForCall(fn, n, varClasses)
         .flatMap((k) => functions.get(k) || []);
@@ -3953,7 +4286,7 @@ function moneyEventsPhp(fn, seen = new Set()) {
         const sql = `UPDATE ${table} SET ${dataEntries.map(([k, v]) => k + " = " + v).join(", ")}` +
           (whereEntries.length
             ? ` WHERE ${whereEntries.map(([k, v]) => k + " = " + v).join(" AND ")}` : "");
-        if (objectVar) objVersions.set(objectVar, ++counter);
+        if (objectVar) objVersions.set(canon(objectVar), ++counter);
         if (method === "replace" || method === "insert") {
           const verb = method === "replace" ? "REPLACE" : "INSERT";
           const isql = `${verb} INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`;
@@ -3986,6 +4319,18 @@ function moneyEventsPhp(fn, seen = new Set()) {
           helperReturns: info.returnsGuard });
       (n.arguments || []).forEach((a) => visitExpr(a, depth, dead));
       if (n.what?.what) visitExpr(n.what.what, depth, dead);
+      // Unknown calls can write object properties and
+      // by-reference parameters: invalidate argument proof.
+      const exempt = executing ||
+        ["prepare", "execute", "update", "insert", "replace",
+         "sprintf", "isset", "empty", "count", "intval",
+         "is_array", "is_string", "is_int", "is_numeric"]
+          .includes(method || fname);
+      if (!exempt)
+        for (const a of n.arguments || []) {
+          const root = rootVar(a);
+          if (root) { invalidate(root); invalidateObject(root); }
+        }
       return;
     }
     for (const v of Object.values(n)) {
@@ -4005,6 +4350,9 @@ function moneyEventsPhp(fn, seen = new Set()) {
     if (["function", "class", "method", "arrowfunc"].includes(n.kind))
       return;
     if (n.kind === "closure") { visitExpr(n, depth, dead); return; }
+    if (n.kind === "goto" || n.kind === "label") {
+      hasGoto = true; return;
+    }
     if (n.kind === "block" || n.kind === "program") {
       (n.children || []).forEach((c) => visitStmt(c, depth, dead));
       return;
@@ -4037,6 +4385,11 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const elseDead = n.test?.kind === "boolean" && !!n.test.value;
       const literal = testDead || elseDead;
       const id = `if${testStart}`;
+      if (!literal && n.alternate)
+        // Else-return dominance, computed lazily in
+        // moneyFunctionCheck only for paths that matter.
+        branchExits.set(id, { then: n.body, else: n.alternate,
+                              lang: "php" });
       const bodyDepth = elseDead ? depth : depth + 1;
       const elseDepth = testDead ? depth : depth + 1;
       const pre = snapshotVars();
@@ -4100,7 +4453,8 @@ function moneyEventsPhp(fn, seen = new Set()) {
           aliases: cloneMap(pre.aliases),
           versions: new Map(pre.versions),
           objVersions: new Map(pre.objVersions),
-          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
+          refGroups: cloneMap(pre.refGroups),
+          objCanon: new Map(pre.objCanon), epoch: pre.epoch,
         });
         branchStack.push(`${id}:case${i}`);
         visitStmt(c.body, depth + 1, dead);
@@ -4129,7 +4483,8 @@ function moneyEventsPhp(fn, seen = new Set()) {
           aliases: cloneMap(pre.aliases),
           versions: new Map(pre.versions),
           objVersions: new Map(pre.objVersions),
-          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
+          refGroups: cloneMap(pre.refGroups),
+          objCanon: new Map(pre.objCanon), epoch: pre.epoch,
         });
         if (c.variable?.name) invalidate(c.variable.name);
         branchStack.push(`${id}:catch${i}`);
@@ -4147,32 +4502,45 @@ function moneyEventsPhp(fn, seen = new Set()) {
     visitExpr(n, depth, dead);
   };
   visitStmt(fn.body, 0, false);
-  return { events, guards, aliases: proofSnap() };
+  return { events, guards, aliases: proofSnap(), branchExits, hasGoto };
 }
 function moneyEventsJs(fn, seen = new Set()) {
   const events = [], guards = [];
   let vars = new Map(), prepared = new Map(), varClasses = new Map();
   let aliases = new Map(), versions = new Map(), objVersions = new Map();
+  let objCanon = new Map();
+  let containerMembers = new Map();
+  const canon = (name) => objCanon.get(name) || name;
   let epoch = 0, counter = 0, seq = 0;
   const branchStack = [], loopStack = [];
+  const branchExits = new Map();
+  let hasGoto = false;
   const tokenOf = (name) => `${name}@${epoch}:${versions.get(name) ?? 0}`;
   const affectedOf = (obj) =>
-    `affected:${obj}@${epoch}:${objVersions.get(obj) ?? 0}`;
+    `affected:${canon(obj)}@${epoch}:${objVersions.get(canon(obj)) ?? 0}`;
   const proofSnap = () => ({
     aliases: new Map([...aliases].map(([k, v]) => [k, new Set(v)])),
     versions: new Map(versions), objVersions: new Map(objVersions),
-    epoch,
+    objCanon: new Map(objCanon), epoch,
   });
   const invalidate = (name) => {
     if (name && typeof name === "string") versions.set(name, ++counter);
     else epoch++;
+  };
+  const invalidateObject = (name) => {
+    if (!name) return;
+    objVersions.set(canon(name), ++counter);
+    for (const [k, v] of objCanon)
+      if (v === canon(name)) versions.set(k, ++counter);
+    versions.set(name, ++counter);
   };
   const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
     vars: cloneMap(vars), prepared: cloneMap(prepared),
     varClasses: cloneMap(varClasses), aliases: cloneMap(aliases),
     versions: new Map(versions), objVersions: new Map(objVersions),
-    epoch,
+    objCanon: new Map(objCanon),
+    containerMembers: cloneMap(containerMembers), epoch,
   });
   const restoreVars = (snap) => {
     vars = snap.vars; prepared = snap.prepared;
@@ -4180,6 +4548,8 @@ function moneyEventsJs(fn, seen = new Set()) {
     aliases = snap.aliases || new Map();
     versions = snap.versions || new Map();
     objVersions = snap.objVersions || new Map();
+    objCanon = snap.objCanon || new Map();
+    containerMembers = snap.containerMembers || new Map();
     epoch = snap.epoch || 0;
   };
   const freshCopy = (snap) => ({
@@ -4187,7 +4557,10 @@ function moneyEventsJs(fn, seen = new Set()) {
     varClasses: cloneMap(snap.varClasses),
     aliases: cloneMap(snap.aliases),
     versions: new Map(snap.versions),
-    objVersions: new Map(snap.objVersions), epoch: snap.epoch,
+    objVersions: new Map(snap.objVersions),
+    objCanon: new Map(snap.objCanon),
+    containerMembers: cloneMap(snap.containerMembers),
+    epoch: snap.epoch,
   });
   const mergeVars = (a, b) => {
     const merge = (x, y) => {
@@ -4215,12 +4588,20 @@ function moneyEventsJs(fn, seen = new Set()) {
     objVersions = mergeVersions(a.objVersions || new Map(),
                                 b.objVersions || new Map());
     epoch = a.epoch === b.epoch ? a.epoch : ++counter;
+    objCanon = new Map();
+    for (const k of new Set([...(a.objCanon || new Map()).keys(),
+                             ...(b.objCanon || new Map()).keys()]))
+      objCanon.set(k, a.objCanon?.get(k) === b.objCanon?.get(k)
+        ? a.objCanon.get(k) : k + "\0unknown" + (++counter));
+    containerMembers = merge(a.containerMembers || new Map(),
+                             b.containerMembers || new Map());
   };
   const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
     // Executing a statement sets affected rows to a fresh
     // version; the event token is that version, and any
     // later statement bumps it again.
-    if (objectVar && sqls.size) objVersions.set(objectVar, ++counter);
+    if (objectVar && sqls.size)
+      objVersions.set(canon(objectVar), ++counter);
     for (const sql of sqls)
       events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
         path: [...branchStack], loops: [...loopStack],
@@ -4237,6 +4618,58 @@ function moneyEventsJs(fn, seen = new Set()) {
   const versionedTokens = (n) => new Set(
     [...guardTokensJs(n)].map((t) => t.startsWith("affected:")
       ? affectedOf(t.slice(9)) : tokenOf(t)));
+  const positiveTokens = (n) => {
+    if (!n) return null;
+    if (["Identifier", "MemberExpression"].includes(n.type))
+      return versionedTokens(n);
+    if (n.type === "UnaryExpression" && n.operator === "!") {
+      const inner = n.argument;
+      if (inner?.type === "BinaryExpression" &&
+          ["!==", "!=", "===", "=="].includes(inner.operator)) {
+        const lit = (x) => x?.type === "Literal" ? x.value : null;
+        const neg = (["!==", "!="].includes(inner.operator) &&
+                     [lit(inner.left), lit(inner.right)]
+                       .some((v) => v === 1 || v === true)) ||
+          (["===", "=="].includes(inner.operator) &&
+           [lit(inner.left), lit(inner.right)]
+             .some((v) => v === 0 || v === false));
+        if (neg) return versionedTokens(inner);
+      }
+      return null;
+    }
+    if (n.type === "LogicalExpression" && n.operator === "&&") {
+      const a = positiveTokens(n.left), b = positiveTokens(n.right);
+      if (!a && !b) return null;
+      return union(a || [], b || []);
+    }
+    if (n.type === "BinaryExpression" &&
+        ["===", "==", ">=", ">", "!==", "!="].includes(n.operator)) {
+      const lit = (x) => x?.type === "Literal" ? x.value : null;
+      const vals = [lit(n.left), lit(n.right)];
+      const positive =
+        (["===", "=="].includes(n.operator) &&
+         vals.some((v) => v === 1 || v === true)) ||
+        (n.operator === ">=" && vals.includes(1)) ||
+        (n.operator === ">" && vals.includes(0)) ||
+        (["!==", "!="].includes(n.operator) &&
+         vals.some((v) => v === 0 || v === false));
+      return positive ? versionedTokens(n) : null;
+    }
+    return null;
+  };
+  const recordContainerMembers = (name, node) => {
+    const members = new Set();
+    const collect = (x) => {
+      if (!x) return;
+      if (x.type === "Identifier") members.add(canon(x.name));
+      if (x.type === "ArrayExpression") x.elements.forEach(collect);
+      if (x.type === "ObjectExpression")
+        x.properties.forEach((pr) => collect(pr.value));
+    };
+    collect(node);
+    if (members.size) containerMembers.set(name, members);
+    else containerMembers.delete(name);
+  };
   const boundNames = (pattern, out = new Set()) => {
     if (!pattern || typeof pattern.type !== "string") return out;
     if (pattern.type === "Identifier") out.add(pattern.name);
@@ -4286,6 +4719,9 @@ function moneyEventsJs(fn, seen = new Set()) {
       const elseDead = n.test?.type === "Literal" && !!n.test.value;
       const literal = testDead || elseDead;
       const id = `if${testStart}`;
+      if (!literal && n.alternate)
+        branchExits.set(id, { then: n.consequent,
+                              else: n.alternate, lang: "js" });
       const bodyDepth = elseDead ? depth : depth + 1;
       const elseDepth = testDead ? depth : depth + 1;
       const pre = snapshotVars();
@@ -4406,9 +4842,13 @@ function moneyEventsJs(fn, seen = new Set()) {
         if (n.init?.type === "CallExpression" &&
             jsPropName(n.init.callee) === "prepare")
           prepared.set(n.id.name, sqlStringsJs(n.init.arguments?.[0], vars));
-        const tokens = versionedTokens(n.init);
+        const tokens = positiveTokens(n.init);
+        if (n.init?.type === "Identifier")
+          objCanon.set(n.id.name, canon(n.init.name));
+        else objCanon.delete(n.id.name);
+        recordContainerMembers(n.id.name, n.init);
         invalidate(n.id.name);
-        if (tokens.size) aliases.set(tokenOf(n.id.name), tokens);
+        if (tokens?.size) aliases.set(tokenOf(n.id.name), tokens);
         if (n.init?.type === "NewExpression" && n.init.callee?.name)
           varClasses.set(n.id.name, new Set([n.init.callee.name]));
         else if (n.init?.type === "Identifier" &&
@@ -4430,9 +4870,13 @@ function moneyEventsJs(fn, seen = new Set()) {
             jsPropName(n.right.callee) === "prepare")
           prepared.set(n.left.name,
             sqlStringsJs(n.right.arguments?.[0], vars));
-        const tokens = versionedTokens(n.right);
+        const tokens = positiveTokens(n.right);
+        if (n.right?.type === "Identifier")
+          objCanon.set(n.left.name, canon(n.right.name));
+        else objCanon.delete(n.left.name);
+        recordContainerMembers(n.left.name, n.right);
         invalidate(n.left.name);
-        if (tokens.size) aliases.set(tokenOf(n.left.name), tokens);
+        if (tokens?.size) aliases.set(tokenOf(n.left.name), tokens);
         if (n.right?.type === "NewExpression" && n.right.callee?.name)
           varClasses.set(n.left.name, new Set([n.right.callee.name]));
         else if (n.right?.type === "Identifier" &&
@@ -4442,11 +4886,25 @@ function moneyEventsJs(fn, seen = new Set()) {
         else varClasses.delete(n.left.name);
         visit(n.right, depth, dead, n.left.name);
       } else {
+        if (n.left?.type === "Identifier" && n.operator === "+=") {
+          const prev = vars.get(n.left.name) || new Set([" ? "]);
+          const add = sqlStringsJs(n.right, vars);
+          const out = new Set();
+          for (const x of prev)
+            for (const y of add.size ? add : [" ? "]) out.add(x + y);
+          vars.set(n.left.name, capSqlSet(out));
+        } else if (n.left?.type === "Identifier") {
+          vars.delete(n.left.name);
+          prepared.delete(n.left.name);
+        }
         visit(n.right, depth, dead);
         const root = rootVar(n.left);
         if (root) {
           invalidate(root);
-          objVersions.set(root, ++counter);
+          invalidateObject(root);
+          // a[0].affectedRows = 1 writes the held object.
+          for (const member of containerMembers.get(root) || [])
+            invalidateObject(member);
         }
         for (const name of boundNames(n.left)) invalidate(name);
         if (n.left?.type === "MemberExpression")
@@ -4473,14 +4931,20 @@ function moneyEventsJs(fn, seen = new Set()) {
         epoch++;
       // Container mutation: Object.assign(target, ...),
       // target.push(...) and friends overwrite held proof.
-      if (prop === "assign" && n.arguments?.[0]?.type === "Identifier") {
+      if (["assign", "defineProperty", "set"].includes(prop) &&
+          n.arguments?.[0]?.type === "Identifier" &&
+          ["Object", "Reflect"].includes(n.callee?.object?.name)) {
         invalidate(n.arguments[0].name);
-        objVersions.set(n.arguments[0].name, ++counter);
+        invalidateObject(n.arguments[0].name);
       }
       if (["push", "splice", "fill", "copyWithin"].includes(prop) &&
           objectVar) {
         invalidate(objectVar);
-        objVersions.set(objectVar, ++counter);
+        invalidateObject(objectVar);
+        const members = containerMembers.get(objectVar) || new Set();
+        for (const a of n.arguments || [])
+          if (a?.type === "Identifier") members.add(canon(a.name));
+        if (members.size) containerMembers.set(objectVar, members);
       }
       if (["query", "exec", "execute", "run", "all", "get"].includes(prop) &&
           n.arguments?.length)
@@ -4504,6 +4968,17 @@ function moneyEventsJs(fn, seen = new Set()) {
           helperReturns: info.returnsGuard });
       n.arguments.forEach((a) => visit(a, depth, dead));
       if (n.callee?.object) visit(n.callee.object, depth, dead);
+      // Unknown calls can write object properties of their
+      // arguments: invalidate argument proof identity.
+      const exempt = ["query", "exec", "execute", "run", "all",
+        "get", "prepare"].includes(prop) ||
+        n.callee?.object?.name === "console" ||
+        ["stringify", "parse"].includes(prop);
+      if (!exempt)
+        for (const a of n.arguments || []) {
+          const root = rootVar(a);
+          if (root) { invalidate(root); invalidateObject(root); }
+        }
       return;
     }
     for (const v of Object.values(n)) {
@@ -4512,7 +4987,7 @@ function moneyEventsJs(fn, seen = new Set()) {
     }
   };
   visit(fn.body, 0, false);
-  return { events, guards, aliases: proofSnap() };
+  return { events, guards, aliases: proofSnap(), branchExits, hasGoto };
 }
 function moneyFunctionCheck(key, fn) {
   // Every money function in the tree is judged in every run,
@@ -4526,16 +5001,41 @@ function moneyFunctionCheck(key, fn) {
   // gate money that repeats inside it), and the guard that
   // checks the claim likewise dominates the update or the
   // update sits inside the branch the guard proves won.
-  const { events, guards } = fn.lang === "php"
+  const { events, guards, branchExits, hasGoto } = fn.lang === "php"
     ? moneyEventsPhp(fn) : moneyEventsJs(fn);
   const isPrefix = (a, b) => (a || []).length <= (b || []).length &&
     (a || []).every((x, i) => x === b[i]);
+  // Path dominance allowing one join where the sibling branch
+  // definitely exits (else-return): claim in the surviving
+  // branch dominates money after the if.
+  const dominates = (a, b) => {
+    if (isPrefix(a, b)) return true;
+    if ((a || []).length !== (b || []).length + 1) return false;
+    if (!isPrefix(b, a)) return false;
+    const last = a[a.length - 1];
+    const [id, side] = [last.slice(0, last.lastIndexOf(":")),
+                        last.slice(last.lastIndexOf(":") + 1)];
+    const branches = branchExits?.get(id);
+    if (!branches) return false;
+    if (!("exited" in branches)) {
+      const shallow = branches.lang === "php"
+        ? shallowExitPhp : shallowExitJs;
+      branches.exited = shallow(branches.else) ? "else"
+        : shallow(branches.then) ? "then" : null;
+    }
+    return !!branches.exited && branches.exited !== side;
+  };
   const claimDominates = (claim, ev) =>
-    isPrefix(claim.path, ev.path) &&
+    dominates(claim.path, ev.path) &&
     (ev.loops || []).every((l) => (claim.loops || []).includes(l));
   for (const ev of events) {
     if (!ev.money || ev.dead) continue;
     if (isAtomicSql(ev.sql)) continue;
+    if (hasGoto) {
+      report(fn.file, line(fn.node), "non-idempotent-money",
+        `${key.split(/[:]/).pop()}() executes a money UPDATE in a function using goto/label, so no claim or guard dominance can be proven (fail closed)`);
+      continue;
+    }
     let waived = false;
     for (const claim of events) {
       if (!claim.claim || claim.dead) continue;
@@ -4555,7 +5055,7 @@ function moneyFunctionCheck(key, fn) {
              (g.loops || []).length === (ev.loops || []).length &&
              (g.loops || []).every((l) => (ev.loops || []).includes(l)));
           if (p.failed && definiteExit &&
-              g.endSeq <= ev.seq && isPrefix(g.path, ev.path))
+              g.endSeq <= ev.seq && dominates(g.path, ev.path))
             waived = true;
           if (p.won && ev.seq >= g.seq && ev.seq < g.endSeq &&
               isPrefix(g.branchPath, ev.path))
@@ -4575,7 +5075,7 @@ function moneyFunctionCheck(key, fn) {
       // branch, never waives.
       if (claim.seq > ev.seq) {
         const tx = events.some((e) => e.tx && !e.dead &&
-          e.seq < ev.seq && isPrefix(e.path, ev.path));
+          e.seq < ev.seq && dominates(e.path, ev.path));
         const commits = events.filter((e) => e.commit && !e.dead &&
           e.seq > claim.seq);
         const guard = guards.find((g) =>
@@ -4583,7 +5083,7 @@ function moneyFunctionCheck(key, fn) {
           guardBranchPolarity(g, claim).failed &&
           (guardRollsBack(g) || guardExits(g) === "exit") &&
           commits.length &&
-          commits.every((c) => isPrefix(g.path, c.path)));
+          commits.every((c) => dominates(g.path, c.path)));
         if (tx && guard) waived = true;
       }
       if (waived) break;
@@ -4595,6 +5095,21 @@ function moneyFunctionCheck(key, fn) {
 }
 
 // ---------- summaries to actual convergence ----------
+const phpHasGoto = (n) => {
+  let found = false;
+  const walk = (x) => {
+    if (!x || typeof x !== "object" || found) return;
+    if (x.kind === "goto" || x.kind === "label") { found = true; return; }
+    if (["function", "class", "method", "closure", "arrowfunc"]
+        .includes(x.kind) && x !== n) return;
+    for (const v of Object.values(x)) {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === "object") walk(v);
+    }
+  };
+  walk(n);
+  return found;
+};
 function analyseFunction(key, fn, summary) {
   const ctx = newCtx(fn.file, fn.lang);
   ctx.summary = summary;
@@ -4602,6 +5117,7 @@ function analyseFunction(key, fn, summary) {
   ctx.namespace = fn.namespace || "";
   ctx.className = fn.className || null;
   ctx.paramNames = fn.params;
+  ctx.hasGoto = fn.lang === "php" && phpHasGoto(fn.body);
   if (fn.captures) for (const [k, v] of fn.captures) ctx.env.set(k, v);
   fn.params.forEach((p, i) => {
     if (p) {
@@ -4637,6 +5153,7 @@ function runTopLevel() {
   for (const { file, lang, ast } of parsed) {
     const ctx = newCtx(file, lang);
     ctx.topLevel = lang === "php";
+    ctx.hasGoto = lang === "php" && phpHasGoto(ast);
     if (lang === "php") phpStmt(ctx, ast);
     else jsStmt(ctx, ast);
   }

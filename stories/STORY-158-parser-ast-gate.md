@@ -116,19 +116,21 @@ refund or supplier order. No supplier cost or key value anywhere.
   values are unknown and never declassify. The policy-approved label is a blanket
   waiver for its classes (forbidden-path, money-path,
   unscanned), not a per-file approval, and it is stale-label
-  prone: the label stays on the pull request across later
-  pushes, so a label applied for one head also waives those
-  classes on the next head until a human removes it; exact
-  head reviewer and security verdicts are the control, and
-  the coordinator must re-check the head the label was earned
-  on. Self-modifying CI is the deeper residual: a pull
-  request that edits the workflow or the sabotage suite runs
-  its own edited checks, so the pre-install dependency gate
-  only binds pull requests that do not rewrite the gate
-  itself. Whether GitHub branch protection, required reviews
-  or CODEOWNERS on workflow and factory paths close that hole
-  is unknown from this repository and is Sohail's decision to
-  confirm in GitHub settings; this story does not claim it.
+  prone, mitigated in repair6: CI fails closed unless the
+  latest policy-approved labeling event is at or after the
+  head commit time (scripts/factory/label_freshness.py, run
+  pre-install in both jobs), so a stale label from an earlier
+  head no longer waives anything on a later push; exact-head
+  reviewer and security verdicts remain the control.
+  Self-modifying CI is the deeper residual: a pull request
+  that edits the workflow or the sabotage suite runs its own
+  edited checks, so the pre-install dependency gate only
+  binds pull requests that do not rewrite the gate itself.
+  Verified 2026-12-26 via gh: main is not branch-protected
+  and no CODEOWNERS file exists, so closing that hole needs
+  Sohail's repository-settings decision (branch protection
+  and CODEOWNERS on workflow and factory paths); this story
+  does not claim it.
   Runtime controls, independent review and security verdict
   on the exact head cover these; the gate proves only its
   fixtures.
@@ -163,6 +165,28 @@ refund or supplier order. No supplier cost or key value anywhere.
   exists only on the pull request event) while secrecy, parse
   and idempotency checks run in full. local_ci runs
   npm ci --ignore-scripts --omit=dev unconditionally.
+- Repair6 (2026-12-26, repair round 2 of max 2; reviewer
+  and security FAIL on repair5 head 04feae8): SQL provenance
+  updates on compound assignment and sprintf/template
+  substitution with capped string sets, SQL comments are
+  stripped outside literals so fake SET assignments in
+  comments never waive, and SET NULL or self-assignment
+  never proves an IS NULL transition; goto/label fails
+  closed for claim and capability dominance, else-return
+  dominance and break-2 do-while guards are recognised;
+  claim proof follows object/container/reference identity
+  (db alias second query, array(&$r) write, JS alias and
+  array-alias mutation, Reflect.set), mb_parse_str
+  invalidates, unknown calls invalidate argument proof,
+  alias proof records only positive single-source forms
+  ($ok || true and conditional overwrite prove nothing),
+  uncalled by-reference closures and extract EXTR_SKIP no
+  longer false-fail; markup constants are intervals judged
+  on the worst case, JS push and object-alias mutation and
+  PHP extract preserve affine provenance; the policy label
+  is bound to the exact head by label_freshness.py and the
+  preview artifact upload no longer adds a second failure
+  cause when the pre-install gate blocks the job.
 - Repair5 (2026-12-26, Sohail kept Story 158 on the main
   line; fresh reviewer and security FAIL on repair4 head
   3d00422; repair round 1 of at most 2 under the measured

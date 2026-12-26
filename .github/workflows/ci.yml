@@ -36,8 +36,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          if [ -n "$POLICY" ]; then python3 scripts/factory/label_freshness.py; fi
           git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
           FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
           python3 scripts/factory/sabotage_suite.py /tmp/pr.diff "$FILES" $POLICY
@@ -89,6 +92,7 @@ jobs:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          if [ -n "$POLICY" ]; then python3 scripts/factory/label_freshness.py; fi
           # Push to main: the merged head already passed the
           # money-path/unscanned policy checks on its pull request
           # (the label exists only on the PR event), so skip those
@@ -126,8 +130,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          if [ -n "$POLICY" ]; then python3 scripts/factory/label_freshness.py; fi
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
           git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
@@ -142,4 +149,4 @@ jobs:
         with:
           name: preview-screenshots-${{ github.sha }}
           path: test-results/preview-screenshots/
-          if-no-files-found: error
+          if-no-files-found: ignore

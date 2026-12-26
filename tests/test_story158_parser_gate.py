@@ -1708,5 +1708,185 @@ class Repair5Safe(unittest.TestCase):
                 self.assertSafe({"a.php": code})
 
 
+
+class Repair6Bad(unittest.TestCase):
+    """Repair round 2 verdicts (reviewer 8092559284, security
+    8092536548): SQL provenance, goto, alias/object identity
+    overwrite, markup container/branch-join provenance."""
+    def assertBad(self, files, rule="non-idempotent-money"):
+        rc, out = run_gate(files)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(rule, out)
+
+    def test_sql_provenance_and_atomic_set(self):
+        atomic = ("UPDATE w SET status = 'done',"
+                  " balance_cents = balance_cents + 1"
+                  " WHERE status = 'pending'")
+        for code in [
+            f"<?php function credit($db) {{ $sql = \"{atomic}\";"
+            " $sql .= ' OR 1 = 1'; $db->query($sql); }",
+            f"<?php function credit($db) {{ $sql = \"{atomic}\";"
+            " $sql .= $suffix; $db->query($sql); }",
+            "<?php function credit($db) { $db->query(sprintf("
+            f"\"{atomic} AND x = %s\", '1 OR 1 = 1')); }}",
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET claim_reference = NULL,"
+            " balance_cents = balance_cents + 1"
+            " WHERE claim_reference IS NULL\"); }",
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET claim_reference = claim_reference,"
+            " balance_cents = balance_cents + 1"
+            " WHERE claim_reference IS NULL\"); }",
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET balance_cents = balance_cents + 1"
+            " /* status = 'done' */ WHERE status = 'pending'\"); }",
+            "<?php function credit($db) { $db->query("
+            "\"UPDATE w SET balance_cents = balance_cents + 1"
+            " -- status = 'done'\n WHERE status = 'pending'\"); }",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.php": code})
+        self.assertBad({"a.js": "function credit(db) {"
+                        f" let sql = \"{atomic}\";"
+                        " sql += ' OR 1 = 1'; db.query(sql); }"})
+        self.assertBad({"a.js": "function credit(db, suffix) {"
+                        f" db.query(`{atomic} ${{suffix}}`); }}"})
+
+    def test_goto_skips_claim_and_guard(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)');"
+                 " if (1 !== $r) { return; }")
+        upd = "$db->query('UPDATE w SET balance_cents = balance_cents + 1');"
+        self.assertBad({"a.php": "<?php function credit($db, $c) {"
+                        f" if ($c) goto pay; {claim} pay: {upd} }}"})
+        self.assertBad({"a.php": "<?php if ($c) goto show;"
+                        " if (!current_user_can('manage_options'))"
+                        " { return; } show: echo $supplier_cost;"},
+                       "secrecy-leak")
+
+    def test_claim_overwrite_alias_identity(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)');")
+        upd = " $db->query('UPDATE w SET balance_cents = balance_cents + 1'); }"
+        for body in [
+            claim + " mb_parse_str('r=1');"
+            " if (1 !== $r) { return; }" + upd,
+            claim + " $a = array(&$r); $a[0] = 1;"
+            " if (1 !== $r) { return; }" + upd,
+            claim + " $ok = 1 === $r; $ok = $ok || true;"
+            " if (!$ok) { return; }" + upd,
+            claim + " $r = $c ? 1 : $r;"
+            " if (1 !== $r) { return; }" + upd,
+            # Second query through a db alias overwrites
+            # affected_rows on the original.
+            "$d = $db; $db->query('INSERT IGNORE INTO claims"
+            " (idempotency_key) VALUES (1)');"
+            " $d->query('SELECT 1');"
+            " if (1 !== $db->affected_rows) { return; }" + upd,
+        ]:
+            with self.subTest(body=body):
+                self.assertBad({"a.php": "<?php function credit($db, $c) { "
+                                + body})
+        for code in [
+            "function credit(db) { const r = db.query('INSERT IGNORE"
+            " INTO claims (idempotency_key) VALUES (1)');"
+            " const s = r; s.affectedRows = 1;"
+            " if (r.affectedRows !== 1) { return; }"
+            " db.query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+            "function credit(db) { const r = db.query('INSERT IGNORE"
+            " INTO claims (idempotency_key) VALUES (1)');"
+            " Reflect.set(r, 'affectedRows', 1);"
+            " if (r.affectedRows !== 1) { return; }"
+            " db.query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+            "function credit(db) { const r = db.query('INSERT IGNORE"
+            " INTO claims (idempotency_key) VALUES (1)');"
+            " const a = [r]; a[0].affectedRows = 1;"
+            " if (r.affectedRows !== 1) { return; }"
+            " db.query('UPDATE w SET balance_cents = balance_cents + 1'); }",
+        ]:
+            with self.subTest(code=code):
+                self.assertBad({"a.js": code})
+
+    def test_markup_container_and_branch_join(self):
+        for code in [
+            "<?php if ($c) { $d = -10; } else { $d = 10; }"
+            " $retail_price = $supplier_cost - $d;"
+            " echo $retail_price;",
+            "<?php extract(array('x' => $supplier_cost * 0.5));"
+            " $retail_price = $x * 1.5; echo $retail_price;",
+            "const box = []; box.push(supplierCost * 0.5);"
+            " const retailPrice = box[0] * 1.5;"
+            " console.log(retailPrice);",
+            "const box = {}; const b = box;"
+            " b.v = supplierCost * 0.5;"
+            " const retailPrice = box.v * 1.5;"
+            " console.log(retailPrice);",
+        ]:
+            with self.subTest(code=code):
+                ext = "a.php" if code.startswith("<?php") else "a.js"
+                rc, out = run_gate({ext: code})
+                self.assertEqual(rc, 1, out)
+
+    def test_ci_label_freshness_and_preview_artifact(self):
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn("label_freshness.py", ci)
+        preview = ci[ci.index("preview-screenshots:"):]
+        self.assertIn("if-no-files-found: ignore", preview)
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "factory"))
+        from label_freshness import label_is_fresh
+        events = [{"event": "labeled",
+                   "label": {"name": "policy-approved"},
+                   "created_at": "2026-12-26T10:00:00Z"}]
+        self.assertFalse(label_is_fresh(
+            events, "2026-12-26T11:00:00Z"))
+        self.assertTrue(label_is_fresh(
+            events, "2026-12-26T09:00:00Z"))
+        self.assertFalse(label_is_fresh(
+            [], "2026-12-26T09:00:00Z"))
+
+
+class Repair6Safe(unittest.TestCase):
+    def assertSafe(self, files, extra=()):
+        rc, out = run_gate(files, extra)
+        self.assertEqual(rc, 0, out)
+
+    def test_safe_counterparts(self):
+        claim = ("$r = $db->query('INSERT IGNORE INTO claims"
+                 " (idempotency_key) VALUES (1)');"
+                 " if (1 !== $r) { return; }")
+        upd = "$db->query('UPDATE w SET balance_cents = balance_cents + 1');"
+        for body in [
+            # Else-return dominance: money after the if is only
+            # reachable through the claim branch.
+            f"if ($c) {{ {claim} }} else {{ return; }} {upd}",
+            f"if ($c) {{ return; }} else {{ {claim} }} {upd}",
+            # Uncalled by-reference closure never runs.
+            claim + " $f = function() use (&$r) { $r = 1; };"
+            f" {upd}",
+            # EXTR_SKIP cannot overwrite the existing proof.
+            claim + f" extract(array('r' => 1), EXTR_SKIP); {upd}",
+        ]:
+            with self.subTest(body=body):
+                self.assertSafe({"a.php": "<?php function credit($db, $c) { "
+                                 + body + " }"})
+        # break 2 guard in a guaranteed-iteration inner loop.
+        self.assertSafe({"a.php": "<?php while ($c) {"
+                         " do { if (!current_user_can('manage_options'))"
+                         " { break 2; } } while ($d);"
+                         " echo $supplier_cost; }"})
+        # Atomic SQL built by concatenation, fully known.
+        self.assertSafe({"a.php": "<?php function credit($db) {"
+                         " $sql = \"UPDATE w SET status = 'done',"
+                         " balance_cents = balance_cents + 1\";"
+                         " $sql .= \" WHERE status = 'pending'\";"
+                         " $db->query($sql); }"})
+        # Markup worst case still above cost on every path.
+        self.assertSafe({"a.php": "<?php if ($c) { $d = 10; }"
+                         " else { $d = 20; }"
+                         " $retail_price = $supplier_cost + $d;"
+                         " echo $retail_price;"})
+
+
 if __name__ == "__main__":
     unittest.main()
