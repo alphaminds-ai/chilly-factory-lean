@@ -272,8 +272,10 @@ class TestStory160(unittest.TestCase):
         proc = subprocess.run(
             [php, str(PLUGIN / "tests/run-fixtures.php")],
             capture_output=True, text=True)
+        print(proc.stdout)  # CI log proves fixtures executed.
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("FAIL ", proc.stdout)
+        self.assertIn("PASS split golden", proc.stdout)
 
     # --- Repair: exact test2 host gate everywhere, fail closed ---
     def test_test2_host_gate_exact_everywhere(self):
