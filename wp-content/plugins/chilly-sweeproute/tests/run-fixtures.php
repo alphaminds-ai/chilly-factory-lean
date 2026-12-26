@@ -113,8 +113,8 @@ $check( 'signature short secret refused', ! SweepRouteCore::verify_signature( $s
 
 // Security repair HIGH: webhook binds to current order state.
 // Args: method, currency, status, is_paid, has_date_paid, chain meta, current units, expected units.
-$guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?string $cur, string $exp, bool $dp = false ): string =>
-	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $dp, $chain, $cur, $exp );
+$guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?string $cur, string $exp, bool $dp = false, string $txn = '' ): string =>
+	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $dp, $txn, $chain, $cur, $exp );
 $check( 'webhook guard payable ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard pending ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'pending', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard failed refused no resurrection', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'failed', false, '84532', '10000000', '10000000' ) );
@@ -286,5 +286,25 @@ $check( 'invoice unknown status manual', 'manual_review' === SweepRouteCore::inv
 $check( 'creation stored kept', 'keep_stored' === SweepRouteCore::creation_time_verdict( '1800000000', '10000000' ) );
 $check( 'creation first attempt zero set', 'set_attempt_time' === SweepRouteCore::creation_time_verdict( '', '0' ) );
 $check( 'creation funded unbound manual', 'manual_no_creation_time' === SweepRouteCore::creation_time_verdict( '', '1' ) );
+
+
+// Repair: canonical invoice id (uppercase hex is the same invoice).
+$upper_salt = '0x' . str_repeat( 'A', 64 );
+$check( 'canonical invoice uppercase lowered', $salt === SweepRouteCore::canonical_invoice_id( $upper_salt ) );
+$check( 'canonical invoice invalid empty', '' === SweepRouteCore::canonical_invoice_id( '0x' . str_repeat( 'g', 64 ) ) );
+$check( 'invoice id equals any case', SweepRouteCore::invoice_id_equals( $salt, $upper_salt ) );
+$check( 'invoice id equals different refused', ! SweepRouteCore::invoice_id_equals( $salt, $other_invoice ) );
+$check( 'invoice id equals invalid refused', ! SweepRouteCore::invoice_id_equals( '', '' ) );
+$upper_body = $body;
+$upper_body['id'] = $upper_salt;
+$check( 'invoice response uppercase id salt ok', null !== SweepRouteCore::validate_invoice_response( $upper_body, 42, '10000000', $recipient, $operator ) );
+$upper_event = $event;
+$upper_event['invoiceId'] = $upper_salt;
+$upper_event['eventId'] = 'payment.confirmed:' . $upper_salt;
+$check( 'webhook uppercase invoice ok', 'ok' === SweepRouteCore::classify_webhook( $upper_event, $salt, '10000000' ) );
+$check( 'retry binding uppercase invoice ok', 'ok' === $bind( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
+$check( 'reload binding uppercase invoice ok', 'ok' === $reload( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
+$check( 'webhook guard transaction present refused', 'transaction_id_present' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000', false, 'foreign-txn' ) );
+$check( 'body caps bounded', SweepRouteCore::MAX_WEBHOOK_BODY_BYTES <= 16384 && SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES <= 65536 );
 
 exit( $fail > 0 ? 1 : 0 );

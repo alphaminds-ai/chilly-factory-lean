@@ -148,6 +148,28 @@ closed for manual review and never resurrects the order.
   until then MySQL dialect execution remains unproven, not a
   pass.
 
+- Retry, reservation and completion hardening: one remote
+  invoice call per order per minute and one stored paid-exact
+  reconciliation attempt per minute, both atomic bounded claims
+  (a future attempt timestamp within 300s clock skew rate-limits
+  instead of being taken over); a rate-limited bound retry is
+  served from stored state and a stored exact payment reconciles
+  from stored evidence, never falling through to an unbounded
+  remote call. Reconciliation and expiry notes are note-once per
+  canonical invoice. Invoice ids are canonical lowercase hex for
+  every hash, reservation, claim, note key and comparison, and
+  the deposit address is reserved for the same order alongside
+  the invoice. CAS allowed statuses are per caller: only an
+  explicit customer retry may move failed to on-hold; webhook
+  (pending/on-hold) and reconciliation (on-hold) never resurrect
+  a failed order. The CAS always writes (toggled timestamp, no
+  fallback SELECT proof), binds an empty transaction_id and a
+  byte-exact total with BINARY status/method/currency, and the
+  final completion runs under a transaction row lock held
+  through payment_complete and its verification. Webhook bodies
+  over 16 KiB and invoice responses over 64 KiB are refused
+  before decoding.
+
 ## Evidence
 - Unit: tests/test_story160_sweeproute.py (contract mirror +
   static checks), plugin tests/run-fixtures.php and

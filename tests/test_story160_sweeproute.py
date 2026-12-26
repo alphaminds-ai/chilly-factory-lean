@@ -341,11 +341,12 @@ class TestStory160(unittest.TestCase):
                       "wc_orders o", "wc_order_operational_data",
                       "wc_orders_meta", "NOT EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od",
                       "od.date_paid_gmt IS NOT NULL",
-                      "o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')",
-                      "o.payment_method = 'chilly_sweeproute'",
-                      "o.currency = 'USD'", "CAST(o.total_amount AS DECIMAL(26,8))",
+                      "BINARY o.status IN ({$status_in})",
+                      "BINARY o.payment_method = BINARY 'chilly_sweeproute'",
+                      "BINARY o.currency = BINARY 'USD'",
+                      "BINARY CAST(o.total_amount AS CHAR) = BINARY %s",
                       "{$wpdb->posts} p", "{$wpdb->postmeta}",
-                      "p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')",
+                      "BINARY p.post_status IN ({$status_in})",
                       "_payment_method", "_order_currency", "_order_total",
                       "_date_paid", "SET o.status = 'wc-on-hold'",
                       "SET p.post_status = 'wc-on-hold'",
@@ -508,19 +509,21 @@ class TestStory160(unittest.TestCase):
         self.assertLess(handle.index("if ( ! $completed )"), note)
         self.assertGreaterEqual(handle.count("catch ( \\Throwable") + MAIN.count("catch ( Throwable"), 2)
         self.assertLess(note, handle.index("'status' => 'ok'"))
-        self.assertNotIn("completion_failed", handle[note:])
+        self.assertIn("chilly_sweeproute_add_order_note_once", handle[note-200:note])
         # Paid despite a completion throw/failure is duplicate
         # (200, claim kept), never 500; unpaid releases the claim.
         segment = handle[complete:note]
         self.assertGreaterEqual(segment.count("duplicate_response()"), 1)
-        self.assertIn("'paid_invoice' !== $paid_state", segment)
-        self.assertGreaterEqual(segment.count("paid_now("), 2)
-        self.assertIn("release_claim( $claim, $claim_value )", segment)
+        self.assertIn("'paid_invoice' === $paid_state", segment)
+        self.assertGreaterEqual(segment.count("paid_now("), 1)
+        self.assertIn("chilly_sweeproute_commit_completion_lock()", segment)
+        self.assertIn("chilly_sweeproute_rollback_completion_lock()",
+                      handle[note:])
         # Same isolation for the gateway reconciliation note.
         reconcile = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):]
         self.assertLess(reconcile.index("payment_complete"),
                         reconcile.index("reconciled as paid once"))
-        self.assertIn("chilly_sweeproute_add_order_note_quietly",
+        self.assertIn("chilly_sweeproute_add_order_note_once",
                       reconcile[:reconcile.index("reconciled as paid once")])
         self.assertIn("catch ( Throwable", MAIN)
 
@@ -562,7 +565,8 @@ class TestStory160(unittest.TestCase):
     def test_find_order_duplicate_invoice_across_orders(self):
         find = WEBHOOK[WEBHOOK.index("function find_order"):]
         self.assertIn("'limit'      => 2", find)
-        self.assertIn("1 !== count( $orders )", find)
+        self.assertIn("1 !== count( $by_id )", find)
+        self.assertIn("canonical_invoice_id", find)
         self.assertNotIn("'limit'      => 1", find)
 
     def test_reconcile_raw_claim_and_fresh_guard(self):
@@ -681,14 +685,15 @@ class TestStory160(unittest.TestCase):
         # option_name, hashed bounded key, raw read-back ownership.
         for token in ["chilly_sweeproute_reserve_invoice",
                       "chilly_sweeproute_invoice_reserved_for",
-                      "'chilly_sr_inv_' . hash( 'sha256', $invoice_id )",
+                      "'chilly_sr_inv_' . hash( 'sha256', '' !== $canonical ? $canonical",
+                      "canonical_invoice_id( $invoice_id )",
                       "INSERT IGNORE INTO {$wpdb->options}"]:
             self.assertIn(token, MAIN)
         # Reserved in process_payment after invoice validation and
         # before the CAS, any meta save, reconciliation or redirect
         # that shows deposit instructions: a duplicate invoice on a
         # second order is stopped before the customer can pay it.
-        reserve = GATEWAY.index("chilly_sweeproute_reserve_invoice(")
+        reserve = GATEWAY.index("chilly_sweeproute_reserve_invoice_deposit(")
         self.assertLess(GATEWAY.index("validate_invoice_response"), reserve)
         self.assertLess(reserve, GATEWAY.index("chilly_sweeproute_cas_order_on_hold"))
         self.assertLess(reserve, GATEWAY.index("save_meta_data"))
@@ -699,7 +704,7 @@ class TestStory160(unittest.TestCase):
         # second order cannot complete it).
         rec = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):GATEWAY.index("function payment_instructions")]
         self.assertEqual(
-            rec.count("chilly_sweeproute_invoice_reserved_for("), 1)
+            rec.count("chilly_sweeproute_invoice_deposit_reserved_for("), 1)
         # Last-moment re-verify reads the raw reservation row.
         self.assertLess(
             rec.rindex("chilly_sweeproute_invoice_reservation_key("),
@@ -707,21 +712,21 @@ class TestStory160(unittest.TestCase):
         # Webhook verifies before the duplicate answer/claim and
         # again inside the lock immediately before completion.
         self.assertEqual(
-            WEBHOOK.count("chilly_sweeproute_invoice_reserved_for("), 2)
+            WEBHOOK.count("chilly_sweeproute_invoice_deposit_reserved_for("), 2)
         self.assertLess(
-            WEBHOOK.index("chilly_sweeproute_invoice_reserved_for("),
+            WEBHOOK.index("chilly_sweeproute_invoice_deposit_reserved_for("),
             WEBHOOK.index("duplicate_response()"))
         self.assertLess(
-            WEBHOOK.rindex("chilly_sweeproute_invoice_reserved_for("),
+            WEBHOOK.rindex("chilly_sweeproute_invoice_deposit_reserved_for("),
             WEBHOOK.index("->payment_complete"))
         self.assertIn("invoice_reservation_mismatch", WEBHOOK)
         # Instructions never show deposit for unreserved meta.
         instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
         self.assertLess(
-            instr.index("chilly_sweeproute_invoice_reserved_for("),
+            instr.index("chilly_sweeproute_invoice_deposit_reserved_for("),
             instr.index("Deposit address"))
         self.assertLess(
-            instr.index("chilly_sweeproute_invoice_reserved_for("),
+            instr.index("chilly_sweeproute_invoice_deposit_reserved_for("),
             instr.index("'Amount:'"))
 
     def test_security_lows_paid_binary_ratelimit(self):
@@ -731,9 +736,12 @@ class TestStory160(unittest.TestCase):
             "return null !== $fresh && $fresh->is_paid() "
             "&& null !== $fresh->get_date_paid();", WEBHOOK)
         self.assertNotIn("$fresh->is_paid() || null", WEBHOOK)
-        self.assertIn(
-            "null === $fresh || ! $fresh->is_paid() "
-            "|| null === $fresh->get_date_paid()", GATEWAY)
+        self.assertIn("! $fresh->is_paid() || null === $fresh->get_date_paid()",
+                      GATEWAY)
+        self.assertIn("invoice_id_equals( $invoice_id, $transaction_id )",
+                      GATEWAY)
+        self.assertIn("invoice_id_equals( $invoice_id, $transaction_id )",
+                      WEBHOOK)
         # Claim name/value comparisons byte-exact (BINARY), so a
         # case-insensitive collation cannot match another claim.
         self.assertEqual(
@@ -745,7 +753,7 @@ class TestStory160(unittest.TestCase):
         # fresh paid-state read plus CAS re-run before completing.
         for text, marker in [(WEBHOOK, "self::paid_state("),
                              (GATEWAY, "reconcile_paid_state(")]:
-            seg = text[text.rindex("External-route race detection"):]
+            seg = text[text.rindex("Atomic completion transition"):]
             self.assertIn(marker, seg)
             self.assertIn("chilly_sweeproute_cas_order_on_hold", seg)
             self.assertLess(seg.index("chilly_sweeproute_cas_order_on_hold"),
@@ -761,8 +769,98 @@ class TestStory160(unittest.TestCase):
             GATEWAY.index("wp_safe_remote_post"))
         self.assertIn("function bound_retry_response", GATEWAY)
         self.assertIn("chilly_sweeproute_add_order_note_once", MAIN)
-        self.assertIn("'awaiting|' . (string) $body['id']", GATEWAY)
-        self.assertIn("'confirming|' . (string) $body['id']", GATEWAY)
+        self.assertIn("'awaiting|' . $invoice_id", GATEWAY)
+        self.assertIn("'confirming|' . $invoice_id", GATEWAY)
+
+
+    def test_repair7_paid_exact_canonical_security(self):
+        # Paid-exact bound retry never falls through to remote:
+        # bound_retry_response always returns, reconcile claim is
+        # consumed first, stored split reconciles under lock.
+        process = GATEWAY[GATEWAY.index("function process_payment"):
+                          GATEWAY.index("function bound_retry_response")]
+        self.assertIn("return $this->bound_retry_response( $order );", process)
+        self.assertNotIn("$stored = $this->bound_retry_response", process)
+        bound = GATEWAY[GATEWAY.index("function bound_retry_response"):
+                        GATEWAY.index("function reconcile_paid_invoice")]
+        self.assertIn("function bound_retry_response( \\WC_Order $order ): array", bound)
+        self.assertNotIn("return null", bound)
+        self.assertIn("reconcile_stored_paid_exact", bound)
+        self.assertLess(bound.index("chilly_sweeproute_acquire_reconcile_attempt"),
+                        bound.index("reconcile_paid_invoice( $fresh"))
+        self.assertIn("CHILLY_SWEEPROUTE_RECONCILE_RETRY_SECONDS = 60", MAIN)
+        # Reconcile notes note-once, including expiry.
+        rec = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):
+                      GATEWAY.index("function payment_instructions")]
+        self.assertNotIn("add_order_note_quietly", rec)
+        for key in ["reconcile_expired|", "reconcile_paid_other|",
+                    "reconcile_reservation|", "reconciled|"]:
+            self.assertIn(key, rec)
+        # Canonical invoice id everywhere.
+        for token in ["canonical_invoice_id", "invoice_id_equals",
+                      "canonical_address"]:
+            self.assertIn(token, CORE)
+        self.assertIn("strtolower( $value )", CORE)
+        self.assertNotIn("hash( 'sha256', $invoice_id )", MAIN)
+        self.assertIn("EVENT_CONFIRMED . ':' . $invoice_id", WEBHOOK)
+        self.assertIn("EVENT_CONFIRMED . ':' . $invoice_id", GATEWAY)
+        for name in ["canonical invoice uppercase lowered",
+                     "webhook uppercase invoice ok",
+                     "retry binding uppercase invoice ok",
+                     "webhook guard transaction present refused"]:
+            self.assertIn(name, FIXTURES)
+        # Per-caller CAS statuses: failed only customer retry.
+        self.assertIn("array( 'pending', 'on-hold', 'failed' )", GATEWAY)
+        self.assertIn("array( 'on-hold' )", GATEWAY)
+        self.assertIn("array( 'pending', 'on-hold' )", WEBHOOK)
+        self.assertNotIn("'failed'", WEBHOOK)
+        self.assertIn("$allowed_statuses = array( 'pending', 'on-hold' )", MAIN)
+        # No fallback SELECT CAS proof; forced-write toggle.
+        cas = MAIN[MAIN.index("function chilly_sweeproute_cas_order_on_hold"):
+                   MAIN.index("function chilly_sweeproute_begin_completion_lock")]
+        self.assertNotIn("SELECT o.id FROM {$from} WHERE {$where}", cas)
+        self.assertNotIn("SELECT p.ID FROM {$from} WHERE {$where}", cas)
+        self.assertIn("DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND)", cas)
+        self.assertNotIn("CAST(o.total_amount AS DECIMAL", cas)
+        self.assertNotIn("CAST(cm.meta_value AS DECIMAL", cas)
+        self.assertIn("BINARY CAST(o.total_amount AS CHAR) = BINARY %s", cas)
+        self.assertIn("BINARY o.transaction_id = BINARY ''", cas)
+        self.assertIn("mp.meta_key = '_transaction_id'", cas)
+        # Atomic completion lock through payment_complete.
+        for text in [GATEWAY, WEBHOOK]:
+            seg = text[text.rindex("Atomic completion transition"):]
+            self.assertLess(seg.index("chilly_sweeproute_begin_completion_lock"),
+                            seg.index("->payment_complete"))
+            self.assertLess(seg.index("->payment_complete"),
+                            seg.index("chilly_sweeproute_commit_completion_lock"))
+            self.assertIn("chilly_sweeproute_rollback_completion_lock", seg)
+        self.assertIn("FOR UPDATE", MAIN)
+        self.assertIn("START TRANSACTION", MAIN)
+        # Deposit reservation too, canonical.
+        for token in ["chilly_sweeproute_reserve_deposit",
+                      "chilly_sweeproute_deposit_reserved_for",
+                      "chilly_sweeproute_reserve_invoice_deposit",
+                      "'chilly_sr_dep_'"]:
+            self.assertIn(token, MAIN)
+        self.assertIn("chilly_sweeproute_invoice_deposit_reserved_for", GATEWAY)
+        self.assertIn("chilly_sweeproute_invoice_deposit_reserved_for", WEBHOOK)
+        # Empty transaction_id guards.
+        self.assertIn("'' !== $order->get_transaction_id()", GATEWAY)
+        self.assertIn("'' === $order->get_transaction_id()", GATEWAY)
+        self.assertIn("$order->get_transaction_id()", WEBHOOK)
+        self.assertIn("transaction_id_present", CORE)
+        # Future attempt clock skew.
+        self.assertIn("CHILLY_SWEEPROUTE_ATTEMPT_SKEW_SECONDS = 300", MAIN)
+        self.assertIn("Future within clock skew", MAIN)
+        # Body/response caps before decode.
+        self.assertIn("MAX_WEBHOOK_BODY_BYTES", CORE)
+        self.assertLess(WEBHOOK.index("MAX_WEBHOOK_BODY_BYTES"),
+                        WEBHOOK.index("verify_signature"))
+        self.assertIn("body_too_large", WEBHOOK)
+        self.assertIn("'limit_response_size' => SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES",
+                      GATEWAY)
+        self.assertLess(GATEWAY.index("MAX_INVOICE_RESPONSE_BYTES"),
+                        GATEWAY.index("json_decode( $raw_body"))
 
     def test_cas_db_fixture_executed(self):
         self.assertTrue(CAS_FIXTURES)
@@ -784,6 +882,17 @@ class TestStory160(unittest.TestCase):
                      "remote attempt inside window refused",
                      "remote attempt after window ok",
                      "awaiting note once",
+                     "cas hpos failed webhook set refused",
+                     "cas hpos failed customer retry set ok",
+                     "cas hpos transaction present refused",
+                     "cas legacy transaction present refused",
+                     "cas hpos total rounding refused",
+                     "cas legacy total byte exact refused",
+                     "reservation uppercase first wins",
+                     "deposit reservation second order refused",
+                     "remote attempt future skew refused",
+                     "reconcile attempt inside window refused",
+                     "completion lock begin ok",
                      "CHILLY_SR_CAS_MYSQL_DSN"]:
             self.assertIn(name, CAS_FIXTURES)
         # Executed in CI (php 8.3 installed there), like the other

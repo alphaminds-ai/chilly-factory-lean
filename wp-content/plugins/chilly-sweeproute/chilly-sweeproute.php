@@ -259,13 +259,35 @@ function chilly_sweeproute_claim_owned_now( string $claim, string $claim_value )
 }
 
 /**
- * Reservation row key for one invoice. The invoice id is hashed so
- * the key is bounded and carries no invoice material; option_name
- * is unique in the database, which is what makes the insert below
- * an atomic invoice-to-order reservation across orders.
+ * Reservation row key for one invoice. The canonical (lowercase)
+ * invoice id is hashed so the key is bounded, carries no invoice
+ * material, and an uppercase spelling of the same invoice can
+ * never reserve as a different invoice; option_name is unique in
+ * the database, which is what makes the insert below an atomic
+ * invoice-to-order reservation across orders.
  */
 function chilly_sweeproute_invoice_reservation_key( string $invoice_id ): string {
-	return 'chilly_sr_inv_' . hash( 'sha256', $invoice_id );
+	$canonical = SweepRouteCore::canonical_invoice_id( $invoice_id );
+	return 'chilly_sr_inv_' . hash( 'sha256', '' !== $canonical ? $canonical : strtolower( $invoice_id ) );
+}
+
+/** Reservation row key for one deposit address, canonical lowercase. */
+function chilly_sweeproute_deposit_reservation_key( string $deposit_address ): string {
+	$canonical = SweepRouteCore::canonical_address( $deposit_address );
+	return 'chilly_sr_dep_' . hash( 'sha256', '' !== $canonical ? $canonical : strtolower( $deposit_address ) );
+}
+
+/** Insert-ignore one reservation row; ownership is read back raw. */
+function chilly_sweeproute_reserve_row( string $key, int $order_id ): void {
+	global $wpdb;
+	$wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+			$key,
+			(string) $order_id
+		)
+	);
+	chilly_sweeproute_bust_option_cache( $key );
 }
 
 /**
@@ -280,21 +302,44 @@ function chilly_sweeproute_invoice_reservation_key( string $invoice_id ): string
  * claim on a second order) can never complete that second order.
  */
 function chilly_sweeproute_reserve_invoice( string $invoice_id, int $order_id ): bool {
-	if ( '' === $invoice_id || $order_id <= 0 ) {
+	if ( '' === SweepRouteCore::canonical_invoice_id( $invoice_id ) || $order_id <= 0 ) {
 		return false;
 	}
-	global $wpdb;
-	$key      = chilly_sweeproute_invoice_reservation_key( $invoice_id );
-	$inserted = $wpdb->query(
-		$wpdb->prepare(
-			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-			$key,
-			(string) $order_id
-		)
-	);
-	chilly_sweeproute_bust_option_cache( $key );
-	unset( $inserted ); // Insert result is not trusted: read back raw.
+	chilly_sweeproute_reserve_row( chilly_sweeproute_invoice_reservation_key( $invoice_id ), $order_id );
 	return chilly_sweeproute_invoice_reserved_for( $invoice_id, $order_id );
+}
+
+/**
+ * Reserve the deposit address for the same order. The deposit
+ * address is the payment destination: reserving only the invoice
+ * would let a second order bound to a different invoice but the
+ * same deposit address collect the payment and complete on it.
+ */
+function chilly_sweeproute_reserve_deposit( string $deposit_address, int $order_id ): bool {
+	if ( '' === SweepRouteCore::canonical_address( $deposit_address ) || $order_id <= 0 ) {
+		return false;
+	}
+	chilly_sweeproute_reserve_row( chilly_sweeproute_deposit_reservation_key( $deposit_address ), $order_id );
+	return chilly_sweeproute_deposit_reserved_for( $deposit_address, $order_id );
+}
+
+/**
+ * Reserve invoice and deposit together for one order. Both rows
+ * are inserted, then both ownerships are read back raw: a split
+ * race (one order winning the invoice row, another the deposit
+ * row) fails closed for both instead of completing either.
+ */
+function chilly_sweeproute_reserve_invoice_deposit( string $invoice_id, string $deposit_address, int $order_id ): bool {
+	if ( '' === SweepRouteCore::canonical_invoice_id( $invoice_id )
+		|| '' === SweepRouteCore::canonical_address( $deposit_address )
+		|| $order_id <= 0
+	) {
+		return false;
+	}
+	chilly_sweeproute_reserve_row( chilly_sweeproute_invoice_reservation_key( $invoice_id ), $order_id );
+	chilly_sweeproute_reserve_row( chilly_sweeproute_deposit_reservation_key( $deposit_address ), $order_id );
+	return chilly_sweeproute_invoice_reserved_for( $invoice_id, $order_id )
+		&& chilly_sweeproute_deposit_reserved_for( $deposit_address, $order_id );
 }
 
 /**
@@ -304,30 +349,53 @@ function chilly_sweeproute_reserve_invoice( string $invoice_id, int $order_id ):
  * payment_complete, so no stale claim can complete a second order.
  */
 function chilly_sweeproute_invoice_reserved_for( string $invoice_id, int $order_id ): bool {
-	if ( '' === $invoice_id || $order_id <= 0 ) {
+	if ( '' === SweepRouteCore::canonical_invoice_id( $invoice_id ) || $order_id <= 0 ) {
 		return false;
 	}
 	$raw = chilly_sweeproute_claim_raw( chilly_sweeproute_invoice_reservation_key( $invoice_id ) );
 	return null !== $raw && hash_equals( (string) $order_id, $raw );
 }
 
-/** Seconds between remote invoice calls for one order (retry spam). */
-const CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS = 60;
-
-/**
- * Atomically claim one remote invoice attempt for an order.
- * Insert-ignore wins the first attempt; a later attempt wins only
- * by compare-and-swap takeover once the stored attempt is at
- * least CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS old (or corrupted).
- * Returns false while a recent attempt stands, so a retry loop
- * cannot spam the SweepRoute API or pile up order notes: the
- * caller serves the bound order from stored state instead.
- */
-function chilly_sweeproute_acquire_remote_attempt( int $order_id, int $now ): bool {
-	if ( $order_id <= 0 ) {
+/** True only while the raw deposit reservation names this order. */
+function chilly_sweeproute_deposit_reserved_for( string $deposit_address, int $order_id ): bool {
+	if ( '' === SweepRouteCore::canonical_address( $deposit_address ) || $order_id <= 0 ) {
 		return false;
 	}
-	$key = 'chilly_sr_try_' . hash( 'sha256', (string) $order_id );
+	$raw = chilly_sweeproute_claim_raw( chilly_sweeproute_deposit_reservation_key( $deposit_address ) );
+	return null !== $raw && hash_equals( (string) $order_id, $raw );
+}
+
+/** True only while invoice and deposit are both reserved here. */
+function chilly_sweeproute_invoice_deposit_reserved_for( string $invoice_id, string $deposit_address, int $order_id ): bool {
+	return chilly_sweeproute_invoice_reserved_for( $invoice_id, $order_id )
+		&& chilly_sweeproute_deposit_reserved_for( $deposit_address, $order_id );
+}
+
+/** Seconds between remote invoice calls for one order (retry spam). */
+const CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS = 60;
+/** Seconds between stored paid-exact reconciliation attempts. */
+const CHILLY_SWEEPROUTE_RECONCILE_RETRY_SECONDS = 60;
+/**
+ * Clock-skew allowance for attempt timestamps. A stored attempt
+ * up to this far in the future is a skewed peer clock, not a
+ * corrupted marker: it rate-limits like a recent attempt instead
+ * of being taken over, or skewed servers would take each other's
+ * attempts over in turn and spam the remote API. Farther future
+ * than this is corrupted and replaceable, so it cannot block the
+ * order forever.
+ */
+const CHILLY_SWEEPROUTE_ATTEMPT_SKEW_SECONDS = 300;
+
+/**
+ * Atomically claim one bounded attempt under a key. Insert-ignore
+ * wins the first attempt; a later attempt wins only by
+ * compare-and-swap takeover once the stored attempt is at least
+ * $window_seconds old (or corrupted / implausibly far future).
+ * Returns false while a recent or near-future (clock-skewed)
+ * attempt stands, so a retry loop cannot spam the SweepRoute API,
+ * reconciliation or order notes.
+ */
+function chilly_sweeproute_acquire_bounded_attempt( string $key, int $now, int $window_seconds ): bool {
 	if ( chilly_sweeproute_acquire_claim( $key, (string) $now ) ) {
 		return true;
 	}
@@ -335,13 +403,40 @@ function chilly_sweeproute_acquire_remote_attempt( int $order_id, int $now ): bo
 	if ( null === $held ) {
 		return chilly_sweeproute_acquire_claim( $key, (string) $now );
 	}
-	if ( 1 === preg_match( '/^[1-9]\d*$/', $held )
-		&& $now - (int) $held < CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS
-		&& (int) $held <= $now
-	) {
-		return false; // Recent attempt: rate limited.
+	if ( 1 === preg_match( '/^[1-9]\d*$/', $held ) ) {
+		$age = $now - (int) $held;
+		if ( $age >= 0 && $age < $window_seconds ) {
+			return false; // Recent attempt: rate limited.
+		}
+		if ( $age < 0 && -$age <= CHILLY_SWEEPROUTE_ATTEMPT_SKEW_SECONDS ) {
+			return false; // Future within clock skew: rate limited.
+		}
 	}
 	return chilly_sweeproute_takeover_claim( $key, $held, (string) $now );
+}
+
+/** Claim one remote invoice attempt for an order (one per minute). */
+function chilly_sweeproute_acquire_remote_attempt( int $order_id, int $now ): bool {
+	if ( $order_id <= 0 ) {
+		return false;
+	}
+	$key = 'chilly_sr_try_' . hash( 'sha256', (string) $order_id );
+	return chilly_sweeproute_acquire_bounded_attempt( $key, $now, CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS );
+}
+
+/**
+ * Claim one stored paid-exact reconciliation attempt. A bound
+ * order whose stored state already proves exact payment must
+ * consume this bounded claim before reconciling, never fall
+ * through to an unbounded remote call on every retry.
+ */
+function chilly_sweeproute_acquire_reconcile_attempt( int $order_id, string $invoice_id, int $now ): bool {
+	$canonical = SweepRouteCore::canonical_invoice_id( $invoice_id );
+	if ( $order_id <= 0 || '' === $canonical ) {
+		return false;
+	}
+	$key = 'chilly_sr_rec_' . hash( 'sha256', $order_id . '|' . $canonical );
+	return chilly_sweeproute_acquire_bounded_attempt( $key, $now, CHILLY_SWEEPROUTE_RECONCILE_RETRY_SECONDS );
 }
 
 /**
@@ -406,18 +501,58 @@ function chilly_sweeproute_cas_absent_meta(
 }
 
 /**
+ * Canonical HPOS total string: wc_orders.total_amount is
+ * DECIMAL(26,8), whose character form always carries eight
+ * fraction digits. Padding the bound total to that exact form
+ * (zeros only, never rounding) lets the CAS compare byte for
+ * byte instead of CAST AS DECIMAL, which would round a stored
+ * or bound value past eight digits into a match. Null when the
+ * total is malformed or would need rounding.
+ */
+function chilly_sweeproute_hpos_total_string( string $total ): ?string {
+	if ( 1 !== preg_match( '/^\d+(?:\.\d+)?$/', $total ) ) {
+		return null;
+	}
+	$parts    = explode( '.', $total, 2 );
+	$fraction = $parts[1] ?? '';
+	if ( strlen( $fraction ) > 8 ) {
+		if ( '' !== trim( substr( $fraction, 8 ), '0' ) ) {
+			return null;
+		}
+		$fraction = substr( $fraction, 0, 8 );
+	}
+	return $parts[0] . '.' . str_pad( $fraction, 8, '0' );
+}
+
+/**
  * Atomic compare-and-swap status gate: move the order to on-hold in
- * one UPDATE conditioned on the order still being unpaid and
- * payable in the database right now (status pending/on-hold/failed,
- * our payment method, USD, exact total, no date_paid, and any
- * invoice meta given). HPOS (wc_orders + operational data + orders
- * meta) and legacy (posts + postmeta) are both handled. Duplicate
- * meta rows never satisfy the gate: every bound meta key must hold
- * exactly one row with exactly the bound value, and no date_paid
- * row may hold a non-empty value, so a paid or re-bound order
- * cannot hide behind one matching duplicate. A paid, cancelled,
- * refunded, foreign-method or total-changed order matches zero
- * rows and is never forced back to on-hold. Callers must not
+ * one UPDATE conditioned on the order still being unpaid in the
+ * database right now, in one of the caller's allowed statuses,
+ * our payment method, USD, byte-exact total, no date_paid, an
+ * empty transaction_id, and any invoice meta given. HPOS
+ * (wc_orders + operational data + orders meta) and legacy (posts
+ * + postmeta) are both handled, with BINARY comparisons so a
+ * case-insensitive collation can never match a different status,
+ * method, currency or total. Duplicate meta rows never satisfy
+ * the gate: every bound meta key must hold exactly one row with
+ * exactly the bound value, and no date_paid or transaction_id row
+ * may hold a non-empty value, so a paid or re-bound order cannot
+ * hide behind one matching duplicate.
+ *
+ * Allowed statuses are per caller, never a blanket set: only an
+ * explicit customer retry in process_payment may pass 'failed'
+ * (WooCommerce retry of a failed order); webhook and
+ * reconciliation pass payable statuses only, so an external actor
+ * failing the order between guard and CAS can never be
+ * resurrected to on-hold and completed by them. The secure
+ * default is pending/on-hold.
+ *
+ * The UPDATE always writes: date_updated_gmt toggles between now
+ * and now+1s, so it differs from the stored value on every match
+ * and a matching row always counts as updated. There is no
+ * fallback SELECT proof: success is exactly one atomically
+ * transitioned row, never a non-atomic read that a concurrent
+ * change could invalidate before completion. Callers must not
  * overwrite status afterwards with a stale order object; meta is
  * written with save_meta_data() only.
  *
@@ -432,11 +567,13 @@ function chilly_sweeproute_cas_absent_meta(
  * An incomplete or unknown key set fails closed before any SQL.
  *
  * @param array<string,string|null> $bound_meta Every written key.
+ * @param array<int,string> $allowed_statuses Unprefixed statuses.
  */
 function chilly_sweeproute_cas_order_on_hold(
 	int $order_id,
 	string $total,
-	array $bound_meta
+	array $bound_meta,
+	array $allowed_statuses = array( 'pending', 'on-hold' )
 ): bool {
 	global $wpdb;
 	$prefix = $wpdb->prefix;
@@ -450,65 +587,114 @@ function chilly_sweeproute_cas_order_on_hold(
 	if ( count( $bound_meta ) !== count( $bound ) ) {
 		return false; // Unknown key: fail closed.
 	}
+	// Whitelist only: caller values can never reach SQL as text.
+	$status_sql = array();
+	foreach ( $allowed_statuses as $allowed_status ) {
+		if ( ! in_array( $allowed_status, array( 'pending', 'on-hold', 'failed' ), true ) ) {
+			return false;
+		}
+		$status_sql[] = "'wc-" . $allowed_status . "'";
+	}
+	if ( array() === $status_sql ) {
+		return false;
+	}
+	$status_in = implode( ', ', array_unique( $status_sql ) );
 	if ( chilly_sweeproute_hpos_enabled() ) {
+		$hpos_total = chilly_sweeproute_hpos_total_string( $total );
+		if ( null === $hpos_total ) {
+			return false;
+		}
 		$from   = "{$prefix}wc_orders o";
-		$where  = "o.id = %d AND o.type = 'shop_order'"
-			. " AND o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')"
-			. " AND o.payment_method = 'chilly_sweeproute' AND o.currency = 'USD'"
-			. ' AND CAST(o.total_amount AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8))'
+		$where  = "o.id = %d AND BINARY o.type = BINARY 'shop_order'"
+			. " AND BINARY o.status IN ({$status_in})"
+			. " AND BINARY o.payment_method = BINARY 'chilly_sweeproute'"
+			. " AND BINARY o.currency = BINARY 'USD'"
+			. ' AND BINARY CAST(o.total_amount AS CHAR) = BINARY %s'
+			. " AND o.transaction_id IS NOT NULL AND BINARY o.transaction_id = BINARY ''"
 			. " AND NOT EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od"
 			. ' WHERE od.order_id = o.id AND od.date_paid_gmt IS NOT NULL'
 			. " AND od.date_paid_gmt <> '0000-00-00 00:00:00')";
-		$params = array( $order_id, $total );
+		$params = array( $order_id, $hpos_total );
 		foreach ( $bound as $meta_key => $meta_value ) {
 			$where .= null === $meta_value
 				? chilly_sweeproute_cas_absent_meta( "{$prefix}wc_orders_meta", 'order_id', 'o.id', $meta_key )
 				: chilly_sweeproute_cas_exact_meta( "{$prefix}wc_orders_meta", 'order_id', 'o.id', $meta_key, $meta_value, $params );
 		}
 		// Table names come from $wpdb; every value is prepared.
-		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
-		if ( false !== $updated && $updated >= 1 ) {
-			return true;
-		}
-		// Already on-hold in the same second: UPDATE changed nothing.
-		// Succeed only if the row still matches every condition in
-		// the database at this moment.
-		// Table names come from $wpdb; every value is prepared.
-		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$from} WHERE {$where} AND o.status = 'wc-on-hold' LIMIT 1", ...$params ) );
-		return null !== $found;
+		// The toggled timestamp makes every match a real write.
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = CASE WHEN o.date_updated_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END WHERE {$where}", ...$params ) );
+		return false !== $updated && $updated >= 1;
 	}
 	$from   = "{$wpdb->posts} p";
-	$where  = "p.ID = %d AND p.post_type = 'shop_order'"
-		. " AND p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')";
+	$where  = "p.ID = %d AND BINARY p.post_type = BINARY 'shop_order'"
+		. " AND BINARY p.post_status IN ({$status_in})";
 	$params = array( $order_id );
 	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_payment_method', 'chilly_sweeproute', $params );
 	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_order_currency', 'USD', $params );
-	// Exactly one total row, holding exactly the bound total.
-	$params[] = $total;
-	$where   .= " AND 1 = (SELECT COUNT(*) FROM {$wpdb->postmeta} cm"
-		. " WHERE cm.post_id = p.ID AND cm.meta_key = '_order_total')"
-		. " AND 1 = (SELECT COUNT(*) FROM {$wpdb->postmeta} cm"
-		. " WHERE cm.post_id = p.ID AND cm.meta_key = '_order_total'"
-		. ' AND CAST(cm.meta_value AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8)))';
+	// Exactly one total row, holding exactly the bound total,
+	// byte for byte: no DECIMAL cast rounding a different total
+	// into a match.
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_order_total', $total, $params );
 	// No date_paid row may hold a non-empty value: one empty row
 	// must not hide a second, paid, row.
 	$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
 		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
 		. " AND mp.meta_value IS NOT NULL AND BINARY mp.meta_value <> BINARY ''"
 		. " AND BINARY mp.meta_value <> BINARY '0')";
+	// Empty transaction_id bound too: any non-empty row (a foreign
+	// payment already recorded) fails the gate, however unpaid
+	// the status still looks.
+	$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_transaction_id'"
+		. " AND mp.meta_value IS NOT NULL AND BINARY mp.meta_value <> BINARY '')";
 	foreach ( $bound as $meta_key => $meta_value ) {
 		$where .= null === $meta_value
 			? chilly_sweeproute_cas_absent_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key )
 			: chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key, $meta_value, $params );
 	}
 	// Table names come from $wpdb; every value is prepared.
-	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = UTC_TIMESTAMP(), p.post_modified_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
-	if ( false !== $updated && $updated >= 1 ) {
-		return true;
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = CASE WHEN p.post_modified_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END, p.post_modified_gmt = CASE WHEN p.post_modified_gmt = UTC_TIMESTAMP() THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 SECOND) ELSE UTC_TIMESTAMP() END WHERE {$where}", ...$params ) );
+	return false !== $updated && $updated >= 1;
+}
+
+/**
+ * Begin the atomic completion transition: a transaction holding
+ * a row lock (SELECT ... FOR UPDATE) on the order row, held
+ * through payment_complete and its database-fresh verification,
+ * so an external status/total/method/transaction change cannot
+ * land between the final CAS and completion. The caller must
+ * commit or roll back exactly once. Same-connection writes by
+ * payment_complete proceed under the lock; other connections
+ * block on the row until commit/rollback.
+ */
+function chilly_sweeproute_begin_completion_lock( int $order_id ): bool {
+	global $wpdb;
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return false;
 	}
-	// Table names come from $wpdb; every value is prepared.
-	$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$from} WHERE {$where} AND p.post_status = 'wc-on-hold' LIMIT 1", ...$params ) );
-	return null !== $found;
+	$prefix = $wpdb->prefix;
+	if ( chilly_sweeproute_hpos_enabled() ) {
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$prefix}wc_orders o WHERE o.id = %d FOR UPDATE", $order_id ) );
+	} else {
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p WHERE p.ID = %d FOR UPDATE", $order_id ) );
+	}
+	if ( null === $found ) {
+		$wpdb->query( 'ROLLBACK' );
+		return false;
+	}
+	return true;
+}
+
+/** Commit the completion transition; false when commit failed. */
+function chilly_sweeproute_commit_completion_lock(): bool {
+	global $wpdb;
+	return false !== $wpdb->query( 'COMMIT' );
+}
+
+/** Roll back the completion transition (nothing landed). */
+function chilly_sweeproute_rollback_completion_lock(): void {
+	global $wpdb;
+	$wpdb->query( 'ROLLBACK' );
 }
 
 /** @return array<int,string> Exact endpoint host allowlist. */

@@ -55,6 +55,10 @@ final class SweepRouteCore {
 	public const MIN_CONFIRMATIONS = 1;
 	/** A webhook claim older than this may be taken over (holder died). */
 	public const CLAIM_TTL_SECONDS = 300;
+	/** Webhook payload cap: the signed event is a few hundred bytes. */
+	public const MAX_WEBHOOK_BODY_BYTES = 16384;
+	/** Invoice response cap: fee terms included, still tiny. */
+	public const MAX_INVOICE_RESPONSE_BYTES = 65536;
 
 	/** Decimal string to integer smallest units (string, no float). */
 	public static function to_smallest_units( string $amount, int $decimals = self::USDC_DECIMALS ): ?string {
@@ -77,6 +81,32 @@ final class SweepRouteCore {
 	public static function is_address( string $value ): bool {
 		return 1 === preg_match( '/^0x[0-9a-fA-F]{40}$/', $value )
 			&& '0x0000000000000000000000000000000000000000' !== strtolower( $value );
+	}
+
+	/**
+	 * Canonical invoice id: lowercase 0x + 64 hex, or '' when the
+	 * value is not an invoice id at all. Invoice ids are hex, so
+	 * case carries no meaning: every hash, reservation key, claim
+	 * key, note key and comparison must use this form, or the same
+	 * invoice in uppercase would reserve, claim and bind as a
+	 * different invoice on a second order.
+	 */
+	public static function canonical_invoice_id( string $value ): string {
+		return 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', $value )
+			? strtolower( $value )
+			: '';
+	}
+
+	/** True only when both values are the same invoice id, any case. */
+	public static function invoice_id_equals( string $a, string $b ): bool {
+		$canonical_a = self::canonical_invoice_id( $a );
+		$canonical_b = self::canonical_invoice_id( $b );
+		return '' !== $canonical_a && hash_equals( $canonical_a, $canonical_b );
+	}
+
+	/** Canonical deposit/recipient address: lowercase, '' if invalid. */
+	public static function canonical_address( string $value ): string {
+		return self::is_address( $value ) ? strtolower( $value ) : '';
 	}
 
 	/**
@@ -202,8 +232,8 @@ final class SweepRouteCore {
 			|| self::USDC_DECIMALS !== ( $body['expectedDecimals'] ?? null )
 			|| $amount_units !== (string) ( $body['expectedAmount'] ?? '' )
 			|| $amount_units !== (string) ( $body['minGrossAmount'] ?? '' )
-			|| 1 !== preg_match( '/^0x[0-9a-fA-F]{64}$/', $id )
-			|| $id !== (string) ( $body['salt'] ?? '' )
+			|| '' === self::canonical_invoice_id( $id )
+			|| ! self::invoice_id_equals( $id, (string) ( $body['salt'] ?? '' ) )
 			|| ! self::is_address( $deposit )
 			|| ! in_array( (string) ( $body['status'] ?? '' ), array( 'pending', 'confirming', 'confirmed', 'swept' ), true )
 			|| 'none' !== ( $body['custody'] ?? null )
@@ -513,10 +543,21 @@ final class SweepRouteCore {
 		if ( self::CHAIN_ID !== ( $data['chainId'] ?? null ) ) {
 			return 'wrong_chain';
 		}
-		if ( ! is_string( $data['invoiceId'] ?? null ) || ! hash_equals( $invoice_id, $data['invoiceId'] ) ) {
+		if ( ! is_string( $data['invoiceId'] ?? null )
+			|| ! self::invoice_id_equals( $invoice_id, $data['invoiceId'] )
+		) {
 			return 'unknown_invoice';
 		}
-		if ( self::EVENT_CONFIRMED . ':' . $invoice_id !== ( $data['eventId'] ?? null ) ) {
+		// Event id suffix is the invoice id in any hex case; the
+		// claim key is always hashed from the canonical form.
+		$event_id = $data['eventId'] ?? null;
+		if ( ! is_string( $event_id )
+			|| ! str_starts_with( $event_id, self::EVENT_CONFIRMED . ':' )
+			|| ! self::invoice_id_equals(
+				$invoice_id,
+				substr( $event_id, strlen( self::EVENT_CONFIRMED ) + 1 )
+			)
+		) {
 			return 'bad_event_id';
 		}
 		$received = $data['receivedAmount'] ?? null;
@@ -546,6 +587,7 @@ final class SweepRouteCore {
 		string $status,
 		bool $is_paid,
 		bool $has_date_paid,
+		string $transaction_id,
 		string $chain_meta,
 		?string $current_units,
 		string $expected_units
@@ -558,6 +600,9 @@ final class SweepRouteCore {
 		}
 		if ( $is_paid || $has_date_paid || ! in_array( $status, self::PAYABLE_STATUSES, true ) ) {
 			return 'order_not_payable';
+		}
+		if ( '' !== $transaction_id ) {
+			return 'transaction_id_present';
 		}
 		if ( (string) self::CHAIN_ID !== $chain_meta ) {
 			return 'wrong_chain_meta';
@@ -620,7 +665,7 @@ final class SweepRouteCore {
 		string $new_deposit,
 		string $new_recipient
 	): string {
-		if ( '' !== $existing_invoice_id && ! hash_equals( $existing_invoice_id, $new_invoice_id ) ) {
+		if ( '' !== $existing_invoice_id && ! self::invoice_id_equals( $existing_invoice_id, $new_invoice_id ) ) {
 			return 'invoice_binding_mismatch';
 		}
 		if ( '' !== $existing_expected_units && ! hash_equals( $existing_expected_units, $new_expected_units ) ) {
@@ -690,7 +735,7 @@ final class SweepRouteCore {
 			// exact invoice a concurrent identical attempt stored.
 			$fresh_empty = '' === $fresh_invoice_id && '' === $fresh_expected_units
 				&& '' === $fresh_deposit && '' === $fresh_recipient;
-			$fresh_is_new = hash_equals( $new_invoice_id, $fresh_invoice_id )
+			$fresh_is_new = self::invoice_id_equals( $new_invoice_id, $fresh_invoice_id )
 				&& hash_equals( $new_expected_units, $fresh_expected_units )
 				&& 0 === strcasecmp( $new_deposit, $fresh_deposit )
 				&& 0 === strcasecmp( $new_recipient, $fresh_recipient );
@@ -699,7 +744,7 @@ final class SweepRouteCore {
 		// Retry: fresh meta must be byte-identical to pre-remote meta
 		// (deposit/recipient case-insensitive, as addresses are), and
 		// that stored invoice must still be the returned invoice.
-		if ( ! hash_equals( $pre_invoice_id, $fresh_invoice_id )
+		if ( ! self::invoice_id_equals( $pre_invoice_id, $fresh_invoice_id )
 			|| ! hash_equals( $pre_expected_units, $fresh_expected_units )
 			|| 0 !== strcasecmp( $pre_deposit, $fresh_deposit )
 			|| 0 !== strcasecmp( $pre_recipient, $fresh_recipient )

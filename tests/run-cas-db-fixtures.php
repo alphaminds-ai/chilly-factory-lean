@@ -146,6 +146,9 @@ class CasFixtureWpdb {
 		$sql = (string) preg_replace( '/\bo\./', 'wp_wc_orders.', $sql );
 		$sql = (string) preg_replace( '/\bp\./', 'wp_posts.', $sql );
 		$sql = str_replace( 'UTC_TIMESTAMP()', 'CURRENT_TIMESTAMP', $sql );
+		$sql = str_replace( 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 1 SECOND)', "datetime(CURRENT_TIMESTAMP, '+1 second')", $sql );
+		$sql = str_replace( ' FOR UPDATE', '', $sql );
+		$sql = str_replace( 'START TRANSACTION', 'BEGIN', $sql );
 		$sql = str_replace(
 			array(
 				'SET wp_wc_orders.status',
@@ -233,7 +236,7 @@ $reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {
 		$wpdb->raw( "DROP TABLE IF EXISTS {$table}" );
 	}
 	$wpdb->raw( 'CREATE TABLE wp_options (option_name VARCHAR(191) UNIQUE, option_value TEXT, autoload VARCHAR(20))' );
-	$wpdb->raw( 'CREATE TABLE wp_wc_orders (id INT, type VARCHAR(50), status VARCHAR(50), payment_method VARCHAR(100), currency VARCHAR(10), total_amount VARCHAR(50), date_updated_gmt VARCHAR(50))' );
+	$wpdb->raw( 'CREATE TABLE wp_wc_orders (id INT, type VARCHAR(50), status VARCHAR(50), payment_method VARCHAR(100), currency VARCHAR(10), total_amount VARCHAR(50), transaction_id VARCHAR(255), date_updated_gmt VARCHAR(50))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_order_operational_data (order_id INT, date_paid_gmt VARCHAR(50))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_orders_meta (order_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
 	$wpdb->raw( 'CREATE TABLE wp_posts (ID INT, post_type VARCHAR(50), post_status VARCHAR(50), post_modified VARCHAR(50), post_modified_gmt VARCHAR(50))' );
@@ -243,8 +246,8 @@ $reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {
 		. ( $hpos ? 'yes' : 'no' ) . "', 'no')"
 	);
 	$wpdb->raw(
-		"INSERT INTO wp_wc_orders (id, type, status, payment_method, currency, total_amount, date_updated_gmt) "
-		. "VALUES (42, 'shop_order', '{$status}', 'chilly_sweeproute', 'USD', '10.00', '2026-01-01 00:00:00')"
+		"INSERT INTO wp_wc_orders (id, type, status, payment_method, currency, total_amount, transaction_id, date_updated_gmt) "
+		. "VALUES (42, 'shop_order', '{$status}', 'chilly_sweeproute', 'USD', '10.00000000', '', '2026-01-01 00:00:00')"
 	);
 	$wpdb->raw(
 		"INSERT INTO wp_posts (ID, post_type, post_status, post_modified, post_modified_gmt) "
@@ -470,6 +473,104 @@ chilly_sweeproute_add_order_note_once( $note_order, 'awaiting|inv1', 'Awaiting p
 $check( 'awaiting note once', 1 === $note_order->note_count );
 chilly_sweeproute_add_order_note_once( $note_order, 'awaiting|inv2', 'Awaiting payment.' );
 $check( 'awaiting note new invoice again', 2 === $note_order->note_count );
+
+
+// Repair: per-caller CAS statuses. Failed is terminal for
+// webhook (pending/on-hold) and reconcile (on-hold only); only
+// the customer-retry set may move failed back to on-hold.
+$reset( true, 'wc-failed' );
+$seed_bound( true );
+$check( 'cas hpos failed webhook set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'pending', 'on-hold' ) ) );
+$check( 'cas hpos failed default set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+$check( 'cas hpos failed reconcile set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'on-hold' ) ) );
+$check( 'cas hpos failed customer retry set ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'pending', 'on-hold', 'failed' ) ) );
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$check( 'cas hpos pending reconcile set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'on-hold' ) ) );
+$check( 'cas unknown status refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'completed' ) ) );
+$check( 'cas empty status set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array() ) );
+$reset( false, 'wc-failed' );
+$seed_legacy_core();
+$seed_bound( false );
+$check( 'cas legacy failed webhook set refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'pending', 'on-hold' ) ) );
+$check( 'cas legacy failed customer retry set ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'pending', 'on-hold', 'failed' ) ) );
+
+// Repair: empty transaction_id bound in CAS, both stores.
+$reset( true, 'wc-on-hold' );
+$seed_bound( true );
+$wpdb->raw( "UPDATE wp_wc_orders SET transaction_id = 'foreign-txn' WHERE id = 42" );
+$check( 'cas hpos transaction present refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'on-hold' ) ) );
+$reset( false, 'wc-on-hold' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_transaction_id', '' ), array( '_transaction_id', 'foreign-txn' ) ) );
+$check( 'cas legacy transaction present refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'on-hold' ) ) );
+$reset( false, 'wc-on-hold' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_transaction_id', '' ) ) );
+$check( 'cas legacy transaction empty ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values, array( 'on-hold' ) ) );
+
+// Repair: byte-exact total, BINARY status/method/currency.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$check( 'cas hpos total rounding refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.000000001', $bound_values ) );
+$check( 'cas hpos total different refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.01', $bound_values ) );
+$wpdb->raw( "UPDATE wp_wc_orders SET currency = 'usd' WHERE id = 42" );
+$check( 'cas hpos currency case refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$wpdb->raw( "UPDATE wp_wc_orders SET payment_method = 'CHILLY_SWEEPROUTE' WHERE id = 42" );
+$check( 'cas hpos method case refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+$reset( true, 'WC-PENDING' );
+$seed_bound( true );
+$check( 'cas hpos status case refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+$reset( false, 'wc-pending' );
+$seed_meta( false, array( array( '_payment_method', 'chilly_sweeproute' ), array( '_order_currency', 'USD' ), array( '_order_total', '10.000' ) ) );
+$seed_bound( false );
+$check( 'cas legacy total byte exact refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Repair: canonical reservation keys, deposit reservation.
+$reset( true, 'wc-pending' );
+$upper_invoice = '0x' . str_repeat( 'A', 64 );
+$check( 'reservation uppercase first wins', chilly_sweeproute_reserve_invoice( $upper_invoice, 42 ) );
+$check( 'reservation lowercase same order ok', chilly_sweeproute_reserve_invoice( $invoice, 42 ) );
+$check( 'reservation lowercase second order refused', ! chilly_sweeproute_reserve_invoice( $invoice, 43 ) );
+$check( 'reservation key canonical same', chilly_sweeproute_invoice_reservation_key( $upper_invoice ) === chilly_sweeproute_invoice_reservation_key( $invoice ) );
+$deposit_addr = $bound_values['_chilly_sweeproute_deposit_address'];
+$upper_deposit = '0x' . strtoupper( substr( $deposit_addr, 2 ) );
+$check( 'deposit reservation first wins', chilly_sweeproute_reserve_deposit( $upper_deposit, 42 ) );
+$check( 'deposit reservation lowercase same order ok', chilly_sweeproute_reserve_deposit( strtolower( $deposit_addr ), 42 ) );
+$check( 'deposit reservation second order refused', ! chilly_sweeproute_reserve_deposit( $deposit_addr, 43 ) );
+$check( 'deposit reserved owner verified', chilly_sweeproute_deposit_reserved_for( $upper_deposit, 42 ) );
+$check( 'invoice deposit combined second refused', ! chilly_sweeproute_reserve_invoice_deposit( '0x' . str_repeat( 'd', 64 ), $deposit_addr, 43 ) );
+$check( 'invoice deposit combined owner ok', chilly_sweeproute_reserve_invoice_deposit( $upper_invoice, $upper_deposit, 42 ) );
+
+// Repair: future attempt timestamp within clock skew rate-limits,
+// far future is corrupted and replaceable; reconcile attempt is
+// bounded and canonical.
+$reset( true, 'wc-pending' );
+$wpdb->raw(
+	"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ("
+	. $pdo->quote( 'chilly_sr_try_' . hash( 'sha256', '42' ) ) . ", '1800000120', 'no')"
+);
+$check( 'remote attempt future skew refused', ! chilly_sweeproute_acquire_remote_attempt( 42, 1800000000 ) );
+$wpdb->raw(
+	"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ("
+	. $pdo->quote( 'chilly_sr_try_' . hash( 'sha256', '43' ) ) . ", '1800010000', 'no')"
+);
+$check( 'remote attempt far future replaced', chilly_sweeproute_acquire_remote_attempt( 43, 1800000000 ) );
+$check( 'reconcile attempt first ok', chilly_sweeproute_acquire_reconcile_attempt( 42, $invoice, 1800000000 ) );
+$check( 'reconcile attempt inside window refused', ! chilly_sweeproute_acquire_reconcile_attempt( 42, $upper_invoice, 1800000010 ) );
+$check( 'reconcile attempt after window ok', chilly_sweeproute_acquire_reconcile_attempt( 42, $invoice, 1800000061 ) );
+
+// Repair: completion lock transaction begin/commit/rollback.
+$reset( true, 'wc-on-hold' );
+$check( 'completion lock begin ok', chilly_sweeproute_begin_completion_lock( 42 ) );
+$check( 'completion lock commit ok', chilly_sweeproute_commit_completion_lock() );
+$check( 'completion lock begin again ok', chilly_sweeproute_begin_completion_lock( 42 ) );
+chilly_sweeproute_rollback_completion_lock();
+$check( 'completion lock missing order refused', ! chilly_sweeproute_begin_completion_lock( 999 ) );
 
 echo 0 === $fail ? 'CAS DB FIXTURES PASS' . PHP_EOL : "CAS DB FIXTURES FAIL {$fail}" . PHP_EOL;
 exit( 0 === $fail ? 0 : 1 );
