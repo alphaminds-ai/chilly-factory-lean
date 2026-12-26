@@ -37,6 +37,7 @@ class WC_Order {
 	public function add_order_note( string $note ): int { return 0; }
 	public function payment_complete( string $transaction_id = '' ): bool { return false; }
 	public function is_paid(): bool { return false; }
+	public function get_date_paid(): ?WC_DateTime { return null; }
 	public function needs_payment(): bool { return false; }
 	public function get_status(): string { return ''; }
 	public function get_payment_method(): string { return ''; }
@@ -66,6 +67,7 @@ class WC_Payment_Gateway {
 	public function get_option( string $key, mixed $default = null ): mixed { return $default; }
 	public function get_return_url( ?WC_Order $order = null ): string { return ''; }
 }
+class WC_DateTime {}
 class WC_Cart { public function empty_cart(): void {} }
 class WC_Session {}
 function WC(): ?WooCommerce { return null; }

@@ -103,9 +103,9 @@ $short_sig = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, 'sho
 $check( 'signature short secret refused', ! SweepRouteCore::verify_signature( $short_sig, $raw, 'short', $now ) );
 
 // Security repair HIGH: webhook binds to current order state.
-// Args: method, currency, status, is_paid, chain meta, current units, expected units.
-$guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?string $cur, string $exp ): string =>
-	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $chain, $cur, $exp );
+// Args: method, currency, status, is_paid, has_date_paid, chain meta, current units, expected units.
+$guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?string $cur, string $exp, bool $dp = false ): string =>
+	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $dp, $chain, $cur, $exp );
 $check( 'webhook guard payable ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard pending ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'pending', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard failed ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'failed', false, '84532', '10000000', '10000000' ) );
@@ -123,9 +123,9 @@ $check( 'webhook guard total unparseable refused', 'order_total_mismatch' === $g
 $check( 'webhook guard expected malformed refused', 'order_total_mismatch' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '' ) );
 
 // Security repair MEDIUM: process_payment order-state guard.
-// Args: needs_payment, is_paid, status, method, existing invoice id.
-$pguard = static fn ( bool $needs, bool $paid, string $s, string $m, string $inv ): string =>
-	SweepRouteCore::process_payment_verdict( $needs, $paid, $s, $m, $inv );
+// Args: needs_payment, is_paid, status, method, existing invoice id, has_date_paid.
+$pguard = static fn ( bool $needs, bool $paid, string $s, string $m, string $inv, bool $dp = false ): string =>
+	SweepRouteCore::process_payment_verdict( $needs, $paid, $dp, $s, $m, $inv );
 $check( 'process guard needs payment ok', 'ok' === $pguard( true, false, 'pending', 'chilly_sweeproute', '' ) );
 $check( 'process guard failed retry ok', 'ok' === $pguard( true, false, 'failed', 'chilly_sweeproute', $salt ) );
 $check( 'process guard on-hold own invoice ok', 'ok' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', $salt ) );
@@ -133,8 +133,42 @@ $check( 'process guard processing refused', 'already_paid' === $pguard( false, t
 $check( 'process guard completed refused', 'already_paid' === $pguard( false, true, 'completed', 'chilly_sweeproute', $salt ) );
 $check( 'process guard cancelled refused', 'order_not_payable' === $pguard( false, false, 'cancelled', 'chilly_sweeproute', '' ) );
 $check( 'process guard paid refused', 'already_paid' === $pguard( true, true, 'pending', 'chilly_sweeproute', '' ) );
-$check( 'process guard on-hold foreign refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'cod', '' ) );
+$check( 'process guard on-hold foreign refused', 'wrong_payment_method' === $pguard( false, false, 'on-hold', 'cod', '' ) );
 $check( 'process guard on-hold no invoice refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', '' ) );
 $check( 'process guard on-hold malformed invoice refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', 'not-an-invoice' ) );
+
+
+// Repair: date_paid blocks both guards even when is_paid is false.
+$check( 'webhook guard date paid refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000', true ) );
+$check( 'process guard date paid refused', 'already_paid' === $pguard( true, false, 'pending', 'chilly_sweeproute', '', true ) );
+$check( 'process guard needs payment foreign refused', 'wrong_payment_method' === $pguard( true, false, 'pending', 'cod', '' ) );
+$check( 'process guard cancelled after invoice refused', 'order_not_payable' === $pguard( false, false, 'cancelled', 'chilly_sweeproute', $salt ) );
+
+// Repair: retry binding to the stored invoice.
+$deposit_addr = '0x327B543CfecbBB9D9735f802AC8F9E4318033936';
+$bind = static fn ( string $ei, string $ee, string $ed, string $er, string $ni, string $ne, string $nd, string $nr ): string =>
+	SweepRouteCore::retry_binding_verdict( $ei, $ee, $ed, $er, $ni, $ne, $nd, $nr );
+$check( 'retry binding first attempt ok', 'ok' === $bind( '', '', '', '', $salt, '10000000', $deposit_addr, $recipient ) );
+$check( 'retry binding same invoice ok', 'ok' === $bind( $salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', strtolower( $deposit_addr ), strtolower( $recipient ) ) );
+$check( 'retry binding invoice changed refused', 'invoice_binding_mismatch' === $bind( $salt, '10000000', $deposit_addr, $recipient, '0x' . str_repeat( 'b', 64 ), '10000000', $deposit_addr, $recipient ) );
+$check( 'retry binding expected changed refused', 'invoice_binding_mismatch' === $bind( $salt, '10000000', $deposit_addr, $recipient, $salt, '12000000', $deposit_addr, $recipient ) );
+$check( 'retry binding deposit changed refused', 'invoice_binding_mismatch' === $bind( $salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $recipient, $recipient ) );
+$check( 'retry binding recipient changed refused', 'invoice_binding_mismatch' === $bind( $salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $operator ) );
+
+// Repair: webhook claim timestamp, unique attempt, stale takeover.
+$attempt_a = str_repeat( 'a', 32 );
+$attempt_b = str_repeat( 'b', 32 );
+$claim_a   = SweepRouteCore::claim_value( 42, $now, $attempt_a );
+$claim_b   = SweepRouteCore::claim_value( 42, $now, $attempt_b );
+$check( 'claim value unique per attempt', $claim_a !== $claim_b );
+$check( 'claim fresh not stale', ! SweepRouteCore::claim_is_stale( $claim_a, $now + 10 ) );
+$check( 'claim stale at ttl', SweepRouteCore::claim_is_stale( $claim_a, $now + SweepRouteCore::CLAIM_TTL_SECONDS ) );
+$check( 'claim legacy value stale', SweepRouteCore::claim_is_stale( '42', $now ) );
+$check( 'claim malformed stale', SweepRouteCore::claim_is_stale( '42|soon|nope', $now ) );
+$check( 'claim far future stale', SweepRouteCore::claim_is_stale( $claim_a, $now - SweepRouteCore::CLAIM_TTL_SECONDS ) );
+
+// Repair: deposit instructions reachable on order-received page:
+// on-hold is a payable/instruction status, never order-pay only.
+$check( 'instructions status on-hold reachable', in_array( 'on-hold', SweepRouteCore::PAYABLE_STATUSES, true ) );
 
 exit( $fail > 0 ? 1 : 0 );

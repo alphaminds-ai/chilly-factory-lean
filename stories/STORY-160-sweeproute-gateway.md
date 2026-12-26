@@ -34,14 +34,28 @@ under/over payment fails closed for manual review.
 - Invoice response is verified field by field (chain, order
   binding, recipient, operator, token, decimals, exact amount,
   salt shape, deposit address, status) before anything is
-  stored. Customer is sent to the order-pay page showing the
-  deposit address, exact USDC amount and Base Sepolia network;
-  the order stays on-hold, never looks paid before payment.
+  stored. Customer is sent to the order-received (thank-you)
+  page, where the thankyou hook shows the deposit address, exact
+  USDC amount and Base Sepolia network for the unpaid on-hold
+  order (the WooCommerce offline-gateway pattern; order-pay only
+  serves pending/failed orders, so it cannot show instructions
+  for an on-hold order). The order stays on-hold, never looks
+  paid before payment. After the remote invoice call the order
+  is reloaded and every guard (state, date_paid, method,
+  currency, total, stored-invoice binding, gateway enabled) is
+  re-run before any meta/status write, so a webhook completion
+  or cancellation during the call is never overwritten.
 - Signed webhook verifies signature + 300s timestamp window,
   event, chain, invoice binding, event id and exact received
   amount before payment_complete, exactly once: an atomic
-  add_option claim per event id makes concurrent duplicates
-  return duplicate without double-completing. Invalid
+  add_option claim per event id, carrying a timestamp and a
+  unique per-attempt random part, makes concurrent duplicates
+  return duplicate without double-completing. A claim whose
+  holder died is taken over by compare-and-swap once stale
+  (300 seconds, legacy values included) with the full guard
+  re-run; a completion exception or failure releases the claim
+  when a fresh load shows the order unpaid; terminal order
+  states reject with 400 even behind a held claim. Invalid
   signature, wrong chain, unknown invoice, underpaid and
   overpaid all fail closed and never complete the order.
 - Provisioning is not triggered; dry-run stays on. Exact split

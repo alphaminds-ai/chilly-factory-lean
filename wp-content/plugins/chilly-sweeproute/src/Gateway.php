@@ -87,12 +87,21 @@ class Gateway extends \WC_Payment_Gateway {
 
 	/**
 	 * Create one SweepRoute invoice, hold the order, send the customer
-	 * to the order-pay page with deposit instructions. Never paid here.
+	 * to the order-received (thank-you) page, where the thankyou hook
+	 * shows the deposit instructions for the unpaid on-hold order.
+	 * This is the WooCommerce offline-gateway pattern (like bank
+	 * transfer): the order-pay page only serves orders that still
+	 * need payment (pending/failed), so an on-hold order sent there
+	 * would show "cannot pay" and never reach the instructions.
+	 * Never paid here; only the signed webhook completes the order.
 	 *
 	 * @param int $order_id WooCommerce order id.
 	 * @return array<string,string>
 	 */
 	public function process_payment( $order_id ): array {
+		if ( 'yes' !== $this->enabled ) {
+			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
+		}
 		$order = wc_get_order( (int) $order_id );
 		if ( ! $order instanceof \WC_Order ) {
 			return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
@@ -104,6 +113,7 @@ class Gateway extends \WC_Payment_Gateway {
 		$state = SweepRouteCore::process_payment_verdict(
 			$order->needs_payment(),
 			$order->is_paid(),
+			null !== $order->get_date_paid(),
 			$order->get_status(),
 			$order->get_payment_method(),
 			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' )
@@ -121,6 +131,22 @@ class Gateway extends \WC_Payment_Gateway {
 		$endpoint  = trim( (string) $this->get_option( 'endpoint_url', '' ) );
 		$recipient = trim( (string) $this->get_option( 'recipient', '' ) );
 		$operator  = trim( (string) $this->get_option( 'operator_collector', '' ) );
+		// Retry binding, before any remote call: a stored expected
+		// amount or recipient that no longer matches this order or
+		// the configured recipient fails closed, never rebinds.
+		$binding = SweepRouteCore::retry_binding_verdict(
+			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' ),
+			(string) $order->get_meta( '_chilly_sweeproute_expected_units' ),
+			(string) $order->get_meta( '_chilly_sweeproute_deposit_address' ),
+			(string) $order->get_meta( '_chilly_sweeproute_recipient' ),
+			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' ),
+			$amount_units,
+			(string) $order->get_meta( '_chilly_sweeproute_deposit_address' ),
+			$recipient
+		);
+		if ( 'ok' !== $binding ) {
+			return $this->fail( __( 'This order is already bound to a different SweepRoute invoice. No payment was taken.', 'chilly-sweeproute' ) );
+		}
 		$bearer_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
 		$hook_value    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
 		if ( '' === $bearer_value || ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
@@ -162,24 +188,66 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( null === $deposit ) {
 			return $this->fail( __( 'SweepRoute invoice did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
 		}
-		$order->update_meta_data( '_chilly_sweeproute_invoice_id', (string) $body['id'] );
-		$order->update_meta_data( '_chilly_sweeproute_deposit_address', $deposit );
-		$order->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
-		$order->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
-		$order->update_status( 'on-hold', __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
-		$order->save();
+		// Race guard: the remote call above can take seconds, during
+		// which the signed webhook may complete the order or the
+		// order may be cancelled. Reload and re-run every guard on
+		// the fresh order before any meta or status write, so a paid
+		// or cancelled order is never forced back to on-hold.
+		if ( 'yes' !== $this->enabled ) {
+			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
+		}
+		$fresh = wc_get_order( $order->get_id() );
+		if ( ! $fresh instanceof \WC_Order ) {
+			return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
+		}
+		$fresh_state = SweepRouteCore::process_payment_verdict(
+			$fresh->needs_payment(),
+			$fresh->is_paid(),
+			null !== $fresh->get_date_paid(),
+			$fresh->get_status(),
+			$fresh->get_payment_method(),
+			(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' )
+		);
+		$fresh_units = SweepRouteCore::to_smallest_units( $fresh->get_total() );
+		$fresh_binding = SweepRouteCore::retry_binding_verdict(
+			(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' ),
+			(string) $fresh->get_meta( '_chilly_sweeproute_expected_units' ),
+			(string) $fresh->get_meta( '_chilly_sweeproute_deposit_address' ),
+			(string) $fresh->get_meta( '_chilly_sweeproute_recipient' ),
+			(string) $body['id'],
+			$amount_units,
+			$deposit,
+			$recipient
+		);
+		if ( 'ok' !== $fresh_state
+			|| SweepRouteCore::GATEWAY_ID !== $fresh->get_payment_method()
+			|| 'USD' !== $fresh->get_currency()
+			|| null === $fresh_units
+			|| ! hash_equals( $amount_units, $fresh_units )
+			|| 'ok' !== $fresh_binding
+		) {
+			return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
+		}
+		$fresh->update_meta_data( '_chilly_sweeproute_invoice_id', (string) $body['id'] );
+		$fresh->update_meta_data( '_chilly_sweeproute_deposit_address', $deposit );
+		$fresh->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
+		$fresh->update_meta_data( '_chilly_sweeproute_recipient', $recipient );
+		$fresh->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
+		$fresh->update_status( 'on-hold', __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
+		$fresh->save();
 		$woo = WC();
 		if ( null !== $woo && null !== $woo->cart ) {
 			$woo->cart->empty_cart();
 		}
 		return array(
 			'result'   => 'success',
-			'redirect' => $order->get_checkout_payment_url( true ),
+			'redirect' => $this->get_return_url( $fresh ),
 		);
 	}
 
 	/**
-	 * Deposit instructions on the order-pay / thank-you page. Shown
+	 * Deposit instructions on the order-received (thank-you) page,
+	 * which process_payment redirects to. Shown
 	 * only while unpaid; the order is not complete until the signed
 	 * webhook confirms exact payment.
 	 *
@@ -188,6 +256,7 @@ class Gateway extends \WC_Payment_Gateway {
 	public function payment_instructions( $order_id ): void {
 		$order = wc_get_order( (int) $order_id );
 		if ( ! $order instanceof \WC_Order || $order->is_paid()
+			|| null !== $order->get_date_paid()
 			|| SweepRouteCore::GATEWAY_ID !== $order->get_payment_method()
 			|| ! in_array( $order->get_status(), SweepRouteCore::PAYABLE_STATUSES, true )
 		) {

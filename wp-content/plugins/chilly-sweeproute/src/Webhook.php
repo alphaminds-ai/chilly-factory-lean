@@ -55,62 +55,165 @@ final class Webhook {
 			self::note_rejection_once( $order, $verdict );
 			return self::reject( $verdict, 400 );
 		}
-		// Already claimed? A paid order is a true duplicate (stop
-		// retries); an unpaid one means the claim holder is still
-		// working or failed after claiming, so ask for a retry
-		// instead of telling the sender to give up.
 		$claim = 'chilly_sr_evt_' . hash( 'sha256', (string) $data['eventId'] );
-		if ( false !== get_option( $claim, false ) ) {
-			return $order->is_paid()
-				? new \WP_REST_Response(
+		$held       = get_option( $claim, false );
+		$held_value = is_string( $held ) ? $held : '';
+		// A paid order with a claim is a true duplicate: stop retries.
+		if ( false !== $held && ( $order->is_paid() || null !== $order->get_date_paid() ) ) {
+			return new \WP_REST_Response(
+				array(
+					'status' => 'duplicate',
+					'error'  => 'duplicate_event',
+				),
+				200
+			);
+		}
+		// Bind to the order's current state BEFORE claiming: our
+		// method, USD, payable status, unpaid (no date_paid), chain
+		// meta, and the current total still equals the invoiced
+		// amount. This runs even when a claim exists, so a terminal
+		// state (cancelled, refunded, foreign method) is a reachable
+		// 400 rejection, never a permanent 503 behind a dead claim.
+		$guard = self::order_guard( $order, $expected );
+		if ( 'ok' !== $guard ) {
+			if ( false !== $held && SweepRouteCore::claim_is_stale( $held_value, time() ) ) {
+				self::release_claim( $claim, $held_value );
+			}
+			self::note_rejection_once( $order, $guard );
+			return self::reject( $guard, 400 );
+		}
+		// Atomic exactly-once claim: option_name is unique in the DB,
+		// so concurrent duplicate deliveries cannot both win. The
+		// value carries a timestamp and a unique per-attempt random
+		// part, so only the holder can release it and a claim whose
+		// holder died can be taken over once it is stale.
+		$attempt     = bin2hex( random_bytes( 16 ) );
+		$claim_value = SweepRouteCore::claim_value( $order->get_id(), time(), $attempt );
+		if ( false === $held ) {
+			if ( ! add_option( $claim, $claim_value, '', false ) ) {
+				return self::reject( 'duplicate_in_progress', 503 );
+			}
+		} elseif ( SweepRouteCore::claim_is_stale( $held_value, time() ) ) {
+			// Bounded stale takeover, compare-and-swap on the exact
+			// old value so two recovering deliveries cannot both win.
+			if ( ! self::takeover_claim( $claim, $held_value, $claim_value ) ) {
+				return self::reject( 'duplicate_in_progress', 503 );
+			}
+		} else {
+			// Fresh claim: the holder may still be completing.
+			return self::reject( 'duplicate_in_progress', 503 );
+		}
+		// Re-load and re-run the full guard after claiming (and after
+		// any takeover): state may have changed while claiming.
+		$fresh = wc_get_order( $order->get_id() );
+		if ( ! $fresh instanceof \WC_Order ) {
+			self::release_claim( $claim, $claim_value );
+			return self::reject( 'unknown_invoice', 404 );
+		}
+		$order    = $fresh;
+		$expected = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
+		$verdict  = SweepRouteCore::classify_webhook( $data, $data['invoiceId'], $expected );
+		$guard    = 'ok' === $verdict ? self::order_guard( $order, $expected ) : $verdict;
+		if ( 'ok' !== $guard ) {
+			if ( $order->is_paid() || null !== $order->get_date_paid() ) {
+				return new \WP_REST_Response(
 					array(
 						'status' => 'duplicate',
 						'error'  => 'duplicate_event',
 					),
 					200
-				)
-				: self::reject( 'duplicate_in_progress', 503 );
+				);
+			}
+			self::release_claim( $claim, $claim_value );
+			self::note_rejection_once( $order, $guard );
+			return self::reject( $guard, 400 );
 		}
-		// Bind to the order's current state BEFORE claiming: our
-		// method, USD, payable status, unpaid, chain meta, and the
-		// current total still equals the invoiced amount.
-		$guard = SweepRouteCore::webhook_order_verdict(
+		try {
+			$completed = $order->payment_complete( $data['invoiceId'] );
+			if ( $completed ) {
+				$order->add_order_note(
+					sprintf(
+						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532). Provisioning stays dry-run.',
+						$data['invoiceId'],
+						$expected
+					)
+				);
+				$order->save();
+			}
+		} catch ( \Throwable ) {
+			// A fatal in completion must not strand the claim: release
+			// it when a fresh load shows the order still unpaid, so a
+			// sender retry can reprocess. If it did get paid, keep the
+			// claim and the retry reads as a duplicate.
+			self::release_claim_if_unpaid( $claim, $claim_value, $order->get_id() );
+			self::note_rejection_once( $order, 'completion_failed' );
+			return self::reject( 'completion_failed', 500 );
+		}
+		if ( ! $completed ) {
+			self::release_claim_if_unpaid( $claim, $claim_value, $order->get_id() );
+			self::note_rejection_once( $order, 'completion_failed' );
+			return self::reject( 'completion_failed', 500 );
+		}
+		return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
+	}
+
+	/** Full current-state guard for one order. Returns 'ok' or a reason. */
+	private static function order_guard( \WC_Order $order, string $expected ): string {
+		return SweepRouteCore::webhook_order_verdict(
 			$order->get_payment_method(),
 			$order->get_currency(),
 			$order->get_status(),
 			$order->is_paid(),
+			null !== $order->get_date_paid(),
 			(string) $order->get_meta( '_chilly_sweeproute_chain_id' ),
 			SweepRouteCore::to_smallest_units( $order->get_total() ),
 			$expected
 		);
-		if ( 'ok' !== $guard ) {
-			self::note_rejection_once( $order, $guard );
-			return self::reject( $guard, 400 );
-		}
-		// Atomic exactly-once claim: option_name is unique in the DB, so
-		// concurrent duplicate deliveries cannot both win.
-		if ( ! add_option( $claim, (string) $order->get_id(), '', false ) ) {
-			return self::reject( 'duplicate_in_progress', 503 );
-		}
-		$completed = $order->payment_complete( $data['invoiceId'] );
-		if ( ! $completed ) {
-			// Release only our own claim so a sender retry can
-			// reprocess; no success note, retryable error.
-			if ( (string) get_option( $claim, '' ) === (string) $order->get_id() ) {
-				delete_option( $claim );
-			}
-			self::note_rejection_once( $order, 'completion_failed' );
-			return self::reject( 'completion_failed', 500 );
-		}
-		$order->add_order_note(
-			sprintf(
-				'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532). Provisioning stays dry-run.',
-				$data['invoiceId'],
-				$expected
+	}
+
+	/**
+	 * Compare-and-swap a stale claim to this attempt. The UPDATE only
+	 * matches the exact old value, so exactly one takeover wins.
+	 */
+	private static function takeover_claim( string $claim, string $old_value, string $new_value ): bool {
+		global $wpdb;
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$new_value,
+				$claim,
+				$old_value
 			)
 		);
-		$order->save();
-		return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
+		if ( 1 !== (int) $updated ) {
+			return false;
+		}
+		wp_cache_delete( $claim, 'options' );
+		return true;
+	}
+
+	/** Release a claim only when it still holds the exact value given. */
+	private static function release_claim( string $claim, string $value ): void {
+		global $wpdb;
+		$deleted = $wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+				$claim,
+				$value
+			)
+		);
+		if ( 1 === (int) $deleted ) {
+			wp_cache_delete( $claim, 'options' );
+		}
+	}
+
+	/** Release our claim after a failed completion, unless now paid. */
+	private static function release_claim_if_unpaid( string $claim, string $value, int $order_id ): void {
+		$fresh = wc_get_order( $order_id );
+		if ( $fresh instanceof \WC_Order && ( $fresh->is_paid() || null !== $fresh->get_date_paid() ) ) {
+			return;
+		}
+		self::release_claim( $claim, $value );
 	}
 
 	/**

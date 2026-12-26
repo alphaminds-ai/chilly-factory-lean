@@ -32,6 +32,8 @@ final class SweepRouteCore {
 	public const GATEWAY_ID      = 'chilly_sweeproute';
 	/** Statuses a signed confirmation may still complete. */
 	public const PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' );
+	/** A webhook claim older than this may be taken over (holder died). */
+	public const CLAIM_TTL_SECONDS = 300;
 
 	/** Decimal string to integer smallest units (string, no float). */
 	public static function to_smallest_units( string $amount, int $decimals = self::USDC_DECIMALS ): ?string {
@@ -239,6 +241,7 @@ final class SweepRouteCore {
 		string $currency,
 		string $status,
 		bool $is_paid,
+		bool $has_date_paid,
 		string $chain_meta,
 		?string $current_units,
 		string $expected_units
@@ -249,7 +252,7 @@ final class SweepRouteCore {
 		if ( 'USD' !== $currency ) {
 			return 'wrong_currency';
 		}
-		if ( $is_paid || ! in_array( $status, self::PAYABLE_STATUSES, true ) ) {
+		if ( $is_paid || $has_date_paid || ! in_array( $status, self::PAYABLE_STATUSES, true ) ) {
 			return 'order_not_payable';
 		}
 		if ( (string) self::CHAIN_ID !== $chain_meta ) {
@@ -274,22 +277,84 @@ final class SweepRouteCore {
 	public static function process_payment_verdict(
 		bool $needs_payment,
 		bool $is_paid,
+		bool $has_date_paid,
 		string $status,
 		string $payment_method,
 		string $existing_invoice_id
 	): string {
-		if ( $is_paid ) {
+		if ( $is_paid || $has_date_paid ) {
 			return 'already_paid';
+		}
+		if ( self::GATEWAY_ID !== $payment_method ) {
+			return 'wrong_payment_method';
 		}
 		if ( $needs_payment ) {
 			return 'ok';
 		}
 		if ( 'on-hold' === $status
-			&& self::GATEWAY_ID === $payment_method
 			&& 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', $existing_invoice_id )
 		) {
 			return 'ok';
 		}
 		return 'order_not_payable';
+	}
+
+	/**
+	 * A retry must stay bound to the invoice already stored on the
+	 * order: any existing expected amount, deposit address, recipient
+	 * or invoice id that differs from the new values fails closed
+	 * instead of silently rebinding the order to another invoice.
+	 * Empty existing values (first attempt) bind freely.
+	 */
+	public static function retry_binding_verdict(
+		string $existing_invoice_id,
+		string $existing_expected_units,
+		string $existing_deposit,
+		string $existing_recipient,
+		string $new_invoice_id,
+		string $new_expected_units,
+		string $new_deposit,
+		string $new_recipient
+	): string {
+		if ( '' !== $existing_invoice_id && ! hash_equals( $existing_invoice_id, $new_invoice_id ) ) {
+			return 'invoice_binding_mismatch';
+		}
+		if ( '' !== $existing_expected_units && ! hash_equals( $existing_expected_units, $new_expected_units ) ) {
+			return 'invoice_binding_mismatch';
+		}
+		if ( '' !== $existing_deposit && 0 !== strcasecmp( $existing_deposit, $new_deposit ) ) {
+			return 'invoice_binding_mismatch';
+		}
+		if ( '' !== $existing_recipient && 0 !== strcasecmp( $existing_recipient, $new_recipient ) ) {
+			return 'invoice_binding_mismatch';
+		}
+		return 'ok';
+	}
+
+	/**
+	 * Webhook claim value: order id, claim timestamp and a unique
+	 * per-attempt random part, so only the holder can release it and
+	 * a later delivery can tell a live claim from a dead holder.
+	 */
+	public static function claim_value( int $order_id, int $now, string $attempt ): string {
+		return $order_id . '|' . $now . '|' . $attempt;
+	}
+
+	/**
+	 * True when a stored claim may be taken over: malformed or legacy
+	 * (pre-timestamp) values, and claims at least CLAIM_TTL_SECONDS
+	 * old. A fresh claim means the holder may still be completing.
+	 */
+	public static function claim_is_stale( string $value, int $now ): bool {
+		$parts = explode( '|', $value );
+		if ( 3 !== count( $parts )
+			|| 1 !== preg_match( '/^[1-9]\d*$/', $parts[0] )
+			|| 1 !== preg_match( '/^(0|[1-9]\d*)$/', $parts[1] )
+			|| 1 !== preg_match( '/^[0-9a-f]{32}$/', $parts[2] )
+		) {
+			return true;
+		}
+		$age = $now - (int) $parts[1];
+		return $age >= self::CLAIM_TTL_SECONDS || $age <= -self::CLAIM_TTL_SECONDS;
 	}
 }

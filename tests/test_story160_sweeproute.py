@@ -59,8 +59,12 @@ class TestStory160(unittest.TestCase):
         self.assertIn("'USD' !== $order->get_currency()", GATEWAY)
         self.assertIn("validate_endpoint", GATEWAY)
         self.assertIn("validate_invoice_response", GATEWAY)
-        self.assertIn("get_checkout_payment_url", GATEWAY)
-        self.assertNotIn("get_return_url", GATEWAY)  # no redirect before payment
+        # Reachable instructions: on-hold orders cannot use order-pay
+        # (needs_payment is pending/failed only), so redirect to the
+        # order-received page where the thankyou hook shows them.
+        self.assertIn("get_return_url( $fresh )", GATEWAY)
+        self.assertNotIn("get_checkout_payment_url", GATEWAY)
+        self.assertIn("'woocommerce_thankyou_' . $this->id", GATEWAY)
         self.assertIn("payment_instructions", GATEWAY)
         self.assertIn("Deposit address", GATEWAY)
         self.assertIn("add_option( $claim", WEBHOOK)  # atomic exactly-once
@@ -93,10 +97,13 @@ class TestStory160(unittest.TestCase):
                       "order_not_payable", "wrong_chain_meta",
                       "order_total_mismatch"]:
             self.assertIn(token, CORE + WEBHOOK)
-        # Guard runs before the atomic claim / completion.
-        self.assertLess(WEBHOOK.index("webhook_order_verdict"),
+        # Guard runs before the atomic claim / completion, and again
+        # on a fresh load after claiming / takeover.
+        self.assertLess(WEBHOOK.index("order_guard( $order"),
                         WEBHOOK.index("add_option( $claim"))
         self.assertLess(WEBHOOK.index("add_option( $claim"),
+                        WEBHOOK.index("payment_complete"))
+        self.assertLess(WEBHOOK.rindex("order_guard( $order"),
                         WEBHOOK.index("payment_complete"))
         for status in ["'pending'", "'on-hold'", "'failed'"]:
             self.assertIn(status, CORE)
@@ -113,10 +120,12 @@ class TestStory160(unittest.TestCase):
     def test_payment_complete_result_checked_and_claim_released(self):
         self.assertIn("$completed = $order->payment_complete", WEBHOOK)
         self.assertIn("if ( ! $completed )", WEBHOOK)
-        self.assertIn("delete_option( $claim )", WEBHOOK)
+        self.assertIn("release_claim_if_unpaid( $claim, $claim_value", WEBHOOK)
         self.assertIn("completion_failed", WEBHOOK)
-        # Success note only after a checked completion.
-        self.assertLess(WEBHOOK.index("if ( ! $completed )"),
+        # Success note only inside the checked-completion branch.
+        self.assertLess(WEBHOOK.index("payment_complete"),
+                        WEBHOOK.index("if ( $completed )"))
+        self.assertLess(WEBHOOK.index("if ( $completed )"),
                         WEBHOOK.index("verified once"))
 
     def test_lower_severity_guards(self):
@@ -149,8 +158,93 @@ class TestStory160(unittest.TestCase):
                      "webhook confirmations zero refused",
                      "webhook confirmations missing refused",
                      "webhook confirmations string refused",
-                     "signature short secret refused"]:
+                     "signature short secret refused",
+                     "webhook guard date paid refused",
+                     "process guard date paid refused",
+                     "process guard needs payment foreign refused",
+                     "process guard cancelled after invoice refused",
+                     "retry binding first attempt ok",
+                     "retry binding same invoice ok",
+                     "retry binding invoice changed refused",
+                     "retry binding expected changed refused",
+                     "retry binding deposit changed refused",
+                     "retry binding recipient changed refused",
+                     "claim value unique per attempt",
+                     "claim fresh not stale",
+                     "claim stale at ttl",
+                     "claim legacy value stale",
+                     "claim malformed stale",
+                     "claim far future stale",
+                     "instructions status on-hold reachable"]:
             self.assertIn(name, FIXTURES)
+
+    # --- Repair: reachable instructions, races, claim recovery ---
+    def test_instructions_reachable_on_thankyou(self):
+        # Redirect target is order-received; thankyou hook is wired;
+        # instructions show only unpaid, own method, payable status
+        # (on-hold included), so the redirect lands on instructions.
+        self.assertIn("'redirect' => $this->get_return_url( $fresh )", GATEWAY)
+        self.assertIn("woocommerce_thankyou_", GATEWAY)
+        self.assertIn("PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' )", CORE)
+        instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
+        for token in ["is_paid()", "get_date_paid()", "get_payment_method()",
+                      "PAYABLE_STATUSES", "Deposit address"]:
+            self.assertIn(token, instr)
+
+    def test_process_payment_reload_after_remote(self):
+        remote = GATEWAY.index("wp_remote_post")
+        reload_at = GATEWAY.index("$fresh = wc_get_order", remote)
+        self.assertLess(remote, reload_at)
+        # Fresh verdict/currency/total/method/binding before writes.
+        for token in ["process_payment_verdict(", "get_date_paid()",
+                      "GATEWAY_ID !== $fresh->get_payment_method()",
+                      "'USD' !== $fresh->get_currency()",
+                      "hash_equals( $amount_units, $fresh_units )",
+                      "retry_binding_verdict("]:
+            self.assertIn(token, GATEWAY[reload_at:])
+        self.assertLess(reload_at, GATEWAY.index("$fresh->update_meta_data"))
+        self.assertLess(reload_at, GATEWAY.index("$fresh->update_status"))
+        # No unconditional writes on the pre-remote order object.
+        self.assertNotIn("$order->update_meta_data", GATEWAY)
+        self.assertNotIn("$order->update_status", GATEWAY)
+        # Enabled rechecked before and after the remote call.
+        self.assertGreaterEqual(GATEWAY.count("'yes' !== $this->enabled"), 2)
+        self.assertLess(GATEWAY.index("'yes' !== $this->enabled"), remote)
+        self.assertLess(remote, GATEWAY.rindex("'yes' !== $this->enabled"))
+
+    def test_retry_binding_compared(self):
+        for token in ["retry_binding_verdict", "invoice_binding_mismatch",
+                      "_chilly_sweeproute_recipient",
+                      "_chilly_sweeproute_expected_units",
+                      "_chilly_sweeproute_deposit_address"]:
+            self.assertIn(token, CORE + GATEWAY)
+        # Pre-remote binding check and post-reload binding check.
+        self.assertGreaterEqual(GATEWAY.count("retry_binding_verdict("), 2)
+        self.assertLess(GATEWAY.index("retry_binding_verdict("),
+                        GATEWAY.index("wp_remote_post"))
+
+    def test_webhook_claim_recovery(self):
+        for token in ["claim_value", "claim_is_stale", "CLAIM_TTL_SECONDS",
+                      "random_bytes( 16 )", "takeover_claim",
+                      "release_claim_if_unpaid", "catch ( \\Throwable )",
+                      "option_value = %s"]:
+            self.assertIn(token, CORE + WEBHOOK)
+        # Guard before claim makes terminal rejection reachable even
+        # with a held claim; stale terminal claim is released.
+        self.assertLess(WEBHOOK.index("order_guard( $order"),
+                        WEBHOOK.index("duplicate_in_progress"))
+        self.assertIn("claim_is_stale( $held_value", WEBHOOK)
+        # Exception path releases only when fresh load is unpaid.
+        catch_at = WEBHOOK.index("catch (")
+        self.assertIn("release_claim_if_unpaid", WEBHOOK[catch_at:])
+        self.assertIn("get_date_paid()", WEBHOOK)
+
+    def test_date_paid_in_both_guards(self):
+        self.assertIn("has_date_paid", CORE)
+        self.assertGreaterEqual(CORE.count("$has_date_paid"), 2)
+        self.assertIn("null !== $order->get_date_paid()", GATEWAY)
+        self.assertIn("null !== $fresh->get_date_paid()", GATEWAY)
+        self.assertIn("null !== $order->get_date_paid()", WEBHOOK)
 
 
 if __name__ == "__main__":
