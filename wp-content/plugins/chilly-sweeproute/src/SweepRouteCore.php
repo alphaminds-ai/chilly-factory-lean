@@ -64,6 +64,45 @@ final class SweepRouteCore {
 	public const MAX_INVOICE_RESPONSE_BYTES = 65536;
 
 	/**
+	 * Story 162 modular flags, resolved purely. A module is on
+	 * only when its flag value is exactly boolean true; absent,
+	 * false, a string, a number or any other value means off, so
+	 * the shipped default with no flags set is every module off.
+	 * Dependencies are enforced here and cannot be overridden by
+	 * flags: gateway requires operator_client, blocks requires
+	 * gateway and operator_client. Webhook may run alone so an
+	 * already-bound paid order can still complete while new
+	 * checkout is disabled (drain mode). Unknown flag keys are
+	 * ignored and never turn anything on.
+	 *
+	 * @param array<string,mixed> $flags Raw flag values by module.
+	 * @return array<string,bool> Resolved on/off per known module.
+	 */
+	public static function modules_from( array $flags ): array {
+		$operator_client = true === ( $flags['operator_client'] ?? null );
+		$gateway         = $operator_client && true === ( $flags['gateway'] ?? null );
+		$webhook         = true === ( $flags['webhook'] ?? null );
+		$blocks          = $gateway && true === ( $flags['blocks'] ?? null );
+		return array(
+			'operator_client' => $operator_client,
+			'gateway'         => $gateway,
+			'webhook'         => $webhook,
+			'blocks'          => $blocks,
+		);
+	}
+
+	/**
+	 * True only when the named known module resolves on. An
+	 * unknown module name is always off.
+	 *
+	 * @param array<string,mixed> $flags Raw flag values by module.
+	 */
+	public static function module_enabled( array $flags, string $module ): bool {
+		$modules = self::modules_from( $flags );
+		return true === ( $modules[ $module ] ?? null );
+	}
+
+	/**
 	 * Invoice response size verdict. The transport limit must be
 	 * cap+1 (see Gateway): limiting at exactly the cap truncates
 	 * an over-cap body to cap bytes, and a valid-JSON prefix plus
