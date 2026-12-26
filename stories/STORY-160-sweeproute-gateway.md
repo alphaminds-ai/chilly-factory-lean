@@ -71,5 +71,5 @@ bad payment signal, without live, real money or provisioning?
 - DECIDE: PASS, FAIL-repair, PARK or DISCARD by policy/gates.json.
 - SAVE: verdicts, run ids, proof values, no secret values in
   the record.
-- PICK: Sohail decides merge/deploy/proof (money story), else
-  repair, park or discard.
+- PICK: owner merges and deploys test2 only on Sohail decision
+  (money story), else repair, next, park or discard.
