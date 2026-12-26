@@ -85,8 +85,8 @@ final class Webhook {
 		$orders = wc_get_orders(
 			array(
 				'limit'      => 1,
-				'meta_key'   => '_chilly_sweeproute_invoice_id', // phpcs:ignore WordPress.DB.SlowDBQuery -- bounded lookup by unique invoice meta.
-				'meta_value' => $invoice_id, // phpcs:ignore WordPress.DB.SlowDBQuery
+				'meta_key'   => '_chilly_sweeproute_invoice_id',
+				'meta_value' => $invoice_id,
 			)
 		);
 		if ( ! is_array( $orders ) || ! isset( $orders[0] ) || ! $orders[0] instanceof \WC_Order ) {

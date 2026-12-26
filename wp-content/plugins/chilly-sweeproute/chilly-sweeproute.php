@@ -64,7 +64,7 @@ function chilly_sweeproute_init(): void {
 		'woocommerce_blocks_payment_method_type_registration',
 		static function ( object $registry ): void {
 			require_once __DIR__ . '/src/Blocks.php';
-			$registry->register( new \ChillySweepRoute\Blocks() ); // phpcs:ignore -- registry type is Woo Blocks.
+			$registry->register( new \ChillySweepRoute\Blocks() );
 		}
 	);
 }

@@ -46,7 +46,7 @@ class TestStory160(unittest.TestCase):
             self.assertNotIn(invented, CORE + GATEWAY + WEBHOOK)
 
     def test_signature_contract_mirror(self):
-        secret, now = "fixture-secret-not-a-real-key", 1_800_000_000
+        secret, now = "x" * 32, 1_800_000_000
         body = json.dumps({"event": "payment.confirmed"}, separators=(",", ":"))
         sig = hmac.new(secret.encode(), f"{now}.{body}".encode(),
                        hashlib.sha256).hexdigest()

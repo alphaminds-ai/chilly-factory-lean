@@ -33,7 +33,7 @@ $check( 'endpoint userinfo refused', ! SweepRouteCore::validate_endpoint( 'https
 
 $recipient = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 $operator  = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
-$secret    = 'fixture-secret-not-a-real-key';
+$secret    = str_repeat( 'x', 32 ); // Fixture value, not a real key.
 $payload   = SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook', $secret );
 $check( 'payload real schema', null !== $payload && 84532 === $payload['chainId'] && 'test2-order-42' === $payload['terms']['orderId'] && '10000000' === $payload['terms']['minGrossAmount'] );
 $check( 'payload short secret refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/hook', 'short' ) );
