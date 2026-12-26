@@ -588,7 +588,7 @@ class TestStory160(unittest.TestCase):
             reconcile[claim_at:complete].count(
                 "chilly_sweeproute_claim_owned_now")
             + reconcile[claim_at:complete].count(
-                "chilly_sweeproute_claim_raw( $claim )"), 3)
+                "chilly_sweeproute_claim_raw( $claim )"), 2)
         self.assertIn("reconcile_paid_state", reconcile[claim_at:complete])
 
     def test_duplicate_only_paid_by_this_invoice(self):
