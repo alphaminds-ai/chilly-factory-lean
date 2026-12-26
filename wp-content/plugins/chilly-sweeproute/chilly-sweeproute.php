@@ -134,6 +134,8 @@ function chilly_sweeproute_bound_meta_keys(): array {
 		'_chilly_sweeproute_split_platform_units',
 		'_chilly_sweeproute_invoice_created_at',
 		'_chilly_sweeproute_invoice_expires_at',
+		'_chilly_sweeproute_invoice_status',
+		'_chilly_sweeproute_received_units',
 	);
 }
 

@@ -8,8 +8,8 @@
  * php 8.3 setup), with three documented dialect shims that do
  * not change the logic under test: BINARY prefixes are dropped
  * (SQLite text equality is already case-sensitive), UTC_TIMESTAMP()
- * becomes CURRENT_TIMESTAMP, and qualified SET targets are
- * unqualified (SQLite grammar). When the environment provides
+ * becomes CURRENT_TIMESTAMP, and table aliases are expanded to
+ * table names with unqualified SET targets (SQLite grammar). When the environment provides
  * CHILLY_SR_CAS_MYSQL_DSN plus _USER and _PASS (names only here,
  * values never committed), the exact production SQL runs against
  * that MySQL/MariaDB server with no shim at all. Adding a MariaDB
@@ -100,14 +100,21 @@ class CasFixtureWpdb {
 			return $sql; // Exact production SQL, no shim.
 		}
 		$sql = str_replace( 'BINARY ', '', $sql );
+		$sql = str_replace(
+			array( 'UPDATE wp_wc_orders o SET', 'FROM wp_wc_orders o WHERE', 'UPDATE wp_posts p SET', 'FROM wp_posts p WHERE' ),
+			array( 'UPDATE wp_wc_orders SET', 'FROM wp_wc_orders WHERE', 'UPDATE wp_posts SET', 'FROM wp_posts WHERE' ),
+			$sql
+		);
+		$sql = (string) preg_replace( '/\bo\./', 'wp_wc_orders.', $sql );
+		$sql = (string) preg_replace( '/\bp\./', 'wp_posts.', $sql );
 		$sql = str_replace( 'UTC_TIMESTAMP()', 'CURRENT_TIMESTAMP', $sql );
 		$sql = str_replace(
 			array(
-				'SET o.status',
-				'o.date_updated_gmt =',
-				'SET p.post_status',
-				'p.post_modified_gmt =',
-				'p.post_modified =',
+				'SET wp_wc_orders.status',
+				'wp_wc_orders.date_updated_gmt =',
+				'SET wp_posts.post_status',
+				'wp_posts.post_modified_gmt =',
+				'wp_posts.post_modified =',
 			),
 			array(
 				'SET status',
@@ -179,6 +186,8 @@ $bound_values = array(
 	'_chilly_sweeproute_split_platform_units' => '1100000',
 	'_chilly_sweeproute_invoice_created_at'   => '1800000000',
 	'_chilly_sweeproute_invoice_expires_at'   => '1800003600',
+	'_chilly_sweeproute_invoice_status'       => 'pending',
+	'_chilly_sweeproute_received_units'       => '0',
 );
 
 $reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {

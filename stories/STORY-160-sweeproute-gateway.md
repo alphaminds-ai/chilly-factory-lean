@@ -104,7 +104,7 @@ closed for manual review and never resurrects the order.
 - Bound-meta and duplicate hardening: the CAS binds every meta
   key the gateway writes (invoice, deposit, expected, recipient,
   chain, fee terms, split merchant/operator/platform, creation,
-  expiry). First bind requires zero rows for every key, so a
+  expiry, invoice status, received units). First bind requires zero rows for every key, so a
   pre-existing duplicate can never be bound over and then fail
   the webhook CAS after the customer paid; retry and webhook
   require exactly one row per key holding the read-back value,
@@ -121,9 +121,22 @@ closed for manual review and never resurrects the order.
   fresh guard re-verified before completion. Every audit note
   (awaiting, expiry, rejection marker, reconciliation, success)
   is isolated so a note failure never replaces the real result.
-  Confirming invoices (partial/exact/over) never re-show the
-  full amount; an invoice already holding funds with no stored
-  creation time goes to manual review with no fresh window.
+  Confirming invoices branch on receivedAmount (partial, exact,
+  over): exact inside the window shows payment detected, do not
+  pay again, and completes only by confirmation; partial, over
+  and late payments fail closed for manual review. The last
+  authenticated invoice status and received units are bound meta,
+  so revisiting the instructions page for an invoice already
+  holding funds shows that warning only, never the deposit
+  address or amount; expired instructions likewise show the
+  warning only. Attempt time is recorded before the remote
+  invoice call and becomes the stored creation time on first
+  bind, so the window starts no later than invoice creation; an
+  invoice already holding funds with no stored creation time
+  goes to manual review with no fresh window. Reconciliation
+  recovers a dead claim by the same raw read, stale takeover
+  compare-and-swap, ownership re-verify before completion and
+  raw-value release as the webhook.
   CAS SQL execution proof: tests/run-cas-db-fixtures.php runs
   the real CAS against a real database in CI (SQLite via PDO,
   documented dialect shims) for HPOS and legacy duplicates,

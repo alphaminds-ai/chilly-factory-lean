@@ -536,7 +536,9 @@ class TestStory160(unittest.TestCase):
                 "_chilly_sweeproute_split_operator_units",
                 "_chilly_sweeproute_split_platform_units",
                 "_chilly_sweeproute_invoice_created_at",
-                "_chilly_sweeproute_invoice_expires_at"]
+                "_chilly_sweeproute_invoice_expires_at",
+                "_chilly_sweeproute_invoice_status",
+                "_chilly_sweeproute_received_units"]
         # Every key the gateway writes is in the bound-key list.
         for key in keys:
             self.assertIn(key, MAIN)
@@ -638,6 +640,35 @@ class TestStory160(unittest.TestCase):
         # Confirming never reaches the awaiting redirect.
         self.assertLess(GATEWAY.index("'awaiting' !== $payment_verdict"),
                         GATEWAY.index("Awaiting SweepRoute"))
+
+    def test_confirming_and_expired_instructions_warning_only(self):
+        # Fixtures branch confirming on receivedAmount.
+        for name in ["invoice confirming partial",
+                     "invoice confirming exact",
+                     "invoice confirming over"]:
+            self.assertIn(name, FIXTURES)
+        # Per-verdict customer wording; partial/over never promise
+        # completion by confirmation.
+        for token in ["Payment detected and confirming. Do not pay again",
+                      "Partial payment detected. Do not pay again",
+                      "more than the order amount. Do not pay again",
+                      "_chilly_sweeproute_invoice_status",
+                      "_chilly_sweeproute_received_units"]:
+            self.assertIn(token, GATEWAY)
+        self.assertNotIn("$attempt_at", GATEWAY)
+        # Instructions: detected and expired warnings render
+        # before, and instead of, deposit address/amount output.
+        instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
+        self.assertIn("invoice_payment_verdict( $status_meta", instr)
+        self.assertLess(instr.index("Payment detected"),
+                        instr.index("Deposit address"))
+        self.assertLess(instr.index("Payment window expired"),
+                        instr.index("Deposit address"))
+        self.assertLess(instr.index("Payment window expired"),
+                        instr.index("'Amount:'"))
+        # Attempt time recorded before the remote call.
+        self.assertLess(GATEWAY.index("$attempt_time = (string) time();"),
+                        GATEWAY.index("wp_safe_remote_post"))
 
     def test_cas_db_fixture_executed(self):
         self.assertTrue(CAS_FIXTURES)

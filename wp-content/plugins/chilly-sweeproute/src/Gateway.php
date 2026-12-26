@@ -187,15 +187,11 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( null === $payload ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
 		}
-		// Attempt time recorded before the remote invoice call: the
-		// expiry window starts here, no later than invoice creation,
-		// and a retry never extends a stored window.
-		$attempt_at = time();
 		// Attempt time is taken before the remote call, so the
 		// stored creation time (first bind) is never later than
 		// invoice creation and the expiry window never extends.
 		$attempt_time = (string) time();
-		$response   = wp_safe_remote_post(
+		$response     = wp_safe_remote_post(
 			$endpoint,
 			array(
 				'timeout'     => 15,
@@ -293,9 +289,11 @@ class Gateway extends \WC_Payment_Gateway {
 			if ( null === $fee_terms || null === $split ) {
 				return $this->fail( __( 'SweepRoute fee terms did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
 			}
+			$invoice_status  = (string) ( $body['status'] ?? '' );
+			$received_units  = (string) ( $body['receivedAmount'] ?? '' );
 			$payment_verdict = SweepRouteCore::invoice_payment_verdict(
-				(string) ( $body['status'] ?? '' ),
-				(string) ( $body['receivedAmount'] ?? '' ),
+				$invoice_status,
+				$received_units,
 				$amount_units
 			);
 			if ( 'manual_review' === $payment_verdict ) {
@@ -318,7 +316,7 @@ class Gateway extends \WC_Payment_Gateway {
 				// window now, and store no creation time.
 				if ( 'manual_no_creation_time' === SweepRouteCore::creation_time_verdict(
 					'',
-					(string) ( $body['receivedAmount'] ?? '' )
+					$received_units
 				) ) {
 					chilly_sweeproute_add_order_note_quietly( $fresh, 'SweepRoute invoice already holds funds with no stored creation time; manual review required, do not pay again.' );
 					return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
@@ -379,6 +377,11 @@ class Gateway extends \WC_Payment_Gateway {
 			$bound->update_meta_data( '_chilly_sweeproute_split_platform_units', $split['platform'] );
 			$bound->update_meta_data( '_chilly_sweeproute_invoice_created_at', $created_meta );
 			$bound->update_meta_data( '_chilly_sweeproute_invoice_expires_at', $expires_meta );
+			// Last authenticated invoice state, so a later visit to
+			// the instructions page can warn instead of re-prompting
+			// the full amount for an invoice already holding funds.
+			$bound->update_meta_data( '_chilly_sweeproute_invoice_status', $invoice_status );
+			$bound->update_meta_data( '_chilly_sweeproute_received_units', $received_units );
 			$bound->save_meta_data();
 			// Post-save proof, still under the lock: exactly one
 			// row per written key holding exactly the written
@@ -397,6 +400,8 @@ class Gateway extends \WC_Payment_Gateway {
 				'_chilly_sweeproute_split_platform_units'   => $split['platform'],
 				'_chilly_sweeproute_invoice_created_at'     => $created_meta,
 				'_chilly_sweeproute_invoice_expires_at'     => $expires_meta,
+				'_chilly_sweeproute_invoice_status'         => $invoice_status,
+				'_chilly_sweeproute_received_units'         => $received_units,
 			);
 			if ( ! chilly_sweeproute_cas_order_on_hold( $bound->get_id(), $bound->get_total(), $written_meta ) ) {
 				return $this->fail( __( 'This order changed while the invoice was created. Do not pay this invoice; contact support for manual review.', 'chilly-sweeproute' ) );
@@ -411,17 +416,31 @@ class Gateway extends \WC_Payment_Gateway {
 			if ( 'awaiting' !== $payment_verdict ) {
 				// Confirming (partial, exact or over): funds are
 				// already received, so never re-show the full
-				// amount or tell the customer to pay again.
+				// amount or tell the customer to pay again. Only
+				// an exact payment inside the window completes by
+				// confirmation; partial, over and late payments
+				// fail closed for manual review.
 				chilly_sweeproute_add_order_note_quietly(
 					$bound,
 					sprintf(
 						'SweepRoute invoice confirming (%s, received %s of %s smallest units); customer told not to pay again.',
 						$payment_verdict,
-						(string) ( $body['receivedAmount'] ?? '' ),
+						$received_units,
 						$amount_units
 					)
 				);
-				return $this->fail( __( 'Payment received and confirming. Do not pay again; the order completes once SweepRoute confirms.', 'chilly-sweeproute' ) );
+				if ( 'confirming_exact' === $payment_verdict
+					&& 'ok' === SweepRouteCore::expiry_verdict( $created_meta, time() )
+				) {
+					return $this->fail( __( 'Payment detected and confirming. Do not pay again; the order completes once SweepRoute confirms.', 'chilly-sweeproute' ) );
+				}
+				if ( 'confirming_partial' === $payment_verdict ) {
+					return $this->fail( __( 'Partial payment detected. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
+				}
+				if ( 'confirming_over' === $payment_verdict ) {
+					return $this->fail( __( 'Payment detected for more than the order amount. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
+				}
+				return $this->fail( __( 'Payment detected. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
 			}
 			if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
 				return $this->fail( __( 'The payment window for this order has expired. Do not pay this invoice; place a new order or contact support for manual review.', 'chilly-sweeproute' ) );
@@ -661,8 +680,48 @@ class Gateway extends \WC_Payment_Gateway {
 		) {
 			return;
 		}
-		$deposit = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );
-		$units   = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
+		$deposit       = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );
+		$units         = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
+		$created_meta  = (string) $order->get_meta( '_chilly_sweeproute_invoice_created_at' );
+		$status_meta   = (string) $order->get_meta( '_chilly_sweeproute_invoice_status' );
+		$received_meta = (string) $order->get_meta( '_chilly_sweeproute_received_units' );
+		if ( '' === $deposit && '' === $units && '' === $created_meta
+			&& '' === $status_meta && '' === $received_meta
+		) {
+			return; // No invoice bound yet: nothing to show or warn.
+		}
+		$expiry_ok     = 'ok' === SweepRouteCore::expiry_verdict( $created_meta, time() );
+		// Last authenticated invoice state: an invoice already
+		// holding funds (confirming partial, exact or over, or
+		// paid but not yet completed here) shows a warning only,
+		// never the deposit address or amount again.
+		$verdict = '' === $status_meta && '' === $received_meta
+			? 'awaiting'
+			: SweepRouteCore::invoice_payment_verdict( $status_meta, $received_meta, $units );
+		if ( 'awaiting' !== $verdict ) {
+			echo '<section class="chilly-sweeproute-instructions">';
+			echo '<h2>' . esc_html__( 'Payment detected', 'chilly-sweeproute' ) . '</h2>';
+			if ( 'confirming_exact' === $verdict && $expiry_ok ) {
+				echo '<p><strong>' . esc_html__( 'Payment detected and confirming. Do not pay again; the order completes once SweepRoute confirms.', 'chilly-sweeproute' ) . '</strong></p>';
+			} elseif ( 'confirming_partial' === $verdict ) {
+				echo '<p><strong>' . esc_html__( 'Partial payment detected. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) . '</strong></p>';
+			} elseif ( 'confirming_over' === $verdict ) {
+				echo '<p><strong>' . esc_html__( 'Payment detected for more than the order amount. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) . '</strong></p>';
+			} else {
+				echo '<p><strong>' . esc_html__( 'Payment detected. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) . '</strong></p>';
+			}
+			echo '</section>';
+			return;
+		}
+		if ( ! $expiry_ok ) {
+			// Expired or missing creation time: warning only, the
+			// deposit address and amount are not shown again.
+			echo '<section class="chilly-sweeproute-instructions">';
+			echo '<h2>' . esc_html__( 'Payment window expired', 'chilly-sweeproute' ) . '</h2>';
+			echo '<p><strong>' . esc_html__( 'The payment window for this invoice has expired. Do not pay it; place a new order or contact support.', 'chilly-sweeproute' ) . '</strong></p>';
+			echo '</section>';
+			return;
+		}
 		if ( '' === $deposit || '' === $units ) {
 			return;
 		}
@@ -675,12 +734,7 @@ class Gateway extends \WC_Payment_Gateway {
 		echo '<li>' . esc_html__( 'Amount:', 'chilly-sweeproute' ) . ' <strong>' . esc_html( $amount ) . ' USDC</strong></li>';
 		echo '<li>' . esc_html__( 'Network:', 'chilly-sweeproute' ) . ' <strong>Base Sepolia (chain 84532, testnet)</strong></li>';
 		echo '<li>' . esc_html__( 'Deposit address:', 'chilly-sweeproute' ) . ' <code>' . esc_html( $deposit ) . '</code></li>';
-		$created_meta = (string) $order->get_meta( '_chilly_sweeproute_invoice_created_at' );
-		if ( 'ok' === SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
-			echo '<li>' . esc_html__( 'Pay before:', 'chilly-sweeproute' ) . ' <strong>' . esc_html( gmdate( 'Y-m-d H:i:s', (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ) ) . ' UTC</strong></li>';
-		} else {
-			echo '<li><strong>' . esc_html__( 'The payment window for this invoice has expired. Do not pay it; place a new order or contact support.', 'chilly-sweeproute' ) . '</strong></li>';
-		}
+		echo '<li>' . esc_html__( 'Pay before:', 'chilly-sweeproute' ) . ' <strong>' . esc_html( gmdate( 'Y-m-d H:i:s', (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ) ) . ' UTC</strong></li>';
 		echo '</ul></section>';
 	}
 
