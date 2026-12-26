@@ -238,7 +238,12 @@ final class SweepRouteCore {
 		);
 	}
 
-	/** Operator payment object from a response, or null. */
+	/**
+	 * Operator payment object from a response, or null.
+	 *
+	 * @param array<array-key,mixed> $body Decoded response.
+	 * @return array<array-key,mixed>|null
+	 */
 	public static function payment_object( array $body ): ?array {
 		$payment = $body['payment'] ?? null;
 		return is_array( $payment ) ? $payment : null;
@@ -429,14 +434,6 @@ final class SweepRouteCore {
 		return 'set_attempt_time';
 	}
 
-	private static function ceil_bps_fee( string $amount_units, int $bps ): string {
-		if ( 0 === $bps || '0' === $amount_units ) {
-			return '0';
-		}
-		list( $quotient, $remainder ) = self::divmod_small( self::mul_small( $amount_units, $bps ), 10000 );
-		return 0 === $remainder ? $quotient : self::add_units( $quotient, '1' );
-	}
-
 	private static function compare_units( string $a, string $b ): int {
 		$a = ltrim( $a, '0' );
 		$b = ltrim( $b, '0' );
@@ -458,55 +455,6 @@ final class SweepRouteCore {
 		}
 		$out = ltrim( $out, '0' );
 		return '' === $out ? '0' : $out;
-	}
-
-	/** Subtract b from a; caller guarantees a >= b. */
-	private static function sub_units( string $a, string $b ): string {
-		$i      = strlen( $a ) - 1;
-		$j      = strlen( $b ) - 1;
-		$borrow = 0;
-		$out    = '';
-		while ( $i >= 0 ) {
-			$digit = (int) $a[ $i-- ] - $borrow - ( $j >= 0 ? (int) $b[ $j-- ] : 0 );
-			if ( $digit < 0 ) {
-				$digit += 10;
-				$borrow = 1;
-			} else {
-				$borrow = 0;
-			}
-			$out = $digit . $out;
-		}
-		$out = ltrim( $out, '0' );
-		return '' === $out ? '0' : $out;
-	}
-
-	private static function mul_small( string $a, int $factor ): string {
-		$carry = 0;
-		$out   = '';
-		for ( $i = strlen( $a ) - 1; $i >= 0; $i-- ) {
-			$product = (int) $a[ $i ] * $factor + $carry;
-			$out     = ( $product % 10 ) . $out;
-			$carry   = intdiv( $product, 10 );
-		}
-		while ( $carry > 0 ) {
-			$out   = ( $carry % 10 ) . $out;
-			$carry = intdiv( $carry, 10 );
-		}
-		$out = ltrim( $out, '0' );
-		return '' === $out ? '0' : $out;
-	}
-
-	/** @return array{0:string,1:int} Quotient and remainder. */
-	private static function divmod_small( string $a, int $divisor ): array {
-		$remainder = 0;
-		$out       = '';
-		for ( $i = 0, $len = strlen( $a ); $i < $len; $i++ ) {
-			$current   = $remainder * 10 + (int) $a[ $i ];
-			$out      .= (string) intdiv( $current, $divisor );
-			$remainder = $current % $divisor;
-		}
-		$out = ltrim( $out, '0' );
-		return array( '' === $out ? '0' : $out, $remainder );
 	}
 
 	/**
