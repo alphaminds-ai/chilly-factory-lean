@@ -16,6 +16,12 @@
  * service to CI needs a workflow change, which the sabotage gate
  * forbids without policy approval, so CI runs the SQLite proof
  * and the MySQL path stays ready for that approved change.
+ * Exact approval needed: policy-approved label (Sohail/policy) to
+ * edit .github/workflows/ci.yml adding a MariaDB service plus
+ * CHILLY_SR_CAS_MYSQL_DSN/_USER/_PASS env for the unit step; no
+ * workflow file is edited without that approval. No MySQL/MariaDB
+ * or php binary exists on the builder lane, so exact-dialect
+ * execution remains unproven until then; unknown is not a pass.
  *
  * Usage: php tests/run-cas-db-fixtures.php ; exit 0 only if all pass.
  * Lives in repo tests/, outside the PHPStan wp-content path, so
@@ -76,6 +82,16 @@ function wp_salt( string $scheme = 'auth' ): string {
 	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return 'cas-fixture-salt';
 }
+class WC_Order {
+	public int $note_count = 0;
+	public function get_id(): int {
+		return 42;
+	}
+	public function add_order_note( string $note ): void {
+		unset( $note );
+		++$this->note_count;
+	}
+}
 function maybe_serialize( mixed $data ): mixed {
 	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return is_array( $data ) || is_object( $data ) ? serialize( $data ) : $data;
@@ -120,6 +136,7 @@ class CasFixtureWpdb {
 		if ( $this->mysql ) {
 			return $sql; // Exact production SQL, no shim.
 		}
+		$sql = str_replace( 'INSERT IGNORE INTO', 'INSERT OR IGNORE INTO', $sql );
 		$sql = str_replace( 'BINARY ', '', $sql );
 		$sql = str_replace(
 			array( 'UPDATE wp_wc_orders o SET', 'FROM wp_wc_orders o WHERE', 'UPDATE wp_posts p SET', 'FROM wp_posts p WHERE' ),
@@ -215,7 +232,7 @@ $reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {
 	foreach ( array( 'wp_options', 'wp_wc_orders', 'wp_wc_order_operational_data', 'wp_wc_orders_meta', 'wp_posts', 'wp_postmeta' ) as $table ) {
 		$wpdb->raw( "DROP TABLE IF EXISTS {$table}" );
 	}
-	$wpdb->raw( 'CREATE TABLE wp_options (option_name VARCHAR(191), option_value TEXT, autoload VARCHAR(20))' );
+	$wpdb->raw( 'CREATE TABLE wp_options (option_name VARCHAR(191) UNIQUE, option_value TEXT, autoload VARCHAR(20))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_orders (id INT, type VARCHAR(50), status VARCHAR(50), payment_method VARCHAR(100), currency VARCHAR(10), total_amount VARCHAR(50), date_updated_gmt VARCHAR(50))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_order_operational_data (order_id INT, date_paid_gmt VARCHAR(50))' );
 	$wpdb->raw( 'CREATE TABLE wp_wc_orders_meta (order_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
@@ -394,6 +411,65 @@ $check( 'cas legacy date paid duplicate refused', ! chilly_sweeproute_cas_order_
 $reset( true, 'wc-on-hold' );
 $seed_bound( true );
 $check( 'cas hpos already on hold ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Invoice reservation: atomic insert-ignore across orders. First
+// order wins, its retry still wins, a second order sharing the
+// same invoice loses and can never verify ownership, so neither
+// reconciliation nor a stale webhook claim can complete it.
+$reset( true, 'wc-pending' );
+$invoice = $bound_values['_chilly_sweeproute_invoice_id'];
+$check( 'reservation first order wins', chilly_sweeproute_reserve_invoice( $invoice, 42 ) );
+$check( 'reservation same order retry ok', chilly_sweeproute_reserve_invoice( $invoice, 42 ) );
+$check( 'reservation second order refused', ! chilly_sweeproute_reserve_invoice( $invoice, 43 ) );
+$check( 'reservation owner verified', chilly_sweeproute_invoice_reserved_for( $invoice, 42 ) );
+$check( 'reservation second order not owner', ! chilly_sweeproute_invoice_reserved_for( $invoice, 43 ) );
+$check( 'reservation missing refused', ! chilly_sweeproute_invoice_reserved_for( '0x' . str_repeat( 'b', 64 ), 42 ) );
+$check( 'reservation empty invoice refused', ! chilly_sweeproute_reserve_invoice( '', 42 ) );
+$wpdb->raw(
+	"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ("
+	. $pdo->quote( chilly_sweeproute_invoice_reservation_key( '0x' . str_repeat( 'c', 64 ) ) )
+	. ", 'not-an-order', 'no')"
+);
+$check( 'reservation corrupted value refused', ! chilly_sweeproute_reserve_invoice( '0x' . str_repeat( 'c', 64 ), 42 ) );
+
+// Claim comparison is byte-exact (BINARY in production SQL; the
+// SQLite shim strips BINARY and its text equality is already
+// case-sensitive): a wrong-case old value can neither take over
+// nor release a claim, the exact value can.
+$reset( true, 'wc-pending' );
+$claim_key   = 'chilly_sr_evt_' . hash( 'sha256', 'fixture-event' );
+$claim_value = '42|1800000000|' . str_repeat( 'ab', 16 );
+$check( 'claim acquire ok', chilly_sweeproute_acquire_claim( $claim_key, $claim_value ) );
+$check( 'claim takeover wrong case refused', ! chilly_sweeproute_takeover_claim( $claim_key, strtoupper( $claim_value ), '42|1800000061|' . str_repeat( 'cd', 16 ) ) );
+chilly_sweeproute_release_claim( $claim_key, strtoupper( $claim_value ) );
+$check( 'claim release wrong case refused', $claim_value === chilly_sweeproute_claim_raw( $claim_key ) );
+$check( 'claim takeover exact ok', chilly_sweeproute_takeover_claim( $claim_key, $claim_value, '42|1800000061|' . str_repeat( 'cd', 16 ) ) );
+chilly_sweeproute_release_claim( $claim_key, '42|1800000061|' . str_repeat( 'cd', 16 ) );
+$check( 'claim release exact ok', null === chilly_sweeproute_claim_raw( $claim_key ) );
+
+// Remote-attempt rate limit: first wins, retry inside the window
+// loses, retry after the window wins by takeover, corrupted
+// marker is replaceable.
+$reset( true, 'wc-pending' );
+$check( 'remote attempt first ok', chilly_sweeproute_acquire_remote_attempt( 42, 1800000000 ) );
+$check( 'remote attempt inside window refused', ! chilly_sweeproute_acquire_remote_attempt( 42, 1800000010 ) );
+$check( 'remote attempt after window ok', chilly_sweeproute_acquire_remote_attempt( 42, 1800000061 ) );
+$check( 'remote attempt second window refused', ! chilly_sweeproute_acquire_remote_attempt( 42, 1800000070 ) );
+$wpdb->raw(
+	"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ("
+	. $pdo->quote( 'chilly_sr_try_' . hash( 'sha256', '99' ) ) . ", 'junk', 'no')"
+);
+$check( 'remote attempt corrupted marker replaced', chilly_sweeproute_acquire_remote_attempt( 99, 1800000000 ) );
+
+// Awaiting note once: same key material notes once however often
+// the retry runs; a different key notes again.
+$reset( true, 'wc-pending' );
+$note_order = new WC_Order();
+chilly_sweeproute_add_order_note_once( $note_order, 'awaiting|inv1', 'Awaiting payment.' );
+chilly_sweeproute_add_order_note_once( $note_order, 'awaiting|inv1', 'Awaiting payment.' );
+$check( 'awaiting note once', 1 === $note_order->note_count );
+chilly_sweeproute_add_order_note_once( $note_order, 'awaiting|inv2', 'Awaiting payment.' );
+$check( 'awaiting note new invoice again', 2 === $note_order->note_count );
 
 echo 0 === $fail ? 'CAS DB FIXTURES PASS' . PHP_EOL : "CAS DB FIXTURES FAIL {$fail}" . PHP_EOL;
 exit( 0 === $fail ? 0 : 1 );

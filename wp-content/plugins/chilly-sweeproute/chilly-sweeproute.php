@@ -179,7 +179,7 @@ function chilly_sweeproute_claim_raw( string $claim ): ?string {
 	global $wpdb;
 	$value = $wpdb->get_var(
 		$wpdb->prepare(
-			"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+			"SELECT option_value FROM {$wpdb->options} WHERE BINARY option_name = BINARY %s",
 			$claim
 		)
 	);
@@ -214,14 +214,16 @@ function chilly_sweeproute_acquire_claim( string $claim, string $claim_value ): 
 
 /**
  * Compare-and-swap a stale claim to this attempt. The UPDATE only
- * matches the exact raw old value, so exactly one takeover wins
+ * matches the exact raw old value byte for byte (BINARY, so a
+ * case-insensitive collation or trailing-space padding can never
+ * match a different claim), so exactly one takeover wins
  * and a corrupted non-string claim can always be replaced.
  */
 function chilly_sweeproute_takeover_claim( string $claim, string $old_value, string $new_value ): bool {
 	global $wpdb;
 	$updated = $wpdb->query(
 		$wpdb->prepare(
-			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE BINARY option_name = BINARY %s AND BINARY option_value = BINARY %s",
 			$new_value,
 			$claim,
 			$old_value
@@ -234,12 +236,13 @@ function chilly_sweeproute_takeover_claim( string $claim, string $old_value, str
 	return true;
 }
 
-/** Release a claim only when it still holds the exact value given. */
+/** Release a claim only when it still holds the exact value given,
+ * compared byte for byte (BINARY), never by collation. */
 function chilly_sweeproute_release_claim( string $claim, string $value ): void {
 	global $wpdb;
 	$deleted = $wpdb->query(
 		$wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+			"DELETE FROM {$wpdb->options} WHERE BINARY option_name = BINARY %s AND BINARY option_value = BINARY %s",
 			$claim,
 			$value
 		)
@@ -253,6 +256,109 @@ function chilly_sweeproute_release_claim( string $claim, string $value ): void {
 function chilly_sweeproute_claim_owned_now( string $claim, string $claim_value ): bool {
 	$raw = chilly_sweeproute_claim_raw( $claim );
 	return null !== $raw && SweepRouteCore::claim_is_owned( $raw, $claim_value );
+}
+
+/**
+ * Reservation row key for one invoice. The invoice id is hashed so
+ * the key is bounded and carries no invoice material; option_name
+ * is unique in the database, which is what makes the insert below
+ * an atomic invoice-to-order reservation across orders.
+ */
+function chilly_sweeproute_invoice_reservation_key( string $invoice_id ): string {
+	return 'chilly_sr_inv_' . hash( 'sha256', $invoice_id );
+}
+
+/**
+ * Atomically reserve one invoice for one order, before any invoice
+ * meta is saved or any deposit instruction is shown. INSERT IGNORE
+ * on the unique option_name means concurrent binding of the same
+ * invoice to two orders cannot both win: the loser reads back the
+ * winner's order id and fails closed. A retry by the owning order
+ * reads back its own id and proceeds. The reservation is never
+ * released: an invoice belongs to exactly one order for life, so a
+ * later duplicate binding (copied meta, upstream replay, stale
+ * claim on a second order) can never complete that second order.
+ */
+function chilly_sweeproute_reserve_invoice( string $invoice_id, int $order_id ): bool {
+	if ( '' === $invoice_id || $order_id <= 0 ) {
+		return false;
+	}
+	global $wpdb;
+	$key      = chilly_sweeproute_invoice_reservation_key( $invoice_id );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+			$key,
+			(string) $order_id
+		)
+	);
+	chilly_sweeproute_bust_option_cache( $key );
+	unset( $inserted ); // Insert result is not trusted: read back raw.
+	return chilly_sweeproute_invoice_reserved_for( $invoice_id, $order_id );
+}
+
+/**
+ * True only while the raw reservation row names exactly this order.
+ * Missing, corrupted or other-order reservations all fail closed;
+ * completion paths re-verify this immediately before
+ * payment_complete, so no stale claim can complete a second order.
+ */
+function chilly_sweeproute_invoice_reserved_for( string $invoice_id, int $order_id ): bool {
+	if ( '' === $invoice_id || $order_id <= 0 ) {
+		return false;
+	}
+	$raw = chilly_sweeproute_claim_raw( chilly_sweeproute_invoice_reservation_key( $invoice_id ) );
+	return null !== $raw && hash_equals( (string) $order_id, $raw );
+}
+
+/** Seconds between remote invoice calls for one order (retry spam). */
+const CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS = 60;
+
+/**
+ * Atomically claim one remote invoice attempt for an order.
+ * Insert-ignore wins the first attempt; a later attempt wins only
+ * by compare-and-swap takeover once the stored attempt is at
+ * least CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS old (or corrupted).
+ * Returns false while a recent attempt stands, so a retry loop
+ * cannot spam the SweepRoute API or pile up order notes: the
+ * caller serves the bound order from stored state instead.
+ */
+function chilly_sweeproute_acquire_remote_attempt( int $order_id, int $now ): bool {
+	if ( $order_id <= 0 ) {
+		return false;
+	}
+	$key = 'chilly_sr_try_' . hash( 'sha256', (string) $order_id );
+	if ( chilly_sweeproute_acquire_claim( $key, (string) $now ) ) {
+		return true;
+	}
+	$held = chilly_sweeproute_claim_raw( $key );
+	if ( null === $held ) {
+		return chilly_sweeproute_acquire_claim( $key, (string) $now );
+	}
+	if ( 1 === preg_match( '/^[1-9]\d*$/', $held )
+		&& $now - (int) $held < CHILLY_SWEEPROUTE_REMOTE_RETRY_SECONDS
+		&& (int) $held <= $now
+	) {
+		return false; // Recent attempt: rate limited.
+	}
+	return chilly_sweeproute_takeover_claim( $key, $held, (string) $now );
+}
+
+/**
+ * Add an audit note at most once per key material, however often
+ * a retry runs. The marker row is inserted first (insert-ignore
+ * on the unique option_name); only the winner adds the note, and
+ * a note failure never breaks the money path around it.
+ */
+function chilly_sweeproute_add_order_note_once( WC_Order $order, string $key_material, string $note ): void {
+	try {
+		$key = 'chilly_sr_note_' . hash( 'sha256', $order->get_id() . '|' . $key_material );
+		if ( chilly_sweeproute_acquire_claim( $key, (string) $order->get_id() ) ) {
+			chilly_sweeproute_add_order_note_quietly( $order, $note );
+		}
+	} catch ( Throwable $note_error ) {
+		unset( $note_error ); // Note only: the money result stands.
+	}
 }
 
 /**

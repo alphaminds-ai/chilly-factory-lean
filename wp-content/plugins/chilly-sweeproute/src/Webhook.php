@@ -63,6 +63,15 @@ final class Webhook {
 		) {
 			return self::reject( 'unknown_invoice', 404 );
 		}
+		// Reservation ownership before any duplicate answer or
+		// claim: the same invoice meta on a second order (copied
+		// meta, concurrent binding loser, stale claim) must never
+		// complete that order, and a paid second order must not
+		// read duplicate and hide the second payment.
+		if ( ! chilly_sweeproute_invoice_reserved_for( $data['invoiceId'], $order->get_id() ) ) {
+			self::note_rejection_once( $order, 'invoice_reservation_mismatch' );
+			return self::reject( 'invoice_reservation_mismatch', 400 );
+		}
 		$expected = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
 		$verdict  = SweepRouteCore::classify_webhook( $data, $data['invoiceId'], $expected );
 		if ( 'ok' !== $verdict ) {
@@ -229,6 +238,31 @@ final class Webhook {
 			if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 				return self::reject( 'duplicate_in_progress', 503 );
 			}
+			// Reservation re-verified at the last moment inside the
+			// order lock: a stale claim holder resuming on a second
+			// order sharing this invoice cannot complete it.
+			if ( ! chilly_sweeproute_invoice_reserved_for( $data['invoiceId'], $order->get_id() ) ) {
+				self::release_claim( $claim, $claim_value );
+				self::note_rejection_once( $order, 'invoice_reservation_mismatch' );
+				return self::reject( 'invoice_reservation_mismatch', 400 );
+			}
+			// External-route race detection at the last moment: an
+			// outside payment landing between the earlier CAS and
+			// payment_complete is detected by a fresh paid-state
+			// read plus a CAS re-run (payable status, our method,
+			// exact total, no date_paid, exact bound meta), never
+			// completed over or hidden behind duplicate/ok.
+			$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+			if ( 'paid_invoice' === $paid_state ) {
+				return self::duplicate_response(); // Claim kept.
+			}
+			if ( 'paid_other' === $paid_state
+				|| ! chilly_sweeproute_cas_order_on_hold( $order->get_id(), $order->get_total(), chilly_sweeproute_order_bound_meta( $order ) )
+			) {
+				self::release_claim( $claim, $claim_value );
+				self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+				return self::reject( 'paid_other_route_manual_review', 400 );
+			}
 			try {
 				$completed = $order->payment_complete( $data['invoiceId'] );
 			} catch ( \Throwable ) {
@@ -304,10 +338,16 @@ final class Webhook {
 			: 'paid_other';
 	}
 
-	/** True when a database-fresh load shows the order paid. */
+	/**
+	 * True only when a database-fresh load shows a paid status AND
+	 * a date_paid together. Either alone is not proof of payment:
+	 * a stray date_paid on a pending order must not read paid (and
+	 * hide behind duplicate), and a manual paid status with no
+	 * date_paid must not either.
+	 */
 	private static function paid_now( int $order_id ): bool {
 		$fresh = chilly_sweeproute_fresh_order( $order_id );
-		return null !== $fresh && ( $fresh->is_paid() || null !== $fresh->get_date_paid() );
+		return null !== $fresh && $fresh->is_paid() && null !== $fresh->get_date_paid();
 	}
 
 	/** Exactly-once duplicate: stop sender retries, claim kept. */
