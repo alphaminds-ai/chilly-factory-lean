@@ -257,8 +257,18 @@ class TestStory160(unittest.TestCase):
                      "webhook url localhost refused",
                      "invoice fee over cap refused"]:
             self.assertIn(name, FIXTURES)
-        ci = read(R / ".github/workflows/ci.yml")
-        self.assertIn("run-fixtures.php", ci)
+        # PHP fixtures are executed, not just shipped: CI installs
+        # php 8.3, so this runs there; a lane without php skips only
+        # this execution, never the static matrix above.
+        import shutil, subprocess
+        php = shutil.which("php")
+        if php is None:
+            self.skipTest("no php binary on this lane; CI executes fixtures")
+        proc = subprocess.run(
+            [php, str(PLUGIN / "tests/run-fixtures.php")],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("FAIL ", proc.stdout)
 
 
 if __name__ == "__main__":
