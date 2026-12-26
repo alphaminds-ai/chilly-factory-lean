@@ -374,8 +374,10 @@ class TestStory160(unittest.TestCase):
             self.assertIn(token, WEBHOOK + CORE)
         handle = WEBHOOK[WEBHOOK.index("function handle"):
                          WEBHOOK.index("function order_guard")]
-        self.assertGreaterEqual(handle.count("claim_owned_now( $claim"), 2)
-        self.assertLess(handle.rindex("claim_owned_now( $claim"),
+        self.assertGreaterEqual(
+            handle.count("claim_owned_now( $claim")
+            + handle.count("claim_is_owned( $raw_now"), 2)
+        self.assertLess(handle.rindex("claim_is_owned( $raw_now"),
                         handle.index("$order->payment_complete"))
         self.assertLess(WEBHOOK.index("chilly_sweeproute_lock_order"),
                         WEBHOOK.index("chilly_sweeproute_cas_order_on_hold"))

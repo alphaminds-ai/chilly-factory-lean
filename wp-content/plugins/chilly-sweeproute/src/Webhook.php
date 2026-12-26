@@ -217,9 +217,10 @@ final class Webhook {
 				return self::reject( 'completion_failed', 500 );
 			}
 			$order = $bound;
-			// Ownership re-verified from the database immediately
-			// before payment_complete, the last possible moment.
-			if ( ! self::claim_owned_now( $claim, $claim_value ) ) {
+			// Ownership re-verified from the raw database row
+			// immediately before payment_complete, the last moment.
+			$raw_now = self::claim_raw( $claim );
+			if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 				return self::reject( 'duplicate_in_progress', 503 );
 			}
 			try {

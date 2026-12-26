@@ -223,9 +223,6 @@ class Gateway extends \WC_Payment_Gateway {
 			return $this->fail( __( 'This order is being updated. Check the order status before paying.', 'chilly-sweeproute' ) );
 		}
 		try {
-			if ( ! chilly_sweeproute_on_test2() ) {
-				return $this->fail( __( 'This payment gateway runs on the test2 test merchant only. No payment was taken.', 'chilly-sweeproute' ) );
-			}
 			chilly_sweeproute_bust_settings_cache();
 			$this->init_settings();
 			$this->enabled = (string) $this->get_option( 'enabled', 'no' );
