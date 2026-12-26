@@ -39,17 +39,19 @@ final class Webhook {
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
 		// Kill-switch decision, intended: the gateway enabled
-		// setting and the gateway module flag are deliberately
-		// NOT checked here. Disabling the gateway stops new
-		// checkout, process_payment and deposit instructions,
-		// but a signed payment.complete for an invoice the
-		// customer already paid must still complete the order;
-		// stranding paid funds behind the kill switch would be
-		// the worse failure. That is the Story 162 drain mode:
-		// webhook module on, gateway module off. The webhook
-		// module flag itself IS checked: with it off, no
-		// completion endpoint exists at all. Every other guard
-		// below still applies in full.
+		// flag is deliberately NOT checked here. Disabling the
+		// gateway stops new checkout, process_payment and
+		// deposit instructions, but a signed payment.complete
+		// for an invoice the customer already paid must still
+		// complete the order; stranding paid funds behind the
+		// kill switch would be the worse failure. Every other
+		// guard below still applies in full.
+		// Story 162 drain mode is the same decision at module
+		// level: the gateway module flag is not checked here
+		// either, so webhook on and gateway off still completes
+		// an already-paid order. The webhook module flag itself
+		// is checked below: with it off, no completion endpoint
+		// exists at all.
 		if ( ! chilly_sweeproute_on_test2()
 			|| ! chilly_sweeproute_module_enabled( 'webhook' )
 		) {
