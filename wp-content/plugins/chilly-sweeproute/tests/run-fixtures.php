@@ -203,4 +203,39 @@ unset( $bad['feeTerms'] );
 $check( 'invoice fee terms missing refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
 $check( 'fee terms evidence parsed', 1000000 === ( SweepRouteCore::fee_terms( $body )['flatFeeUsdMicros'] ?? null ) );
 
+// Repair: exact test2 host gate, wrong hosts fail closed. Strict
+// string equality: no case folding, trailing dot or whitespace.
+$check( 'test2 host wrong host refused', ! SweepRouteCore::is_test2_host( 'example.com' ) );
+$check( 'test2 host uppercase refused', ! SweepRouteCore::is_test2_host( 'TEST2.BLACKBYTE.NET' ) );
+$check( 'test2 host trailing dot refused', ! SweepRouteCore::is_test2_host( 'test2.blackbyte.net.' ) );
+$check( 'test2 host whitespace refused', ! SweepRouteCore::is_test2_host( ' test2.blackbyte.net' ) );
+$check( 'test2 host empty refused', ! SweepRouteCore::is_test2_host( '' ) );
+$check( 'test2 host suffix refused', ! SweepRouteCore::is_test2_host( 'test2.blackbyte.net.evil.example' ) );
+$check( 'test2 host port refused', ! SweepRouteCore::is_test2_host( 'test2.blackbyte.net:443' ) );
+$check( 'webhook url wrong host refused', ! SweepRouteCore::validate_webhook_url( 'https://example.com/wp-json/chilly-sweeproute/v1/webhook' ) );
+$check( 'payload wrong host webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://example.com/wp-json/chilly-sweeproute/v1/webhook', $fixture_value ) );
+
+// Repair: post-remote reload binding (invoice meta swapped/deleted
+// during the remote call must fail closed, never silently rebind).
+$other_invoice = '0x' . str_repeat( 'b', 64 );
+$reload = static fn ( string $pi, string $pe, string $pd, string $pr, string $fi, string $fe, string $fd, string $fr ): string =>
+	SweepRouteCore::reload_binding_verdict( $pi, $pe, $pd, $pr, $fi, $fe, $fd, $fr, $salt, '10000000', $deposit_addr, $recipient );
+$check( 'reload binding first attempt empty ok', 'ok' === $reload( '', '', '', '', '', '', '', '' ) );
+$check( 'reload binding first attempt concurrent same ok', 'ok' === $reload( '', '', '', '', $salt, '10000000', $deposit_addr, $recipient ) );
+$check( 'reload binding first attempt foreign invoice refused', 'invoice_binding_mismatch' === $reload( '', '', '', '', $other_invoice, '10000000', $deposit_addr, $recipient ) );
+$check( 'reload binding retry unchanged ok', 'ok' === $reload( $salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
+$check( 'reload binding invoice swapped refused', 'invoice_binding_mismatch' === $reload( $salt, '10000000', $deposit_addr, $recipient, $other_invoice, '10000000', $deposit_addr, $recipient ) );
+$check( 'reload binding invoice deleted refused', 'invoice_binding_mismatch' === $reload( $salt, '10000000', $deposit_addr, $recipient, '', '', '', '' ) );
+$check( 'reload binding expected swapped refused', 'invoice_binding_mismatch' === $reload( $salt, '10000000', $deposit_addr, $recipient, $salt, '12000000', $deposit_addr, $recipient ) );
+$check( 'reload binding deposit swapped refused', 'invoice_binding_mismatch' === $reload( $salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $recipient, $recipient ) );
+
+// Repair: claim ownership re-verified from the raw database value;
+// a stale holder after takeover is never the owner, and a corrupted
+// non-string (serialized) stored claim is never owned either.
+$check( 'claim owned exact ok', SweepRouteCore::claim_is_owned( $claim_a, $claim_a ) );
+$check( 'claim owned takeover refused', ! SweepRouteCore::claim_is_owned( $claim_b, $claim_a ) );
+$check( 'claim owned missing refused', ! SweepRouteCore::claim_is_owned( '', $claim_a ) );
+$check( 'claim owned serialized refused', ! SweepRouteCore::claim_is_owned( 'a:0:{}', $claim_a ) );
+$check( 'claim serialized stale takeoverable', SweepRouteCore::claim_is_stale( 'a:0:{}', $now ) );
+
 exit( $fail > 0 ? 1 : 0 );

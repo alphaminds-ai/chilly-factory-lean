@@ -62,12 +62,13 @@ class TestStory160(unittest.TestCase):
         # Reachable instructions: on-hold orders cannot use order-pay
         # (needs_payment is pending/failed only), so redirect to the
         # order-received page where the thankyou hook shows them.
-        self.assertIn("get_return_url( $fresh )", GATEWAY)
+        self.assertIn("get_return_url( $bound )", GATEWAY)
         self.assertNotIn("get_checkout_payment_url", GATEWAY)
         self.assertIn("'woocommerce_thankyou_' . $this->id", GATEWAY)
         self.assertIn("payment_instructions", GATEWAY)
         self.assertIn("Deposit address", GATEWAY)
-        self.assertIn("add_option( $claim", WEBHOOK)  # atomic exactly-once
+        self.assertIn("acquire_claim( $claim", WEBHOOK)  # atomic exactly-once
+        self.assertIn("INSERT IGNORE INTO {$wpdb->options}", WEBHOOK)
         self.assertIn("'duplicate'", WEBHOOK)
         self.assertIn("underpaid", CORE)
         self.assertIn("overpaid", CORE)
@@ -100,11 +101,11 @@ class TestStory160(unittest.TestCase):
         # Guard runs before the atomic claim / completion, and again
         # on a fresh load after claiming / takeover.
         self.assertLess(WEBHOOK.index("order_guard( $order"),
-                        WEBHOOK.index("add_option( $claim"))
-        self.assertLess(WEBHOOK.index("add_option( $claim"),
-                        WEBHOOK.index("payment_complete"))
+                        WEBHOOK.index("acquire_claim( $claim"))
+        self.assertLess(WEBHOOK.index("acquire_claim( $claim"),
+                        WEBHOOK.index("$order->payment_complete"))
         self.assertLess(WEBHOOK.rindex("order_guard( $order"),
-                        WEBHOOK.index("payment_complete"))
+                        WEBHOOK.index("$order->payment_complete"))
         for status in ["'pending'", "'on-hold'", "'failed'"]:
             self.assertIn(status, CORE)
 
@@ -113,9 +114,9 @@ class TestStory160(unittest.TestCase):
                       "is_paid()", "already_paid"]:
             self.assertIn(token, CORE + GATEWAY)
         guard = GATEWAY.index("process_payment_verdict")
-        self.assertLess(guard, GATEWAY.index("wp_remote_post"))
+        self.assertLess(guard, GATEWAY.index("wp_safe_remote_post"))
         self.assertLess(guard, GATEWAY.index("update_meta_data"))
-        self.assertLess(guard, GATEWAY.index("update_status"))
+        self.assertLess(guard, GATEWAY.index("chilly_sweeproute_cas_order_on_hold"))
 
     def test_payment_complete_result_checked_and_claim_released(self):
         self.assertIn("$completed = $order->payment_complete", WEBHOOK)
@@ -183,7 +184,7 @@ class TestStory160(unittest.TestCase):
         # Redirect target is order-received; thankyou hook is wired;
         # instructions show only unpaid, own method, payable status
         # (on-hold included), so the redirect lands on instructions.
-        self.assertIn("'redirect' => $this->get_return_url( $fresh )", GATEWAY)
+        self.assertIn("'redirect' => $this->get_return_url( $bound )", GATEWAY)
         self.assertIn("woocommerce_thankyou_", GATEWAY)
         self.assertIn("PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' )", CORE)
         instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
@@ -192,8 +193,8 @@ class TestStory160(unittest.TestCase):
             self.assertIn(token, instr)
 
     def test_process_payment_reload_after_remote(self):
-        remote = GATEWAY.index("wp_remote_post")
-        reload_at = GATEWAY.index("$fresh = wc_get_order", remote)
+        remote = GATEWAY.index("wp_safe_remote_post")
+        reload_at = GATEWAY.index("$fresh = chilly_sweeproute_fresh_order", remote)
         self.assertLess(remote, reload_at)
         # Fresh verdict/currency/total/method/binding before writes.
         for token in ["process_payment_verdict(", "get_date_paid()",
@@ -202,11 +203,12 @@ class TestStory160(unittest.TestCase):
                       "hash_equals( $amount_units, $fresh_units )",
                       "retry_binding_verdict("]:
             self.assertIn(token, GATEWAY[reload_at:])
-        self.assertLess(reload_at, GATEWAY.index("$fresh->update_meta_data"))
-        self.assertLess(reload_at, GATEWAY.index("$fresh->update_status"))
+        self.assertLess(reload_at, GATEWAY.index("$bound->update_meta_data"))
+        self.assertLess(reload_at, GATEWAY.index("chilly_sweeproute_cas_order_on_hold"))
         # No unconditional writes on the pre-remote order object.
         self.assertNotIn("$order->update_meta_data", GATEWAY)
-        self.assertNotIn("$order->update_status", GATEWAY)
+        self.assertNotIn("update_status", GATEWAY)
+        self.assertIn("$bound->save_meta_data()", GATEWAY)
         # Enabled rechecked before and after the remote call.
         self.assertGreaterEqual(GATEWAY.count("'yes' !== $this->enabled"), 2)
         self.assertLess(GATEWAY.index("'yes' !== $this->enabled"), remote)
@@ -221,7 +223,7 @@ class TestStory160(unittest.TestCase):
         # Pre-remote binding check and post-reload binding check.
         self.assertGreaterEqual(GATEWAY.count("retry_binding_verdict("), 2)
         self.assertLess(GATEWAY.index("retry_binding_verdict("),
-                        GATEWAY.index("wp_remote_post"))
+                        GATEWAY.index("wp_safe_remote_post"))
 
     def test_webhook_claim_recovery(self):
         for token in ["claim_value", "claim_is_stale", "CLAIM_TTL_SECONDS",
@@ -233,7 +235,7 @@ class TestStory160(unittest.TestCase):
         # with a held claim; stale terminal claim is released.
         self.assertLess(WEBHOOK.index("order_guard( $order"),
                         WEBHOOK.index("duplicate_in_progress"))
-        self.assertIn("claim_is_stale( $held_value", WEBHOOK)
+        self.assertIn("claim_is_stale( $held_raw", WEBHOOK)
         # Exception path releases only when fresh load is unpaid.
         catch_at = WEBHOOK.index("catch (")
         self.assertIn("release_claim_if_unpaid", WEBHOOK[catch_at:])
@@ -272,6 +274,149 @@ class TestStory160(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("FAIL ", proc.stdout)
+
+    # --- Repair: exact test2 host gate everywhere, fail closed ---
+    def test_test2_host_gate_exact_everywhere(self):
+        self.assertIn("'test2.blackbyte.net' === wp_parse_url( home_url(), PHP_URL_HOST )", MAIN)
+        self.assertIn("'test2.blackbyte.net' === $host", CORE)
+        self.assertNotIn("strtolower( rtrim( trim( $host )", CORE)
+        for text in [MAIN, GATEWAY, WEBHOOK, BLOCKS, CORE]:
+            self.assertNotIn("HTTP_HOST", text)
+        init = MAIN[MAIN.index("function chilly_sweeproute_init"):]
+        self.assertLess(init.index("chilly_sweeproute_on_test2()"),
+                        init.index("woocommerce_payment_gateways"))
+        self.assertLess(init.index("chilly_sweeproute_on_test2()"),
+                        init.index("rest_api_init"))
+        self.assertLess(MAIN.index("chilly_sweeproute_on_test2()"),
+                        MAIN.index("declare_compatibility"))
+        self.assertLess(WEBHOOK.index("chilly_sweeproute_on_test2()"),
+                        WEBHOOK.index("register_rest_route"))
+        handle = WEBHOOK[WEBHOOK.index("function handle"):]
+        for token in ["CHILLY_SWEEPROUTE_WEBHOOK_SECRET", "verify_signature",
+                      "acquire_claim", "payment_complete"]:
+            self.assertLess(handle.index("chilly_sweeproute_on_test2()"),
+                            handle.index(token))
+        process = GATEWAY[GATEWAY.index("function process_payment"):]
+        self.assertLess(process.index("chilly_sweeproute_on_test2()"),
+                        process.index("wp_safe_remote_post"))
+        avail = GATEWAY[GATEWAY.index("function is_available"):
+                        GATEWAY.index("function process_payment")]
+        self.assertIn("chilly_sweeproute_on_test2()", avail)
+        instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
+        self.assertLess(instr.index("chilly_sweeproute_on_test2()"),
+                        instr.index("Deposit address"))
+        self.assertIn("chilly_sweeproute_on_test2()",
+                      BLOCKS[BLOCKS.index("function is_active"):])
+
+    def test_fixtures_cover_wrong_host(self):
+        for name in ["test2 host exact ok", "test2 host live refused",
+                     "test2 host subdomain refused",
+                     "test2 host wrong host refused",
+                     "test2 host uppercase refused",
+                     "test2 host trailing dot refused",
+                     "test2 host whitespace refused",
+                     "test2 host empty refused",
+                     "test2 host suffix refused",
+                     "test2 host port refused",
+                     "webhook url wrong host refused",
+                     "payload wrong host webhook refused"]:
+            self.assertIn(name, FIXTURES)
+
+    # --- Repair HIGH: cache bust + lock + atomic DB CAS ---
+    def test_cache_bust_lock_and_cas_helpers(self):
+        for token in ["clean_post_cache", "wp_cache_delete( $order_id, 'orders' )",
+                      "wp_cache_delete( $order_id, 'order_meta' )",
+                      "wp_cache_delete( 'alloptions', 'options' )",
+                      "wp_cache_delete( 'notoptions', 'options' )",
+                      "chilly_sweeproute_fresh_order",
+                      "SELECT GET_LOCK(%s, %d)", "SELECT RELEASE_LOCK(%s)",
+                      "chilly_sweeproute_cas_order_on_hold",
+                      "wc_orders o", "wc_order_operational_data",
+                      "wc_orders_meta", "date_paid_gmt IS NULL",
+                      "o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')",
+                      "o.payment_method = 'chilly_sweeproute'",
+                      "o.currency = 'USD'", "CAST(o.total_amount AS DECIMAL(26,8))",
+                      "{$wpdb->posts} p", "{$wpdb->postmeta}",
+                      "p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')",
+                      "_payment_method", "_order_currency", "_order_total",
+                      "_date_paid", "SET o.status = 'wc-on-hold'",
+                      "SET p.post_status = 'wc-on-hold'",
+                      "woocommerce_custom_orders_table_enabled"]:
+            self.assertIn(token, MAIN)
+        self.assertNotIn("wc_get_order(", GATEWAY)
+        self.assertNotIn("wc_get_order(", WEBHOOK)
+        self.assertIn("chilly_sweeproute_bust_settings_cache()", GATEWAY)
+        self.assertIn("chilly_sweeproute_bust_settings_cache()", BLOCKS)
+
+    def test_process_payment_lock_cas_ordering(self):
+        remote = GATEWAY.index("wp_safe_remote_post")
+        lock = GATEWAY.index("chilly_sweeproute_lock_order", remote)
+        fresh = GATEWAY.index("$fresh = chilly_sweeproute_fresh_order", remote)
+        cas = GATEWAY.index("chilly_sweeproute_cas_order_on_hold", remote)
+        meta = GATEWAY.index("$bound->update_meta_data")
+        self.assertLess(remote, lock)
+        self.assertLess(lock, fresh)
+        self.assertLess(fresh, cas)
+        self.assertLess(cas, meta)
+        self.assertLess(meta, GATEWAY.index("$bound->save_meta_data()"))
+        self.assertIn("finally", GATEWAY)
+        self.assertIn("chilly_sweeproute_unlock_order", GATEWAY)
+        self.assertGreaterEqual(
+            GATEWAY.count("chilly_sweeproute_bust_settings_cache()"), 3)
+
+    def test_webhook_lock_cas_and_claim_ownership(self):
+        for token in ["claim_raw", "claim_owned_now", "claim_is_owned",
+                      "SELECT option_value FROM {$wpdb->options}",
+                      "chilly_sweeproute_lock_order",
+                      "chilly_sweeproute_cas_order_on_hold",
+                      "chilly_sweeproute_fresh_order",
+                      "chilly_sweeproute_unlock_order"]:
+            self.assertIn(token, WEBHOOK + CORE)
+        handle = WEBHOOK[WEBHOOK.index("function handle"):
+                         WEBHOOK.index("function order_guard")]
+        self.assertGreaterEqual(handle.count("claim_owned_now( $claim"), 2)
+        self.assertLess(handle.rindex("claim_owned_now( $claim"),
+                        handle.index("$order->payment_complete"))
+        self.assertLess(WEBHOOK.index("chilly_sweeproute_lock_order"),
+                        WEBHOOK.index("chilly_sweeproute_cas_order_on_hold"))
+        self.assertLess(WEBHOOK.index("chilly_sweeproute_cas_order_on_hold"),
+                        WEBHOOK.index("$order->payment_complete"))
+        release = WEBHOOK[WEBHOOK.index("function release_claim_if_unpaid"):]
+        self.assertIn("chilly_sweeproute_fresh_order", release)
+        self.assertNotIn("$order->save()", WEBHOOK)
+
+    # --- Repair LOW: safe remote, non-string claim, reload rebind ---
+    def test_safe_remote_and_nonstring_claim(self):
+        self.assertIn("wp_safe_remote_post(", GATEWAY)
+        self.assertNotIn("wp_remote_post(", GATEWAY.replace(
+            "wp_safe_remote_post(", ""))
+        self.assertIn("$held_raw = self::claim_raw( $claim )", WEBHOOK)
+        self.assertIn("takeover_claim( $claim, $held_raw, $claim_value )", WEBHOOK)
+        self.assertIn("release_claim( $claim, $held_raw )", WEBHOOK)
+        self.assertNotIn("get_option( $claim", WEBHOOK)
+        for name in ["claim owned exact ok", "claim owned takeover refused",
+                     "claim owned missing refused",
+                     "claim owned serialized refused",
+                     "claim serialized stale takeoverable"]:
+            self.assertIn(name, FIXTURES)
+
+    def test_reload_binding_verdict(self):
+        self.assertIn("reload_binding_verdict", CORE)
+        self.assertIn("reload_binding_verdict(", GATEWAY)
+        self.assertLess(GATEWAY.index("$pre_invoice"),
+                        GATEWAY.index("wp_safe_remote_post"))
+        self.assertLess(GATEWAY.index("wp_safe_remote_post"),
+                        GATEWAY.index("reload_binding_verdict("))
+        for name in ["reload binding first attempt empty ok",
+                     "reload binding first attempt concurrent same ok",
+                     "reload binding first attempt foreign invoice refused",
+                     "reload binding retry unchanged ok",
+                     "reload binding invoice swapped refused",
+                     "reload binding invoice deleted refused",
+                     "reload binding expected swapped refused",
+                     "reload binding deposit swapped refused"]:
+            self.assertIn(name, FIXTURES)
+
 
 
 if __name__ == "__main__":

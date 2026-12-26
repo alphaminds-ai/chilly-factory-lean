@@ -80,9 +80,15 @@ class Gateway extends \WC_Payment_Gateway {
 		);
 	}
 
-	/** Only USD orders can be priced 1:1 in test USDC. */
+	/** Test2 host only, enabled in the database, USD orders only. */
 	public function is_available(): bool {
-		return chilly_sweeproute_on_test2() && 'yes' === $this->enabled && 'USD' === get_woocommerce_currency();
+		if ( ! chilly_sweeproute_on_test2() ) {
+			return false;
+		}
+		chilly_sweeproute_bust_settings_cache();
+		$this->init_settings();
+		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
+		return 'yes' === $this->enabled && 'USD' === get_woocommerce_currency();
 	}
 
 	/**

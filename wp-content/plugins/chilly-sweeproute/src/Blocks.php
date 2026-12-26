@@ -20,6 +20,7 @@ class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\Abstra
 	protected $name = 'chilly_sweeproute';
 
 	public function initialize(): void {
+		chilly_sweeproute_bust_settings_cache();
 		$this->settings = get_option( 'woocommerce_chilly_sweeproute_settings', array() );
 	}
 
