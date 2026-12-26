@@ -15,8 +15,8 @@ minGrossAmount string}, webhookUrl, webhookSecret}; response
 {id/salt, chainId, orderId, recipient, operatorCollector,
 token, expectedDecimals 6, expectedAmount, minGrossAmount,
 depositAddress, status, receivedAmount, feeTerms, custody}.
-Webhook header X-SweepRoute-Signature "t=<ts>,v1=<hex>",
-HMAC-SHA256 over "<ts>.<raw body>", event payment.confirmed,
+Webhook header X-SweepRoute-Signature "t=TS,v1=HEX",
+HMAC-SHA256 over "TS.RAW-BODY", event payment.confirmed,
 payload {eventId, event, invoiceId, chainId, receivedAmount
 string, confirmations}. The cloud invoice has no expiry field;
 late-payment policy is therefore: exact amount still completes,
