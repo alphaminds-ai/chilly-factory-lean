@@ -699,9 +699,10 @@ class TestStory160(unittest.TestCase):
         # second order cannot complete it).
         rec = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):GATEWAY.index("function payment_instructions")]
         self.assertEqual(
-            rec.count("chilly_sweeproute_invoice_reserved_for("), 2)
+            rec.count("chilly_sweeproute_invoice_reserved_for("), 1)
+        # Last-moment re-verify reads the raw reservation row.
         self.assertLess(
-            rec.rindex("chilly_sweeproute_invoice_reserved_for("),
+            rec.rindex("chilly_sweeproute_invoice_reservation_key("),
             rec.index("->payment_complete"))
         # Webhook verifies before the duplicate answer/claim and
         # again inside the lock immediately before completion.

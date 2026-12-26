@@ -651,10 +651,16 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 			return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
 		}
-		// Reservation re-verified at the last moment: a stale claim
-		// holder on a second order sharing this invoice must not
-		// complete it. Release only our claim, never the reservation.
-		if ( ! chilly_sweeproute_invoice_reserved_for( $invoice_id, $order->get_id() ) ) {
+		// Reservation re-verified from the raw row at the last
+		// moment: a stale claim holder on a second order sharing
+		// this invoice must not complete it. Release only our
+		// claim, never the reservation.
+		$reservation_raw = chilly_sweeproute_claim_raw(
+			chilly_sweeproute_invoice_reservation_key( $invoice_id )
+		);
+		if ( null === $reservation_raw
+			|| ! hash_equals( (string) $order->get_id(), $reservation_raw )
+		) {
 			chilly_sweeproute_release_claim( $claim, $claim_value );
 			chilly_sweeproute_add_order_note_quietly( $order, 'SweepRoute invoice is reserved for a different order; manual review required, order not auto-completed.' );
 			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
