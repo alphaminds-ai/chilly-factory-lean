@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Chilly SweepRoute Gateway (testnet)
- * Description: Story 160. Native WooCommerce gateway for SweepRoute, test2 test merchant only, Base Sepolia test USDC. Dry-run provisioning stays on; no real money, no mainnet. Secrets are wp-config constants entered by Sohail: CHILLY_SWEEPROUTE_API_TOKEN, CHILLY_SWEEPROUTE_WEBHOOK_SECRET. Never printed or committed.
+ * Description: Story 160. Native WooCommerce gateway for SweepRoute, test2 test merchant only, Base Sepolia test USDC. Dry-run provisioning stays on; no real money, no mainnet. Operator-issued secrets are wp-config constants: CHILLY_SWEEPROUTE_API_TOKEN, CHILLY_SWEEPROUTE_WEBHOOK_SECRET. Never printed or committed.
  * Version: 0.2.0
  * Requires PHP: 8.3
  * WC requires at least: 8.0

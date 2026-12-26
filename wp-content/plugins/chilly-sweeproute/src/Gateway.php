@@ -61,21 +61,21 @@ class Gateway extends \WC_Payment_Gateway {
 			'endpoint_url'       => array(
 				'title'       => __( 'SweepRoute endpoint', 'chilly-sweeproute' ),
 				'type'        => 'url',
-				'description' => __( 'HTTPS invoice endpoint. Host must be on the allowlist (default cloud Worker host).', 'chilly-sweeproute' ),
-				'default'     => 'https://' . SweepRouteCore::DEFAULT_HOST . '/v1/invoices',
+				'description' => __( 'HTTPS operator invoice endpoint. Host must be on the allowlist (default operator node host; cloud hosts are refused).', 'chilly-sweeproute' ),
+				'default'     => 'https://' . SweepRouteCore::DEFAULT_HOST . '/api/v1/invoices',
 				'desc_tip'    => true,
 			),
 			'recipient'          => array(
 				'title'       => __( 'Merchant recipient address', 'chilly-sweeproute' ),
 				'type'        => 'text',
-				'description' => __( 'Testnet merchant wallet that receives the merchant share.', 'chilly-sweeproute' ),
+				'description' => __( 'Testnet merchant wallet on the operator project; must match it exactly. Evidence and binding only, never sent to the operator.', 'chilly-sweeproute' ),
 				'default'     => '',
 				'desc_tip'    => true,
 			),
 			'operator_collector' => array(
 				'title'       => __( 'Operator collector address', 'chilly-sweeproute' ),
 				'type'        => 'text',
-				'description' => __( 'Testnet operator wallet that receives the operator share.', 'chilly-sweeproute' ),
+				'description' => __( 'Testnet operator wallet on the operator tenant; must match it exactly. Evidence only, never sent to the operator.', 'chilly-sweeproute' ),
 				'default'     => '',
 				'desc_tip'    => true,
 			),
@@ -125,7 +125,7 @@ class Gateway extends \WC_Payment_Gateway {
 		// Order-state guard before any remote call or meta write: only
 		// an order that needs payment, or an unpaid on-hold order
 		// already bound to our invoice (idempotent retry, same
-		// Idempotency-Key). Never force a paid/foreign order on-hold.
+		// operator orderId). Never force a paid/foreign order on-hold.
 		$state = SweepRouteCore::process_payment_verdict(
 			$order->needs_payment(),
 			$order->is_paid(),
@@ -174,18 +174,15 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( 'ok' !== $binding ) {
 			return $this->fail( __( 'This order is already bound to a different SweepRoute invoice. No payment was taken.', 'chilly-sweeproute' ) );
 		}
-		$bearer_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
-		$hook_value    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
-		if ( '' === $bearer_value || ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
+		$api_key_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
+		if ( '' === $api_key_value || ! SweepRouteCore::is_address( $recipient )
+			|| ! SweepRouteCore::is_address( $operator )
+			|| ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
 		}
 		$payload = SweepRouteCore::invoice_payload(
 			$order->get_id(),
-			$amount_units,
-			$recipient,
-			$operator,
-			rest_url( Webhook::ROUTE_NAMESPACE . Webhook::ROUTE_PATH ),
-			$hook_value
+			$amount_units
 		);
 		if ( null === $payload ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
@@ -219,8 +216,7 @@ class Gateway extends \WC_Payment_Gateway {
 				'limit_response_size' => SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES + 1,
 				'headers'     => array(
 					'Content-Type'    => 'application/json',
-					'Authorization'   => 'Bearer ' . $bearer_value,
-					'Idempotency-Key' => 'chilly-sweeproute-order-' . $order->get_id(),
+					'X-API-Key'       => $api_key_value,
 				),
 				'body'        => wp_json_encode( $payload ),
 			)
@@ -237,10 +233,17 @@ class Gateway extends \WC_Payment_Gateway {
 			return $this->fail( __( 'SweepRoute invoice response was too large. No payment was taken.', 'chilly-sweeproute' ) );
 		}
 		$body = json_decode( $raw_body, true );
+		if ( 409 === $status && '' !== $pre_invoice ) {
+			// Operator orderId is unique per project: a bound retry
+			// re-creating the same order gets a conflict, and the
+			// stored invoice state is the truth. Serve it, never
+			// mint or bind a second invoice for this order.
+			return $this->bound_retry_response( $order );
+		}
 		if ( $status < 200 || $status >= 300 || ! is_array( $body ) ) {
 			return $this->fail( __( 'SweepRoute invoice creation failed. No payment was taken.', 'chilly-sweeproute' ) );
 		}
-		$deposit = SweepRouteCore::validate_invoice_response( $body, $order->get_id(), $amount_units, $recipient, $operator );
+		$deposit = SweepRouteCore::validate_invoice_response( $body, $order->get_id(), $amount_units );
 		if ( null === $deposit ) {
 			return $this->fail( __( 'SweepRoute invoice did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
 		}
@@ -250,7 +253,7 @@ class Gateway extends \WC_Payment_Gateway {
 		// onto, a second order loses the insert-ignore race here
 		// and fails closed, instead of only being stopped later by
 		// the webhook duplicate lookup after the customer paid.
-		$invoice_id = SweepRouteCore::canonical_invoice_id( (string) $body['id'] );
+		$invoice_id = SweepRouteCore::canonical_invoice_id( (string) ( $body['payment']['id'] ?? '' ) );
 		if ( ! chilly_sweeproute_reserve_invoice_deposit( $invoice_id, $deposit, $order->get_id() ) ) {
 			chilly_sweeproute_add_order_note_once( $order, 'reservation|' . $invoice_id . '|' . strtolower( $deposit ), 'SweepRoute invoice or deposit address is reserved for a different order; manual review required, do not pay this invoice.' );
 			return $this->fail( __( 'Payment needs manual review. Do not pay this invoice; contact support.', 'chilly-sweeproute' ) );
@@ -329,8 +332,8 @@ class Gateway extends \WC_Payment_Gateway {
 			if ( null === $fee_terms || null === $split ) {
 				return $this->fail( __( 'SweepRoute fee terms did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
 			}
-			$invoice_status  = (string) ( $body['status'] ?? '' );
-			$received_units  = (string) ( $body['receivedAmount'] ?? '' );
+			$invoice_status  = (string) ( $body['payment']['status'] ?? '' );
+			$received_units  = (string) ( $body['payment']['receivedAmount'] ?? '' );
 			$payment_verdict = SweepRouteCore::invoice_payment_verdict(
 				$invoice_status,
 				$received_units,
@@ -621,7 +624,7 @@ class Gateway extends \WC_Payment_Gateway {
 	}
 
 	/**
-	 * Complete an order whose invoice the cloud already reports
+	 * Complete an order whose invoice the operator already reports
 	 * confirmed/swept at the exact amount. Same claim key and
 	 * checked completion as the webhook; expired or claimed
 	 * orders fail closed for manual review.
@@ -670,7 +673,7 @@ class Gateway extends \WC_Payment_Gateway {
 		// path cannot know, so the per-order lock held by the
 		// caller plus the paid/transaction-id re-checks below are
 		// what serialise reconciliation against the webhook.
-		$claim       = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_CONFIRMED . ':' . $invoice_id );
+		$claim       = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_COMPLETE . ':' . $invoice_id );
 		$claim_value = SweepRouteCore::claim_value( $order->get_id(), time(), bin2hex( random_bytes( 16 ) ) );
 		$held_raw    = chilly_sweeproute_claim_raw( $claim );
 		if ( null === $held_raw ) {

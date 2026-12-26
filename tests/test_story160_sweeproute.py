@@ -1,4 +1,4 @@
-"""Story 160: SweepRoute gateway, testnet only, real cloud contract.
+"""Story 160/161: SweepRoute gateway, testnet only, operator contract.
 
 PHP core checked statically here (no php binary on this lane); the
 same fixtures ship as run-fixtures.php for php runs. The Python
@@ -37,18 +37,19 @@ class TestStory160(unittest.TestCase):
             self.assertTrue(text, name + " missing")
 
     def test_real_contract_not_invented(self):
-        for token in ["payment.confirmed", "84532", "minGrossAmount",
-                      "operatorCollector", "webhookUrl", "webhookSecret",
+        for token in ["payment.complete", "84532", "baseAmount",
+                      "expectedAmount", "platformFee", "operatorFee",
                       "depositAddress", "receivedAmount", "eventId",
-                      "X-SweepRoute-Signature".lower(), "Idempotency-Key"]:
+                      "x-sweeproute-signature", "X-API-Key"]:
             self.assertIn(token, CORE + GATEWAY + WEBHOOK)
-        for invented in ["'payment_complete'", "payment.complete",
-                         "base-sepolia", "'coin'", "'invoice_id' =>"]:
+        for invented in ["'payment_complete'", "payment.confirmed",
+                         "base-sepolia", "'coin'", "'invoice_id' =>",
+                         "webhookSecret", "minGrossAmount"]:
             self.assertNotIn(invented, CORE + GATEWAY + WEBHOOK)
 
     def test_signature_contract_mirror(self):
         secret, now = "x" * 32, 1_800_000_000
-        body = json.dumps({"event": "payment.confirmed"}, separators=(",", ":"))
+        body = json.dumps({"event": "payment.complete"}, separators=(",", ":"))
         sig = hmac.new(secret.encode(), f"{now}.{body}".encode(),
                        hashlib.sha256).hexdigest()
         self.assertEqual(len(sig), 64)
@@ -77,7 +78,7 @@ class TestStory160(unittest.TestCase):
     def test_secrets_constants_only(self):
         self.assertIn("CHILLY_SWEEPROUTE_API_TOKEN", GATEWAY)
         self.assertIn("CHILLY_SWEEPROUTE_WEBHOOK_SECRET", WEBHOOK)
-        self.assertNotIn("api_key", GATEWAY.lower().replace("api token", ""))
+        self.assertNotIn("sr_live_", GATEWAY)
 
     def test_blocks_and_compat(self):
         self.assertIn("AbstractPaymentMethodType", BLOCKS)
@@ -257,12 +258,12 @@ class TestStory160(unittest.TestCase):
     def test_repair10_host_gate_and_pins(self):
         for token in ["TEST2_HOST", "is_test2_host", "chilly_sweeproute_on_test2",
                       "home_url()", "validate_webhook_url", "fee_terms",
-                      "_chilly_sweeproute_fee_terms", "'/v1/invoices'"]:
+                      "_chilly_sweeproute_fee_terms", "'/api/v1/invoices'"]:
             self.assertIn(token, CORE + GATEWAY + WEBHOOK + BLOCKS + MAIN)
         self.assertNotIn("$_SERVER", CORE + GATEWAY + WEBHOOK + MAIN)
         for name in ["test2 host live refused", "endpoint wrong path refused",
                      "webhook url localhost refused",
-                     "invoice fee over cap refused"]:
+                     "invoice split mismatch refused"]:
             self.assertIn(name, FIXTURES)
         # PHP fixtures are executed, not just shipped: CI installs
         # php 8.3, so this runs there; a lane without php skips only
@@ -326,7 +327,7 @@ class TestStory160(unittest.TestCase):
                      "test2 host suffix refused",
                      "test2 host port refused",
                      "webhook url wrong host refused",
-                     "payload wrong host webhook refused"]:
+                     "payload negative amount refused"]:
             self.assertIn(name, FIXTURES)
 
     # --- Repair HIGH: cache bust + lock + atomic DB CAS ---
@@ -436,7 +437,7 @@ class TestStory160(unittest.TestCase):
                       "split_evidence_mismatch", "MIN_CONFIRMATIONS = 1",
                       "_chilly_sweeproute_invoice_created_at",
                       "_chilly_sweeproute_split_merchant_units",
-                      "reconcile_paid_invoice", "'swept'",
+                      "reconcile_paid_invoice", "'complete'",
                       "woocommerce_view_order"]:
             self.assertIn(token, CORE + GATEWAY + WEBHOOK)
         # Expiry and split guards run inside order_guard, i.e.
@@ -454,7 +455,7 @@ class TestStory160(unittest.TestCase):
         for name in ["expiry after window refused",
                      "split golden merchant operator platform",
                      "split ceiling bps fee",
-                     "invoice swept exact accepted",
+                     "invoice complete exact accepted",
                      "webhook guard failed refused no resurrection"]:
             self.assertIn(name, FIXTURES)
 
@@ -805,8 +806,8 @@ class TestStory160(unittest.TestCase):
             self.assertIn(token, CORE)
         self.assertIn("strtolower( $value )", CORE)
         self.assertNotIn("hash( 'sha256', $invoice_id )", MAIN)
-        self.assertIn("EVENT_CONFIRMED . ':' . $invoice_id", WEBHOOK)
-        self.assertIn("EVENT_CONFIRMED . ':' . $invoice_id", GATEWAY)
+        self.assertIn("EVENT_COMPLETE . ':' . $invoice_id", WEBHOOK)
+        self.assertIn("EVENT_COMPLETE . ':' . $invoice_id", GATEWAY)
         for name in ["canonical invoice uppercase lowered",
                      "webhook uppercase invoice ok",
                      "retry binding uppercase invoice ok",

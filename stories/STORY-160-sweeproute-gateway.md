@@ -1,5 +1,10 @@
 # Story 160: SweepRoute WooCommerce gateway, test2 test merchant only
 
+> SUPERSEDED 2026-12-27 by Story 161 (operator-only): the
+> cloud-direct contract below must not be used. Test2 talks only
+> to the self-hosted operator node. See
+> STORY-161-operator-only-gateway.md.
+
 Issue 242. Test2 only, live chilly.red parked and untouched.
 Dry-run provisioning stays on. No real money, no mainnet, no
 provisioning, payout, refund or supplier order. Sepolia test
