@@ -18,9 +18,11 @@ depositAddress, status, receivedAmount, feeTerms, custody}.
 Webhook header X-SweepRoute-Signature "t=TS,v1=HEX",
 HMAC-SHA256 over "TS.RAW-BODY", event payment.confirmed,
 payload {eventId, event, invoiceId, chainId, receivedAmount
-string, confirmations}. The cloud invoice has no expiry field;
-late-payment policy is therefore: exact amount still completes,
-under/over payment fails closed for manual review.
+string, confirmations}. The cloud invoice has no expiry field,
+so this plugin stores invoice creation time and enforces a
+bounded 60-minute testnet payment window: a confirmation after
+the window, or for a failed/cancelled/refunded order, fails
+closed for manual review and never resurrects the order.
 
 ## Contract
 - Classic + Blocks checkout gateway, disabled by default.
@@ -66,10 +68,24 @@ under/over payment fails closed for manual review.
   exact test2 webhook route. Invoice feeTerms (within SweepRoute
   caps), custody none and receivedAmount are verified and the
   fee terms stored on the order as split evidence.
-- Provisioning is not triggered; dry-run stays on. Exact split
-  proof (merchant + operator + platform = paid, deposit zero)
-  is SweepRoute-side evidence recorded at proof time, not
-  claimed by this plugin.
+- Split evidence: the invoice response carries feeTerms only
+  (flatFeeUsdMicros, platformFeeBps, operatorFeeBps, policyEpoch,
+  policySource; sweeproute-cloud responses.rs), no split amounts.
+  Expected merchant/operator/platform micro units are computed
+  with sweeproute-core ceiling arithmetic, stored on the order,
+  sum-checked in the webhook guard, and recorded in the audit
+  note with the invoice id. Actual swept balances remain
+  SweepRoute-side proof at testnet proof time. An invoice the
+  cloud already reports confirmed/swept at the exact amount is
+  reconciled through the same exactly-once claim; after expiry
+  it goes to manual review instead. Confirmations: the cloud
+  watcher sends only at its per-invoice required depth, which is
+  not exposed in the webhook/response, so the plugin checks the
+  sanity floor of 1. Claim/rejection options are the permanent
+  exactly-once record (one small row per event/reason); cleanup
+  is manual only, after the order is terminal and retention has
+  passed, never automatic. Blocks canMakePayment requires USD
+  in both settings and cart totals; the server re-checks.
 
 ## Evidence
 - Unit: tests/test_story160_sweeproute.py (contract mirror +

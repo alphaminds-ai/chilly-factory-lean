@@ -228,9 +228,12 @@ final class Webhook {
 				if ( $completed ) {
 					$order->add_order_note(
 						sprintf(
-							'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
+							'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
 							$data['invoiceId'],
 							$expected,
+							(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
+							(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
+							(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
 							(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
 						)
 					);
@@ -258,6 +261,21 @@ final class Webhook {
 
 	/** Full current-state guard for one order. Returns 'ok' or a reason. */
 	private static function order_guard( \WC_Order $order, string $expected ): string {
+		$expiry = SweepRouteCore::expiry_verdict(
+			(string) $order->get_meta( '_chilly_sweeproute_invoice_created_at' ),
+			time()
+		);
+		if ( 'ok' !== $expiry ) {
+			return $expiry; // Late/missing-time: manual review, no resurrection.
+		}
+		if ( ! SweepRouteCore::split_sum_matches(
+			(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
+			(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
+			(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
+			$expected
+		) ) {
+			return 'split_evidence_mismatch';
+		}
 		return SweepRouteCore::webhook_order_verdict(
 			$order->get_payment_method(),
 			$order->get_currency(),
@@ -372,7 +390,7 @@ final class Webhook {
 		);
 		if ( 1 === (int) $inserted ) {
 			self::bust_option_cache( $key );
-			$order->add_order_note( 'SweepRoute webhook rejected: ' . $reason );
+			$order->add_order_note( 'SweepRoute webhook rejected (manual review, order not completed): ' . $reason );
 		}
 	}
 

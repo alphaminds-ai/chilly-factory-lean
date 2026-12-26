@@ -15,8 +15,13 @@
 		label: el( Label ),
 		content: el( Content ),
 		edit: el( Content ),
-		canMakePayment: function () {
-			return true; /* Server refuses non-USD and bad config. */
+		canMakePayment: function ( args ) {
+			/* USD only, checked here and again on the server. */
+			if ( settings.currency !== 'USD' ) {
+				return false;
+			}
+			var totals = args && args.cartTotals;
+			return ! totals || totals.currency_code === 'USD';
 		},
 		ariaLabel: decode( settings.title || 'USDC (Base Sepolia testnet)' ),
 		supports: { features: settings.supports || [ 'products' ] }

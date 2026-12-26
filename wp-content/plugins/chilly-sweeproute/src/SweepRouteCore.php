@@ -33,8 +33,26 @@ final class SweepRouteCore {
 	/** Only host this testnet gateway may ever run on. */
 	public const TEST2_HOST      = 'test2.blackbyte.net';
 	public const WEBHOOK_PATH    = '/wp-json/chilly-sweeproute/v1/webhook';
-	/** Statuses a signed confirmation may still complete. */
-	public const PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' );
+	/**
+	 * Statuses a signed confirmation may still complete. Failed,
+	 * cancelled and refunded are terminal: a late webhook for them
+	 * fails closed for manual review and never resurrects them.
+	 */
+	public const PAYABLE_STATUSES = array( 'pending', 'on-hold' );
+	/**
+	 * Bounded testnet payment window, 60 minutes from invoice
+	 * creation. The cloud invoice has no expiry field, so creation
+	 * time is stored on the order and a confirmation after the
+	 * window fails closed for manual review.
+	 */
+	public const EXPIRY_SECONDS = 3600;
+	/**
+	 * Confirmations sanity floor. The cloud watcher sends
+	 * payment.confirmed only at its per-invoice required depth;
+	 * that threshold is not exposed in the webhook or invoice
+	 * response, so no higher value can be checked here.
+	 */
+	public const MIN_CONFIRMATIONS = 1;
 	/** A webhook claim older than this may be taken over (holder died). */
 	public const CLAIM_TTL_SECONDS = 300;
 
@@ -187,11 +205,13 @@ final class SweepRouteCore {
 			|| 1 !== preg_match( '/^0x[0-9a-fA-F]{64}$/', $id )
 			|| $id !== (string) ( $body['salt'] ?? '' )
 			|| ! self::is_address( $deposit )
-			|| ! in_array( (string) ( $body['status'] ?? '' ), array( 'pending', 'confirming', 'confirmed' ), true )
+			|| ! in_array( (string) ( $body['status'] ?? '' ), array( 'pending', 'confirming', 'confirmed', 'swept' ), true )
 			|| 'none' !== ( $body['custody'] ?? null )
 			|| ! is_string( $body['receivedAmount'] ?? null )
 			|| 1 !== preg_match( '/^\d+$/', (string) $body['receivedAmount'] )
-			|| null === self::fee_terms( $body )
+			|| ( in_array( (string) $body['status'], array( 'confirmed', 'swept' ), true )
+				&& $amount_units !== (string) $body['receivedAmount'] )
+			|| null === self::split_quote( $body, $amount_units )
 		) {
 			return null;
 		}
@@ -229,6 +249,157 @@ final class SweepRouteCore {
 			'policyEpoch'      => $fee['policyEpoch'],
 			'policySource'     => $fee['policySource'],
 		);
+	}
+
+	/**
+	 * Expected split from invoice feeTerms, integer micro units.
+	 * The invoice response carries fee terms only (flatFeeUsdMicros,
+	 * platformFeeBps, operatorFeeBps, policyEpoch, policySource in
+	 * sweeproute-cloud responses.rs), no split amounts, so amounts
+	 * use sweeproute-core / SweepFactory ceiling arithmetic:
+	 * platform = flat micros (6-decimal token: micros are units)
+	 * + ceil(amount * platformBps / 10000); operator =
+	 * ceil(amount * operatorBps / 10000); merchant = remainder.
+	 * Zero-fee terms and fees seizing the whole amount refuse.
+	 *
+	 * @param array<string,mixed> $body Decoded invoice response.
+	 * @return array{merchant:string,operator:string,platform:string}|null
+	 */
+	public static function split_quote( array $body, string $amount_units ): ?array {
+		$terms = self::fee_terms( $body );
+		if ( null === $terms || 1 !== preg_match( '/^[1-9]\d*$/', $amount_units ) ) {
+			return null;
+		}
+		$flat     = (int) $terms['flatFeeUsdMicros'];
+		$platform = (int) $terms['platformFeeBps'];
+		$operator = (int) $terms['operatorFeeBps'];
+		if ( $operator < 1 || ( 0 === $flat && 0 === $platform ) ) {
+			return null; // Collector always set: zero-fee terms never sweep.
+		}
+		$platform_units = self::add_units( (string) $flat, self::ceil_bps_fee( $amount_units, $platform ) );
+		$operator_units = self::ceil_bps_fee( $amount_units, $operator );
+		$fees           = self::add_units( $platform_units, $operator_units );
+		if ( self::compare_units( $fees, $amount_units ) >= 0 ) {
+			return null;
+		}
+		$merchant = self::sub_units( $amount_units, $fees );
+		if ( ! self::split_sum_matches( $merchant, $operator_units, $platform_units, $amount_units ) ) {
+			return null;
+		}
+		return array(
+			'merchant' => $merchant,
+			'operator' => $operator_units,
+			'platform' => $platform_units,
+		);
+	}
+
+	/** True only when merchant + operator + platform equals expected. */
+	public static function split_sum_matches( string $merchant, string $operator, string $platform, string $expected ): bool {
+		foreach ( array( $merchant, $operator, $platform, $expected ) as $value ) {
+			if ( 1 !== preg_match( '/^(0|[1-9]\d*)$/', $value ) ) {
+				return false;
+			}
+		}
+		return hash_equals( $expected, self::add_units( self::add_units( $merchant, $operator ), $platform ) );
+	}
+
+	/**
+	 * Expiry verdict for a stored invoice creation timestamp.
+	 * Missing/malformed time fails closed: an order bound before
+	 * expiry tracking cannot auto-complete.
+	 */
+	public static function expiry_verdict( string $created_meta, int $now ): string {
+		if ( '' === $created_meta ) {
+			return 'invoice_time_missing';
+		}
+		if ( 1 !== preg_match( '/^[1-9]\d*$/', $created_meta ) ) {
+			return 'invoice_time_invalid';
+		}
+		$created = (int) $created_meta;
+		if ( $created > $now + self::SIG_TOLERANCE ) {
+			return 'invoice_time_invalid';
+		}
+		return $now <= $created + self::EXPIRY_SECONDS ? 'ok' : 'invoice_expired';
+	}
+
+	private static function ceil_bps_fee( string $amount_units, int $bps ): string {
+		if ( 0 === $bps || '0' === $amount_units ) {
+			return '0';
+		}
+		list( $quotient, $remainder ) = self::divmod_small( self::mul_small( $amount_units, $bps ), 10000 );
+		return 0 === $remainder ? $quotient : self::add_units( $quotient, '1' );
+	}
+
+	private static function compare_units( string $a, string $b ): int {
+		$a = ltrim( $a, '0' );
+		$b = ltrim( $b, '0' );
+		if ( strlen( $a ) !== strlen( $b ) ) {
+			return strlen( $a ) < strlen( $b ) ? -1 : 1;
+		}
+		return strcmp( $a, $b ) <=> 0;
+	}
+
+	private static function add_units( string $a, string $b ): string {
+		$i     = strlen( $a ) - 1;
+		$j     = strlen( $b ) - 1;
+		$carry = 0;
+		$out   = '';
+		while ( $i >= 0 || $j >= 0 || $carry > 0 ) {
+			$sum   = $carry + ( $i >= 0 ? (int) $a[ $i-- ] : 0 ) + ( $j >= 0 ? (int) $b[ $j-- ] : 0 );
+			$out   = ( $sum % 10 ) . $out;
+			$carry = intdiv( $sum, 10 );
+		}
+		$out = ltrim( $out, '0' );
+		return '' === $out ? '0' : $out;
+	}
+
+	/** Subtract b from a; caller guarantees a >= b. */
+	private static function sub_units( string $a, string $b ): string {
+		$i      = strlen( $a ) - 1;
+		$j      = strlen( $b ) - 1;
+		$borrow = 0;
+		$out    = '';
+		while ( $i >= 0 ) {
+			$digit = (int) $a[ $i-- ] - $borrow - ( $j >= 0 ? (int) $b[ $j-- ] : 0 );
+			if ( $digit < 0 ) {
+				$digit += 10;
+				$borrow = 1;
+			} else {
+				$borrow = 0;
+			}
+			$out = $digit . $out;
+		}
+		$out = ltrim( $out, '0' );
+		return '' === $out ? '0' : $out;
+	}
+
+	private static function mul_small( string $a, int $factor ): string {
+		$carry = 0;
+		$out   = '';
+		for ( $i = strlen( $a ) - 1; $i >= 0; $i-- ) {
+			$product = (int) $a[ $i ] * $factor + $carry;
+			$out     = ( $product % 10 ) . $out;
+			$carry   = intdiv( $product, 10 );
+		}
+		while ( $carry > 0 ) {
+			$out   = ( $carry % 10 ) . $out;
+			$carry = intdiv( $carry, 10 );
+		}
+		$out = ltrim( $out, '0' );
+		return '' === $out ? '0' : $out;
+	}
+
+	/** @return array{0:string,1:int} Quotient and remainder. */
+	private static function divmod_small( string $a, int $divisor ): array {
+		$remainder = 0;
+		$out       = '';
+		for ( $i = 0, $len = strlen( $a ); $i < $len; $i++ ) {
+			$current   = $remainder * 10 + (int) $a[ $i ];
+			$out      .= (string) intdiv( $current, $divisor );
+			$remainder = $current % $divisor;
+		}
+		$out = ltrim( $out, '0' );
+		return array( '' === $out ? '0' : $out, $remainder );
 	}
 
 	/**
@@ -296,7 +467,7 @@ final class SweepRouteCore {
 				|| ( strlen( ltrim( $received, '0' ) ) === strlen( $expected_units ) && strcmp( $received, $expected_units ) < 0 )
 				? 'underpaid' : 'overpaid';
 		}
-		if ( ! is_int( $data['confirmations'] ?? null ) || $data['confirmations'] < 1 ) {
+		if ( ! is_int( $data['confirmations'] ?? null ) || $data['confirmations'] < self::MIN_CONFIRMATIONS ) {
 			return 'bad_confirmations';
 		}
 		return 'ok';

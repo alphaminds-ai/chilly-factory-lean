@@ -117,7 +117,7 @@ $guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?s
 	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $dp, $chain, $cur, $exp );
 $check( 'webhook guard payable ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard pending ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'pending', false, '84532', '10000000', '10000000' ) );
-$check( 'webhook guard failed ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'failed', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard failed refused no resurrection', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'failed', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard wrong method', 'wrong_payment_method' === $guard( 'cod', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard wrong currency', 'wrong_currency' === $guard( 'chilly_sweeproute', 'EUR', 'on-hold', false, '84532', '10000000', '10000000' ) );
 $check( 'webhook guard completed refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'completed', true, '84532', '10000000', '10000000' ) );
@@ -237,5 +237,40 @@ $check( 'claim owned takeover refused', ! SweepRouteCore::claim_is_owned( $claim
 $check( 'claim owned missing refused', ! SweepRouteCore::claim_is_owned( '', $claim_a ) );
 $check( 'claim owned serialized refused', ! SweepRouteCore::claim_is_owned( 'a:0:{}', $claim_a ) );
 $check( 'claim serialized stale takeoverable', SweepRouteCore::claim_is_stale( 'a:0:{}', $now ) );
+
+
+// Repair: expiry window, split evidence, swept reconciliation.
+$check( 'expiry inside window ok', 'ok' === SweepRouteCore::expiry_verdict( (string) $now, $now + 3600 ) );
+$check( 'expiry after window refused', 'invoice_expired' === SweepRouteCore::expiry_verdict( (string) $now, $now + 3601 ) );
+$check( 'expiry missing time refused', 'invoice_time_missing' === SweepRouteCore::expiry_verdict( '', $now ) );
+$check( 'expiry malformed time refused', 'invoice_time_invalid' === SweepRouteCore::expiry_verdict( 'soon', $now ) );
+$check( 'expiry future time refused', 'invoice_time_invalid' === SweepRouteCore::expiry_verdict( (string) ( $now + 301 ), $now ) );
+$split = SweepRouteCore::split_quote( $body, '10000000' );
+$check( 'split golden merchant operator platform', null !== $split && '8800000' === $split['merchant'] && '100000' === $split['operator'] && '1100000' === $split['platform'] );
+$check( 'split sum exact', SweepRouteCore::split_sum_matches( '8800000', '100000', '1100000', '10000000' ) );
+$check( 'split sum mismatch refused', ! SweepRouteCore::split_sum_matches( '8800000', '100000', '1100001', '10000000' ) );
+$check( 'split sum malformed refused', ! SweepRouteCore::split_sum_matches( '', '100000', '1100000', '10000000' ) );
+$ceil_body = $body;
+$ceil_body['feeTerms'] = array( 'flatFeeUsdMicros' => 0, 'platformFeeBps' => 100, 'operatorFeeBps' => 100, 'policyEpoch' => 1, 'policySource' => 'default' );
+$ceil_split = SweepRouteCore::split_quote( $ceil_body, '10001' );
+$check( 'split ceiling bps fee', null !== $ceil_split && '101' === $ceil_split['platform'] && '101' === $ceil_split['operator'] && '9799' === $ceil_split['merchant'] );
+$zero_body = $body;
+$zero_body['feeTerms']['operatorFeeBps'] = 0;
+$check( 'split zero operator fee refused', null === SweepRouteCore::split_quote( $zero_body, '10000000' ) );
+$zero_body = $body;
+$zero_body['feeTerms'] = array( 'flatFeeUsdMicros' => 0, 'platformFeeBps' => 0, 'operatorFeeBps' => 100, 'policyEpoch' => 1, 'policySource' => 'default' );
+$check( 'split zero platform fee refused', null === SweepRouteCore::split_quote( $zero_body, '10000000' ) );
+$seize_body = $body;
+$check( 'split fees seize amount refused', null === SweepRouteCore::split_quote( $seize_body, '1000000' ) );
+$swept = $body;
+$swept['status'] = 'swept';
+$swept['receivedAmount'] = '10000000';
+$check( 'invoice swept exact accepted', null !== SweepRouteCore::validate_invoice_response( $swept, 42, '10000000', $recipient, $operator ) );
+$swept['receivedAmount'] = '9999999';
+$check( 'invoice swept short refused', null === SweepRouteCore::validate_invoice_response( $swept, 42, '10000000', $recipient, $operator ) );
+$confirmed = $body;
+$confirmed['status'] = 'confirmed';
+$confirmed['receivedAmount'] = '0';
+$check( 'invoice confirmed unpaid refused', null === SweepRouteCore::validate_invoice_response( $confirmed, 42, '10000000', $recipient, $operator ) );
 
 exit( $fail > 0 ? 1 : 0 );

@@ -47,6 +47,7 @@ class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\Abstra
 			'title'       => (string) ( $this->settings['title'] ?? 'USDC (Base Sepolia testnet)' ),
 			'description' => (string) ( $this->settings['description'] ?? 'Pay the exact USDC amount to the deposit address shown after checkout. Testnet only.' ),
 			'supports'    => array( 'products' ),
+			'currency'    => get_woocommerce_currency(),
 		);
 	}
 }

@@ -106,7 +106,7 @@ class TestStory160(unittest.TestCase):
                         WEBHOOK.index("$order->payment_complete"))
         self.assertLess(WEBHOOK.rindex("order_guard( $order"),
                         WEBHOOK.index("$order->payment_complete"))
-        for status in ["'pending'", "'on-hold'", "'failed'"]:
+        for status in ["'pending'", "'on-hold'"]:
             self.assertIn(status, CORE)
 
     def test_process_payment_state_guard_before_remote(self):
@@ -186,7 +186,7 @@ class TestStory160(unittest.TestCase):
         # (on-hold included), so the redirect lands on instructions.
         self.assertIn("'redirect' => $this->get_return_url( $bound )", GATEWAY)
         self.assertIn("woocommerce_thankyou_", GATEWAY)
-        self.assertIn("PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' )", CORE)
+        self.assertIn("PAYABLE_STATUSES = array( 'pending', 'on-hold' )", CORE)
         instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
         for token in ["is_paid()", "get_date_paid()", "get_payment_method()",
                       "PAYABLE_STATUSES", "Deposit address"]:
@@ -419,6 +419,32 @@ class TestStory160(unittest.TestCase):
                      "reload binding deposit swapped refused"]:
             self.assertIn(name, FIXTURES)
 
+
+    def test_expiry_split_swept_blocks_currency(self):
+        for token in ["EXPIRY_SECONDS = 3600", "expiry_verdict",
+                      "invoice_expired", "invoice_time_missing",
+                      "split_quote", "split_sum_matches",
+                      "split_evidence_mismatch", "MIN_CONFIRMATIONS = 1",
+                      "_chilly_sweeproute_invoice_created_at",
+                      "_chilly_sweeproute_split_merchant_units",
+                      "reconcile_paid_invoice", "'swept'",
+                      "woocommerce_view_order"]:
+            self.assertIn(token, CORE + GATEWAY + WEBHOOK)
+        # Expiry and split guards run inside order_guard, i.e.
+        # before the claim and again after it.
+        guard = WEBHOOK[WEBHOOK.index("function order_guard"):]
+        self.assertIn("expiry_verdict", guard)
+        self.assertIn("split_sum_matches", guard)
+        blocks_js = read(PLUGIN / "assets/js/blocks.js")
+        self.assertIn("currency_code === 'USD'", blocks_js)
+        self.assertIn("settings.currency !== 'USD'", blocks_js)
+        self.assertIn("'currency'", BLOCKS)
+        for name in ["expiry after window refused",
+                     "split golden merchant operator platform",
+                     "split ceiling bps fee",
+                     "invoice swept exact accepted",
+                     "webhook guard failed refused no resurrection"]:
+            self.assertIn(name, FIXTURES)
 
 
 if __name__ == "__main__":

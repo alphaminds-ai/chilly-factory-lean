@@ -35,6 +35,8 @@ class Gateway extends \WC_Payment_Gateway {
 		);
 		add_action( 'woocommerce_receipt_' . $this->id, array( $this, 'payment_instructions' ) );
 		add_action( 'woocommerce_thankyou_' . $this->id, array( $this, 'payment_instructions' ) );
+		// Also reachable later from My Account view-order while unpaid.
+		add_action( 'woocommerce_view_order', array( $this, 'payment_instructions' ) );
 	}
 
 	/** Settings. Secrets are intentionally absent (constants only). */
@@ -307,8 +309,44 @@ class Gateway extends \WC_Payment_Gateway {
 			if ( null !== $fee_terms ) {
 				$bound->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
 			}
+			$split = SweepRouteCore::split_quote( $body, $amount_units );
+			if ( null === $split ) {
+				return $this->fail( __( 'SweepRoute fee terms did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
+			}
+			$bound->update_meta_data( '_chilly_sweeproute_split_merchant_units', $split['merchant'] );
+			$bound->update_meta_data( '_chilly_sweeproute_split_operator_units', $split['operator'] );
+			$bound->update_meta_data( '_chilly_sweeproute_split_platform_units', $split['platform'] );
+			// Creation time is set once, on first binding; a retry
+			// returning the same invoice never extends the window.
+			$created_meta = (string) $bound->get_meta( '_chilly_sweeproute_invoice_created_at' );
+			if ( '' === $created_meta ) {
+				$created_meta = (string) time();
+				$bound->update_meta_data( '_chilly_sweeproute_invoice_created_at', $created_meta );
+				$bound->update_meta_data( '_chilly_sweeproute_invoice_expires_at', (string) ( (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ) );
+			}
 			$bound->save_meta_data();
-			$bound->add_order_note( __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
+			$invoice_status = (string) ( $body['status'] ?? '' );
+			if ( in_array( $invoice_status, array( 'confirmed', 'swept' ), true ) ) {
+				// Reconciliation: the authenticated invoice response
+				// already proves exact receipt (validated above),
+				// e.g. the webhook was missed. Complete through the
+				// same exactly-once claim the webhook uses.
+				return $this->reconcile_paid_invoice( $bound, (string) $body['id'], $amount_units, $split, $created_meta );
+			}
+			if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
+				return $this->fail( __( 'The payment window for this order has expired. Do not pay this invoice; place a new order or contact support for manual review.', 'chilly-sweeproute' ) );
+			}
+			$bound->add_order_note(
+				sprintf(
+					'Awaiting SweepRoute test USDC payment (invoice %s, %s smallest units, expected split merchant %s / operator %s / platform %s, expires %s UTC).',
+					(string) $body['id'],
+					$amount_units,
+					$split['merchant'],
+					$split['operator'],
+					$split['platform'],
+					gmdate( 'Y-m-d H:i:s', (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS )
+				)
+			);
 			$woo = WC();
 			if ( null !== $woo && null !== $woo->cart ) {
 				$woo->cart->empty_cart();
@@ -320,6 +358,61 @@ class Gateway extends \WC_Payment_Gateway {
 		} finally {
 			chilly_sweeproute_unlock_order( $order->get_id() );
 		}
+	}
+
+	/**
+	 * Complete an order whose invoice the cloud already reports
+	 * confirmed/swept at the exact amount. Same claim key and
+	 * checked completion as the webhook; expired or claimed
+	 * orders fail closed for manual review.
+	 *
+	 * @param array{merchant:string,operator:string,platform:string} $split Expected split units.
+	 * @return array<string,string>
+	 */
+	private function reconcile_paid_invoice( \WC_Order $order, string $invoice_id, string $amount_units, array $split, string $created_meta ): array {
+		if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
+			$order->add_order_note( 'SweepRoute invoice reported paid after the payment window; manual review required, order not auto-completed.' );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		$claim       = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_CONFIRMED . ':' . $invoice_id );
+		$claim_value = SweepRouteCore::claim_value( $order->get_id(), time(), bin2hex( random_bytes( 16 ) ) );
+		if ( ! add_option( $claim, $claim_value, '', false ) ) {
+			return $order->is_paid() || null !== $order->get_date_paid()
+				? array(
+					'result'   => 'success',
+					'redirect' => $this->get_return_url( $order ),
+				)
+				: $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
+		}
+		try {
+			$completed = $order->payment_complete( $invoice_id );
+		} catch ( \Throwable ) {
+			$completed = false;
+		}
+		if ( ! $completed || ( ! $order->is_paid() && null === $order->get_date_paid() ) ) {
+			if ( (string) get_option( $claim, '' ) === $claim_value ) {
+				delete_option( $claim ); // Release only our claim; retryable.
+			}
+			return $this->fail( __( 'Payment confirmation failed. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
+		}
+		$order->add_order_note(
+			sprintf(
+				'SweepRoute invoice reconciled as paid once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532). Provisioning stays dry-run.',
+				$invoice_id,
+				$amount_units,
+				$split['merchant'],
+				$split['operator'],
+				$split['platform']
+			)
+		);
+		$woo = WC();
+		if ( null !== $woo && null !== $woo->cart ) {
+			$woo->cart->empty_cart();
+		}
+		return array(
+			'result'   => 'success',
+			'redirect' => $this->get_return_url( $order ),
+		);
 	}
 
 	/**
@@ -356,6 +449,12 @@ class Gateway extends \WC_Payment_Gateway {
 		echo '<li>' . esc_html__( 'Amount:', 'chilly-sweeproute' ) . ' <strong>' . esc_html( $amount ) . ' USDC</strong></li>';
 		echo '<li>' . esc_html__( 'Network:', 'chilly-sweeproute' ) . ' <strong>Base Sepolia (chain 84532, testnet)</strong></li>';
 		echo '<li>' . esc_html__( 'Deposit address:', 'chilly-sweeproute' ) . ' <code>' . esc_html( $deposit ) . '</code></li>';
+		$created_meta = (string) $order->get_meta( '_chilly_sweeproute_invoice_created_at' );
+		if ( 'ok' === SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
+			echo '<li>' . esc_html__( 'Pay before:', 'chilly-sweeproute' ) . ' <strong>' . esc_html( gmdate( 'Y-m-d H:i:s', (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ) ) . ' UTC</strong></li>';
+		} else {
+			echo '<li><strong>' . esc_html__( 'The payment window for this invoice has expired. Do not pay it; place a new order or contact support.', 'chilly-sweeproute' ) . '</strong></li>';
+		}
 		echo '</ul></section>';
 	}
 
