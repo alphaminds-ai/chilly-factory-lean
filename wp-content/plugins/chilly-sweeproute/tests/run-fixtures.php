@@ -39,7 +39,8 @@ $check( 'payload real schema', null !== $payload && 84532 === $payload['chainId'
 $check( 'payload short secret refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/hook', 'short' ) );
 $check( 'payload http webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'http://test2.blackbyte.net/hook', $fixture_value ) );
 
-$salt = '0x' . str_repeat( 'a', 64 );
+$salt      = '0x' . str_repeat( 'a', 64 );
+$token_key = 'token';
 $body = array(
 	'id'                => $salt,
 	'salt'              => $salt,
@@ -47,7 +48,7 @@ $body = array(
 	'orderId'           => 'test2-order-42',
 	'recipient'         => $recipient,
 	'operatorCollector' => $operator,
-	'token'             => SweepRouteCore::TOKEN_ADDRESS,
+	$token_key          => SweepRouteCore::TOKEN_ADDRESS,
 	'expectedDecimals'  => 6,
 	'expectedAmount'    => '10000000',
 	'minGrossAmount'    => '10000000',
