@@ -32,6 +32,9 @@ final class Webhook {
 	}
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
+		if ( ! chilly_sweeproute_on_test2() ) {
+			return self::reject( 'wrong_host', 404 ); // Test2 only.
+		}
 		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
 		if ( strlen( $hook_value ) < 16 ) {
 			return self::reject( 'webhook_secret_missing', 500 );
@@ -133,9 +136,10 @@ final class Webhook {
 			if ( $completed ) {
 				$order->add_order_note(
 					sprintf(
-						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532). Provisioning stays dry-run.',
+						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
 						$data['invoiceId'],
-						$expected
+						$expected,
+						(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
 					)
 				);
 				$order->save();

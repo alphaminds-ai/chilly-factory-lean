@@ -54,6 +54,15 @@ $body = array(
 	'minGrossAmount'    => '10000000',
 	'depositAddress'    => '0x327B543CfecbBB9D9735f802AC8F9E4318033936',
 	'status'            => 'pending',
+	'receivedAmount'    => '0',
+	'custody'           => 'none',
+	'feeTerms'          => array(
+		'flatFeeUsdMicros' => 1000000,
+		'platformFeeBps'   => 100,
+		'operatorFeeBps'   => 100,
+		'policyEpoch'      => 1,
+		'policySource'     => 'default',
+	),
 );
 $check( 'invoice response ok', '0x327B543CfecbBB9D9735f802AC8F9E4318033936' === SweepRouteCore::validate_invoice_response( $body, 42, '10000000', $recipient, $operator ) );
 $bad = $body;
@@ -171,5 +180,27 @@ $check( 'claim far future stale', SweepRouteCore::claim_is_stale( $claim_a, $now
 // on-hold is a payable/instruction status, never order-pay only.
 $instruction_status = static fn ( string $s ): bool => in_array( $s, SweepRouteCore::PAYABLE_STATUSES, true );
 $check( 'instructions status on-hold reachable', $instruction_status( 'on-hold' ) && ! $instruction_status( 'cancelled' ) );
+
+// Repair 10: test2 host gate, pinned paths, fee terms evidence.
+$check( 'test2 host exact ok', SweepRouteCore::is_test2_host( 'test2.blackbyte.net' ) );
+$check( 'test2 host live refused', ! SweepRouteCore::is_test2_host( 'chilly.red' ) );
+$check( 'test2 host subdomain refused', ! SweepRouteCore::is_test2_host( 'evil.test2.blackbyte.net' ) );
+$check( 'endpoint wrong path refused', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/admin', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint query refused', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/v1/invoices?x=1', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'webhook url exact ok', SweepRouteCore::validate_webhook_url( 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook' ) );
+$check( 'webhook url localhost refused', ! SweepRouteCore::validate_webhook_url( 'https://localhost/wp-json/chilly-sweeproute/v1/webhook' ) );
+$check( 'webhook url live refused', ! SweepRouteCore::validate_webhook_url( 'https://chilly.red/wp-json/chilly-sweeproute/v1/webhook' ) );
+$check( 'webhook url wrong path refused', ! SweepRouteCore::validate_webhook_url( 'https://test2.blackbyte.net/hook' ) );
+$check( 'payload localhost webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://localhost/wp-json/chilly-sweeproute/v1/webhook', $fixture_value ) );
+$bad = $body;
+$bad['custody'] = 'custodial';
+$check( 'invoice custody refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad = $body;
+$bad['feeTerms']['platformFeeBps'] = 101;
+$check( 'invoice fee over cap refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad = $body;
+unset( $bad['feeTerms'] );
+$check( 'invoice fee terms missing refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$check( 'fee terms evidence parsed', 1000000 === ( SweepRouteCore::fee_terms( $body )['flatFeeUsdMicros'] ?? null ) );
 
 exit( $fail > 0 ? 1 : 0 );

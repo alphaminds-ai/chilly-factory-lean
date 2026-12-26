@@ -58,6 +58,14 @@ under/over payment fails closed for manual review.
   states reject with 400 even behind a held claim. Invalid
   signature, wrong chain, unknown invoice, underpaid and
   overpaid all fail closed and never complete the order.
+- Test2 host gate in code: gateway, Blocks and webhook register
+  and run only when the home_url host is exactly
+  test2.blackbyte.net (never HTTP_HOST), so synced files cannot
+  run this testnet gateway on live. Endpoint path is pinned to
+  /v1/invoices with no query; the webhook URL is pinned to the
+  exact test2 webhook route. Invoice feeTerms (within SweepRoute
+  caps), custody none and receivedAmount are verified and the
+  fee terms stored on the order as split evidence.
 - Provisioning is not triggered; dry-run stays on. Exact split
   proof (merchant + operator + platform = paid, deposit zero)
   is SweepRoute-side evidence recorded at proof time, not

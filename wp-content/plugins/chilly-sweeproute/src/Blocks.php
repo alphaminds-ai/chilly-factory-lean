@@ -25,7 +25,7 @@ class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\Abstra
 
 	/** @return bool */
 	public function is_active(): bool {
-		return 'yes' === ( $this->settings['enabled'] ?? 'no' ) && 'USD' === get_woocommerce_currency();
+		return chilly_sweeproute_on_test2() && 'yes' === ( $this->settings['enabled'] ?? 'no' ) && 'USD' === get_woocommerce_currency();
 	}
 
 	/** @return array<int,string> */

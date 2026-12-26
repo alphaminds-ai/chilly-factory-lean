@@ -82,7 +82,7 @@ class Gateway extends \WC_Payment_Gateway {
 
 	/** Only USD orders can be priced 1:1 in test USDC. */
 	public function is_available(): bool {
-		return 'yes' === $this->enabled && 'USD' === get_woocommerce_currency();
+		return chilly_sweeproute_on_test2() && 'yes' === $this->enabled && 'USD' === get_woocommerce_currency();
 	}
 
 	/**
@@ -99,6 +99,9 @@ class Gateway extends \WC_Payment_Gateway {
 	 * @return array<string,string>
 	 */
 	public function process_payment( $order_id ): array {
+		if ( ! chilly_sweeproute_on_test2() ) {
+			return $this->fail( __( 'This payment gateway runs on the test2 test merchant only. No payment was taken.', 'chilly-sweeproute' ) );
+		}
 		if ( 'yes' !== $this->enabled ) {
 			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
 		}
@@ -235,6 +238,10 @@ class Gateway extends \WC_Payment_Gateway {
 		$fresh->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
 		$fresh->update_meta_data( '_chilly_sweeproute_recipient', $recipient );
 		$fresh->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
+		$fee_terms = SweepRouteCore::fee_terms( $body );
+		if ( null !== $fee_terms ) {
+			$fresh->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
+		}
 		$fresh->update_status( 'on-hold', __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
 		$fresh->save();
 		$woo = WC();

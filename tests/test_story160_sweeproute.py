@@ -247,5 +247,19 @@ class TestStory160(unittest.TestCase):
         self.assertIn("null !== $order->get_date_paid()", WEBHOOK)
 
 
+    def test_repair10_host_gate_and_pins(self):
+        for token in ["TEST2_HOST", "is_test2_host", "chilly_sweeproute_on_test2",
+                      "home_url()", "validate_webhook_url", "fee_terms",
+                      "_chilly_sweeproute_fee_terms", "'/v1/invoices'"]:
+            self.assertIn(token, CORE + GATEWAY + WEBHOOK + BLOCKS + MAIN)
+        self.assertNotIn("$_SERVER", CORE + GATEWAY + WEBHOOK + MAIN)
+        for name in ["test2 host live refused", "endpoint wrong path refused",
+                     "webhook url localhost refused",
+                     "invoice fee over cap refused"]:
+            self.assertIn(name, FIXTURES)
+        ci = read(R / ".github/workflows/ci.yml")
+        self.assertIn("run-fixtures.php", ci)
+
+
 if __name__ == "__main__":
     unittest.main()

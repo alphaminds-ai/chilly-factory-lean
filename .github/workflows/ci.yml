@@ -71,6 +71,8 @@ jobs:
           case "$BASE_SHA" in ""|0000000000000000000000000000000000000000) echo "no base sha: changed contracts unknown, policy validator above still required";; *) python3 scripts/factory/gates.py changed "$BASE_SHA" "$HEAD_SHA";; esac
       - name: Unit tests
         run: python3 tests/run.py
+      - name: Story 160 PHP fixture runner (executed, not just shipped)
+        run: php wp-content/plugins/chilly-sweeproute/tests/run-fixtures.php
       - name: PHPStan
         run: composer install --no-interaction --prefer-dist && composer run phpstan
 

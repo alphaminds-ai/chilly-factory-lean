@@ -30,6 +30,9 @@ final class SweepRouteCore {
 	public const SIG_TOLERANCE   = 300; // Seconds, matches sweeproute-core.
 	public const DEFAULT_HOST    = 'sweeproute-cloud-worker.sohail-adnan-c17.workers.dev';
 	public const GATEWAY_ID      = 'chilly_sweeproute';
+	/** Only host this testnet gateway may ever run on. */
+	public const TEST2_HOST      = 'test2.blackbyte.net';
+	public const WEBHOOK_PATH    = '/wp-json/chilly-sweeproute/v1/webhook';
 	/** Statuses a signed confirmation may still complete. */
 	public const PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' );
 	/** A webhook claim older than this may be taken over (holder died). */
@@ -58,9 +61,16 @@ final class SweepRouteCore {
 			&& '0x0000000000000000000000000000000000000000' !== strtolower( $value );
 	}
 
+	/** True only for the exact test2 host (never request-host input). */
+	public static function is_test2_host( string $host ): bool {
+		return self::TEST2_HOST === strtolower( rtrim( trim( $host ), '.' ) );
+	}
+
 	/**
 	 * Endpoint safety (SSRF guard): HTTPS only, no userinfo, port 443 or
-	 * absent, no IP literal, host exactly on the allowlist.
+	 * absent, no IP literal, host exactly on the allowlist, path pinned
+	 * to /v1/invoices with no query, so the bearer token and webhook
+	 * secret can only ever go to the real invoice route.
 	 *
 	 * @param array<int,string> $allowed_hosts Exact hostnames.
 	 */
@@ -69,7 +79,8 @@ final class SweepRouteCore {
 		if ( false === $parts || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) ) {
 			return false;
 		}
-		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
+		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] )
+			|| isset( $parts['query'] ) || '/v1/invoices' !== ( $parts['path'] ?? '' ) ) {
 			return false;
 		}
 		if ( isset( $parts['port'] ) && 443 !== $parts['port'] ) {
@@ -84,6 +95,26 @@ final class SweepRouteCore {
 			$allowed_hosts
 		);
 		return in_array( $host, $allowed, true );
+	}
+
+	/**
+	 * Webhook destination pin: HTTPS, exact test2 host, exact webhook
+	 * path, no userinfo/query/fragment, port 443 or absent. No
+	 * tautological self-allowlist: localhost/internal hosts refuse.
+	 */
+	public static function validate_webhook_url( string $url ): bool {
+		$parts = parse_url( trim( $url ) );
+		if ( false === $parts || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) ) {
+			return false;
+		}
+		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] )
+			|| isset( $parts['query'] ) || self::WEBHOOK_PATH !== ( $parts['path'] ?? '' ) ) {
+			return false;
+		}
+		if ( isset( $parts['port'] ) && 443 !== $parts['port'] ) {
+			return false;
+		}
+		return self::is_test2_host( (string) ( $parts['host'] ?? '' ) );
 	}
 
 	/**
@@ -110,8 +141,8 @@ final class SweepRouteCore {
 		if ( $secret_len < 16 || $secret_len > 256 ) {
 			return null; // Cloud validate_webhook_input bound.
 		}
-		if ( ! self::validate_endpoint( $webhook_url, array( (string) parse_url( $webhook_url, PHP_URL_HOST ) ) ) ) {
-			return null; // Webhook URL itself must be public HTTPS (cloud SSRF policy).
+		if ( ! self::validate_webhook_url( $webhook_url ) ) {
+			return null; // Only the exact test2 webhook route may receive it.
 		}
 		return array(
 			'chainId'       => self::CHAIN_ID,
@@ -153,10 +184,47 @@ final class SweepRouteCore {
 			|| $id !== (string) ( $body['salt'] ?? '' )
 			|| ! self::is_address( $deposit )
 			|| ! in_array( (string) ( $body['status'] ?? '' ), array( 'pending', 'confirming', 'confirmed' ), true )
+			|| 'none' !== ( $body['custody'] ?? null )
+			|| ! is_string( $body['receivedAmount'] ?? null )
+			|| 1 !== preg_match( '/^\d+$/', (string) $body['receivedAmount'] )
+			|| null === self::fee_terms( $body )
 		) {
 			return null;
 		}
 		return $deposit;
+	}
+
+	/**
+	 * Fee terms from an invoice response, bounded by the SweepRoute
+	 * caps (flat <= 1.00 USD micros, platform <= 100 bps, operator
+	 * <= 1500 bps). Stored as split evidence; the split itself is
+	 * executed and proven SweepRoute-side at sweep time.
+	 *
+	 * @param array<string,mixed> $body Decoded response.
+	 * @return array<string,int|string>|null
+	 */
+	public static function fee_terms( array $body ): ?array {
+		$fee = $body['feeTerms'] ?? null;
+		if ( ! is_array( $fee )
+			|| ! is_int( $fee['flatFeeUsdMicros'] ?? null )
+			|| ! is_int( $fee['platformFeeBps'] ?? null )
+			|| ! is_int( $fee['operatorFeeBps'] ?? null )
+			|| ! is_int( $fee['policyEpoch'] ?? null )
+			|| ! in_array( $fee['policySource'] ?? null, array( 'stored', 'default' ), true )
+			|| $fee['flatFeeUsdMicros'] < 0 || $fee['flatFeeUsdMicros'] > 1000000
+			|| $fee['platformFeeBps'] < 0 || $fee['platformFeeBps'] > 100
+			|| $fee['operatorFeeBps'] < 0 || $fee['operatorFeeBps'] > 1500
+			|| $fee['policyEpoch'] < 0
+		) {
+			return null;
+		}
+		return array(
+			'flatFeeUsdMicros' => $fee['flatFeeUsdMicros'],
+			'platformFeeBps'   => $fee['platformFeeBps'],
+			'operatorFeeBps'   => $fee['operatorFeeBps'],
+			'policyEpoch'      => $fee['policyEpoch'],
+			'policySource'     => $fee['policySource'],
+		);
 	}
 
 	/**

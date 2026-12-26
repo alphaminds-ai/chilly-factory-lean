@@ -28,6 +28,11 @@ function chilly_sweeproute_constant( string $name ): string {
 	return is_string( $value ) ? trim( $value ) : '';
 }
 
+/** True only on test2 (home_url host, never request host). */
+function chilly_sweeproute_on_test2(): bool {
+	return SweepRouteCore::is_test2_host( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+}
+
 /** @return array<int,string> Exact endpoint host allowlist. */
 function chilly_sweeproute_allowed_hosts(): array {
 	$override = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_ALLOWED_HOST' );
@@ -47,6 +52,9 @@ add_action(
 add_action( 'plugins_loaded', 'chilly_sweeproute_init' );
 /** Register gateway, webhook route and Blocks integration. */
 function chilly_sweeproute_init(): void {
+	if ( ! chilly_sweeproute_on_test2() ) {
+		return; // Test2 only: never register on live or any other host.
+	}
 	if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
 		return;
 	}
