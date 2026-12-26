@@ -144,7 +144,7 @@ function chilly_sweeproute_cas_order_on_hold(
 			$meta_chain_id,
 			$meta_chain_id,
 		);
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb->prefix, all values prepared.
+		// Table names come from $wpdb; every value is prepared.
 		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
 		if ( false !== $updated && $updated >= 1 ) {
 			return true;
@@ -152,7 +152,7 @@ function chilly_sweeproute_cas_order_on_hold(
 		// Already on-hold in the same second: UPDATE changed nothing.
 		// Succeed only if the row still matches every condition in
 		// the database at this moment.
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb->prefix, all values prepared.
+		// Table names come from $wpdb; every value is prepared.
 		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$from} WHERE {$where} AND o.status = 'wc-on-hold' LIMIT 1", ...$params ) );
 		return null !== $found;
 	}
@@ -180,12 +180,12 @@ function chilly_sweeproute_cas_order_on_hold(
 		$meta_chain_id,
 		$meta_chain_id,
 	);
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb, all values prepared.
+	// Table names come from $wpdb; every value is prepared.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = UTC_TIMESTAMP(), p.post_modified_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
 	if ( false !== $updated && $updated >= 1 ) {
 		return true;
 	}
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb, all values prepared.
+	// Table names come from $wpdb; every value is prepared.
 	$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$from} WHERE {$where} AND p.post_status = 'wc-on-hold' LIMIT 1", ...$params ) );
 	return null !== $found;
 }
