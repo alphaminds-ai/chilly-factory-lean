@@ -128,6 +128,7 @@ jobs:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
           git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
           FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
