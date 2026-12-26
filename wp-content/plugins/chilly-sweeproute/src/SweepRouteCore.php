@@ -24,14 +24,14 @@ namespace ChillySweepRoute;
 final class SweepRouteCore {
 
 	public const CHAIN_ID        = 84532; // Base Sepolia testnet only.
-	public const TOKEN_ADDRESS   = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
-	public const TOKEN_DECIMALS  = 6;
+	public const USDC_CONTRACT   = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+	public const USDC_DECIMALS  = 6;
 	public const EVENT_CONFIRMED = 'payment.confirmed';
 	public const SIG_TOLERANCE   = 300; // Seconds, matches sweeproute-core.
 	public const DEFAULT_HOST    = 'sweeproute-cloud-worker.sohail-adnan-c17.workers.dev';
 
 	/** Decimal string to integer smallest units (string, no float). */
-	public static function to_smallest_units( string $amount, int $decimals = self::TOKEN_DECIMALS ): ?string {
+	public static function to_smallest_units( string $amount, int $decimals = self::USDC_DECIMALS ): ?string {
 		if ( $decimals < 0 || $decimals > 18 || 1 !== preg_match( '/^\d+(?:\.\d+)?$/', trim( $amount ) ) ) {
 			return null;
 		}
@@ -140,8 +140,8 @@ final class SweepRouteCore {
 			|| 'test2-order-' . $order_id !== ( $body['orderId'] ?? null )
 			|| 0 !== strcasecmp( (string) ( $body['recipient'] ?? '' ), $recipient )
 			|| 0 !== strcasecmp( (string) ( $body['operatorCollector'] ?? '' ), $operator_collector )
-			|| 0 !== strcasecmp( (string) ( $body['token'] ?? '' ), self::TOKEN_ADDRESS )
-			|| self::TOKEN_DECIMALS !== ( $body['expectedDecimals'] ?? null )
+			|| 0 !== strcasecmp( (string) ( $body['token'] ?? '' ), self::USDC_CONTRACT )
+			|| self::USDC_DECIMALS !== ( $body['expectedDecimals'] ?? null )
 			|| $amount_units !== (string) ( $body['expectedAmount'] ?? '' )
 			|| $amount_units !== (string) ( $body['minGrossAmount'] ?? '' )
 			|| 1 !== preg_match( '/^0x[0-9a-fA-F]{64}$/', $id )
