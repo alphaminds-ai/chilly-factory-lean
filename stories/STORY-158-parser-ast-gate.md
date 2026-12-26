@@ -104,10 +104,16 @@ refund or supplier order. No supplier cost or key value anywhere.
   unions possible callbacks, classes and container entries rather
   than proving exact runtime identity (safe-direction
   over-approximation, some false positives possible). The
-  idempotency claim test is a dominance approximation: it does
-  not prove the claim key matches the update, that the claim
-  table has a unique key, or that every path through a helper
-  honours the guard. The policy-approved label is a blanket
+  idempotency claim test is path- and version-sensitive but
+  still an approximation: it does not prove the claim key
+  matches the update, that the claim table has a unique key,
+  that two branch conditions are correlated (a claim guarded
+  by a condition the gate cannot relate to the money branch
+  fails closed and the code must be restructured, as the
+  booking claim was in repair5), or that a value arriving
+  only at runtime carries the proof. Markup provenance is
+  affine only: non-affine or function-returned cost-derived
+  values are unknown and never declassify. The policy-approved label is a blanket
   waiver for its classes (forbidden-path, money-path,
   unscanned), not a per-file approval, and it is stale-label
   prone: the label stays on the pull request across later
@@ -157,6 +163,35 @@ refund or supplier order. No supplier cost or key value anywhere.
   exists only on the pull request event) while secrecy, parse
   and idempotency checks run in full. local_ci runs
   npm ci --ignore-scripts --omit=dev unconditionally.
+- Repair5 (2026-12-26, Sohail kept Story 158 on the main
+  line; fresh reviewer and security FAIL on repair4 head
+  3d00422; repair round 1 of at most 2 under the measured
+  test): atomic-transition proof is over the WHERE boolean
+  structure, so status pending OR always-true, tautologies,
+  negations and alternate predicates fail unless every OR
+  disjunct itself excludes the set value; claim proof is
+  versioned, so overwriting the claim result or its alias,
+  container or property writes, reference links, by-reference
+  closure capture and parameters, extract, destructuring,
+  increments and a second query overwriting affected rows
+  all invalidate it, and only an unmodified dominating proof
+  counts; claim dominance is path-sensitive, so a claim in
+  the wrong branch, a claim before a loop gating money that
+  repeats inside it, and a conditional helper exit never
+  waive, while a fresh claim each iteration does; markup
+  provenance is affine through intermediates, aliases,
+  containers and destructuring, so cost hidden through a
+  variable at a net factor at or below 1 never declassifies;
+  a finally break or continue overriding a guard return no
+  longer counts as an exit, and a break or continue guard
+  dominates only the rest of its loop or switch body; the
+  preview job runs the sabotage pre-install dependency gate
+  before npm install, like the gates job. The booking final
+  claim insert was hoisted unconditional so its guard
+  dominates COMMIT on every path instead of sitting inside
+  if ($writes_ok), which the gate correctly could not prove;
+  a duplicate still rolls back and a failed writes_ok still
+  rolls the claim back with the transaction.
 - Repair4 (text review of repair3 head 5110539): CI
   idempotency is full, the changed-file early return is gone,
   so an untouched non-idempotent money function fails CI and

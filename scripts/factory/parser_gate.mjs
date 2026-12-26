@@ -587,7 +587,8 @@ const constStringJs = (n) => {
   return null;
 };
 const CTX_MAPS = ["env", "keyEnv", "cbEnv", "keyCb", "classEnv",
-  "superAlias", "numEnv", "strEnv", "arrayKeyStrs"];
+  "superAlias", "numEnv", "strEnv", "arrayKeyStrs",
+  "affineEnv", "keyAffineEnv"];
 const CTX_SETS = ["consoleAlias", "consoleMethod", "docAlias", "windowAlias",
   "namespaceImports"];
 const jsPropName = (member) => {
@@ -626,7 +627,19 @@ function mergeInto(ctx, a, b) {
     return out;
   };
   const snap = {};
-  for (const k of CTX_MAPS) snap[k] = mergeMap(a[k], b[k]);
+  for (const k of CTX_MAPS) {
+    if (k === "affineEnv" || k === "keyAffineEnv") {
+      // A cost-derived form survives a join only if both
+      // paths agree exactly; otherwise it is unknown-derived
+      // (null) and can never declassify as a markup.
+      const out = new Map();
+      for (const key of new Set([...a[k].keys(), ...b[k].keys()])) {
+        const x = a[k].get(key), y = b[k].get(key);
+        out.set(key, x && y && affineEqual(x, y) ? x : null);
+      }
+      snap[k] = out;
+    } else snap[k] = mergeMap(a[k], b[k]);
+  }
   for (const k of CTX_SETS) snap[k] = new Set([...a[k], ...b[k]]);
   restore(ctx, snap);
 }
@@ -634,6 +647,7 @@ function newCtx(file, lang) {
   return { file, lang, env: new Map(), keyEnv: new Map(), cbEnv: new Map(),
     keyCb: new Map(), classEnv: new Map(), numEnv: new Map(),
     superAlias: new Map(), strEnv: new Map(), arrayKeyStrs: new Map(),
+    affineEnv: new Map(), keyAffineEnv: new Map(),
     namespaceImports: new Set(),
     consoleAlias: new Set(["console"]),
     consoleMethod: new Set(), docAlias: new Set(["document"]),
@@ -642,7 +656,8 @@ function newCtx(file, lang) {
     returns: new Set(), returnCb: new Set(), returnKeyCb: new Map(),
     topLevel: false, fnKey: null, namespace: "", className: null,
     lastClosure: null, lastCallCb: new Set(), lastReturnKeyCb: new Map(),
-    globalVars: new Set(), extracted: null, paramNames: [] };
+    globalVars: new Set(), extracted: null, paramNames: [],
+    loopDepth: 0, switchDepth: 0 };
 }
 
 // ---------- PHP ----------
@@ -1163,6 +1178,7 @@ function phpAssign(ctx, n) {
           /(sell|retail|price)/i.test(k) &&
           isProvableMarkup(ctx, item.value, itemTaint)
             ? new Set() : itemTaint);
+        recordKeyAffine(ctx, left.name, k, item.value, itemTaint);
         const itemCbs = phpCallbackKeys(ctx, item.value);
         if (itemCbs.size) {
           ctx.keyCb.set(left.name + "\0" + k, itemCbs);
@@ -1173,6 +1189,7 @@ function phpAssign(ctx, n) {
         }
       });
     }
+    recordAffine(ctx, left.name, n.right, right, n.operator);
     moneyAssignCheck(ctx, left.name, n.right, right);
   } else if (left.kind === "offsetlookup" || left.kind === "propertylookup" ||
              left.kind === "staticlookup") {
@@ -1219,6 +1236,8 @@ function phpAssign(ctx, n) {
       globalEnv.set(name, right);
     if (left.what?.kind === "variable" && typeof left.what.name === "string" && name)
       ctx.keyEnv.set(left.what.name + "\0" + name, right);
+    if (left.what?.kind === "variable" && typeof left.what.name === "string")
+      recordKeyAffine(ctx, left.what.name, name, n.right, right);
     if (left.what?.kind === "variable" && typeof left.what.name === "string" &&
         !SUPERGLOBALS.includes(left.what.name))
       setVar(left.what.name, union(phpVarTaint(ctx, left.what.name), right));
@@ -1236,6 +1255,12 @@ function phpAssign(ctx, n) {
         t = ctx.keyEnv.get(n.right.name + "\0" + k) || right;
       if (v.kind === "variable" && typeof v.name === "string") {
         setVar(v.name, t);
+        const kf = k && n.right.kind === "variable" &&
+          typeof n.right.name === "string"
+          ? ctx.keyAffineEnv.get(n.right.name + "\0" + k) : undefined;
+        if (kf) ctx.affineEnv.set(v.name, cloneAffine(kf));
+        else if (t.has("cost")) ctx.affineEnv.set(v.name, null);
+        else ctx.affineEnv.delete(v.name);
         if (k && n.right.kind === "variable" && typeof n.right.name === "string") {
           const kc = union(ctx.keyCb.get(n.right.name + "\0" + k) || [],
             globalKeyCb.get(n.right.name + "\0" + k) || []);
@@ -1510,6 +1535,37 @@ function capPolarity(ctx, n) {
 // global wp_die() or a helper whose every candidate body
 // definitely exits (a local wp_die() impersonation, or a helper
 // that only conditionally exits, never counts).
+// A break/continue/return/throw in a finally block overrides
+// whatever the try block was doing, including a guard return:
+// try { return; } finally { break; } leaves the loop, not the
+// function, so a sink after the loop is unguarded. Breaks
+// inside a nested loop or switch only leave that construct.
+function mayOverridePhp(n) {
+  if (Array.isArray(n)) return n.some(mayOverridePhp);
+  if (!n || typeof n !== "object" || !n.kind) return false;
+  if (["break", "continue", "return", "throw", "exit", "die"]
+      .includes(n.kind)) return true;
+  if (["while", "do", "for", "foreach", "switch", "function",
+       "class", "method", "closure", "arrowfunc"].includes(n.kind))
+    return false;
+  return Object.values(n).some((v) => Array.isArray(v)
+    ? v.some(mayOverridePhp)
+    : v && typeof v === "object" && v.kind && mayOverridePhp(v));
+}
+function mayOverrideJs(n) {
+  if (Array.isArray(n)) return n.some(mayOverrideJs);
+  if (!n || typeof n.type !== "string") return false;
+  if (["BreakStatement", "ContinueStatement", "ReturnStatement",
+       "ThrowStatement"].includes(n.type)) return true;
+  if (["WhileStatement", "DoWhileStatement", "ForStatement",
+       "ForOfStatement", "ForInStatement", "SwitchStatement",
+       "FunctionDeclaration", "FunctionExpression",
+       "ArrowFunctionExpression", "ClassDeclaration"].includes(n.type))
+    return false;
+  return Object.values(n).some((v) => Array.isArray(v)
+    ? v.some(mayOverrideJs)
+    : v && typeof v === "object" && v.type && mayOverrideJs(v));
+}
 function exitKindPhp(scope, n, returnCounts, seen = new Set()) {
   if (Array.isArray(n)) {
     for (const s of n) {
@@ -1538,6 +1594,7 @@ function exitKindPhp(scope, n, returnCounts, seen = new Set()) {
     const fin = n.always
       ? exitKindPhp(scope, n.always, returnCounts, seen) : null;
     if (fin === "exit") return "exit";
+    if (n.always && mayOverridePhp(n.always)) return null;
     const a = exitKindPhp(scope, n.body, returnCounts, seen);
     const catches = (n.catches || []).map((c) =>
       exitKindPhp(scope, c.body, returnCounts, seen));
@@ -1599,6 +1656,7 @@ function exitKindJs(scope, n, returnCounts, seen = new Set()) {
     const fin = n.finalizer
       ? exitKindJs(scope, n.finalizer, returnCounts, seen) : null;
     if (fin === "exit") return "exit";
+    if (n.finalizer && mayOverrideJs(n.finalizer)) return null;
     const a = exitKindJs(scope, n.block, returnCounts, seen);
     const b = n.handler
       ? exitKindJs(scope, n.handler.body, returnCounts, seen) : "exit";
@@ -1643,13 +1701,25 @@ const isExitStmt = (ctx, n) => exitKindPhp(
   n, true) === "exit";
 function phpBlock(ctx, stmts) {
   let guarded = ctx.guarded;
+  // A guard branch that definitely leaves (exit) dominates
+  // the rest of the block; a branch that definitely breaks
+  // or continues dominates the rest of the enclosing loop
+  // or switch body, but nothing after that construct.
+  const branchLeaves = (branch) => {
+    const k = exitKindPhp(
+      { file: ctx.file, namespace: ctx.namespace,
+        className: ctx.className }, branch, true);
+    return k === "exit" ||
+      (k === "loop" && ((ctx.loopDepth || 0) > 0 ||
+                        (ctx.switchDepth || 0) > 0));
+  };
   for (const s of stmts || []) {
     phpStmt({ ...ctx, guarded }, s);
     if (s.kind === "if" && capPolarity(ctx, s.test) === "neg" &&
-        isExitStmt(ctx, s.body))
-      guarded = true; // non-admin path exits; fallthrough is admin
+        branchLeaves(s.body))
+      guarded = true; // non-admin path leaves; fallthrough is admin
     if (s.kind === "if" && capPolarity(ctx, s.test) === "pos" &&
-        s.alternate && isExitStmt(ctx, s.alternate))
+        s.alternate && branchLeaves(s.alternate))
       guarded = true; // if (cap) {} else { return; } echo ...
   }
 }
@@ -1720,6 +1790,8 @@ function phpStmt(ctx, n) {
       const pre = snapshot(ctx);
       if (n.value?.kind === "variable") {
         ctx.env.set(n.value.name, t);
+        if (t.has("cost")) ctx.affineEnv.set(n.value.name, null);
+        else ctx.affineEnv.delete(n.value.name);
         if (n.source?.kind === "array") {
           const strs = new Set(), keys = new Set();
           for (const item of n.source.items.filter(Boolean)) {
@@ -1737,7 +1809,7 @@ function phpStmt(ctx, n) {
           ctx.strEnv.set(n.key.name, ctx.arrayKeyStrs.get(n.source.name));
       }
       if (n.key?.kind === "variable") ctx.env.set(n.key.name, t);
-      phpStmt(ctx, n.body);
+      phpStmt({ ...ctx, loopDepth: (ctx.loopDepth || 0) + 1 }, n.body);
       mergeInto(ctx, pre, snapshot(ctx));
       return;
     }
@@ -1748,7 +1820,8 @@ function phpStmt(ctx, n) {
       for (const c of n.body?.children || []) {
         restore(ctx, snapshot({ ...ctx, ...pre }));
         if (c.test) phpEval(ctx, c.test);
-        phpStmt(ctx, c.body);
+        phpStmt({ ...ctx, switchDepth: (ctx.switchDepth || 0) + 1 },
+                c.body);
         const caseSnap = snapshot(ctx);
         restore(ctx, snapshot({ ...ctx, ...joined }));
         mergeInto(ctx, joined, caseSnap);
@@ -1757,7 +1830,18 @@ function phpStmt(ctx, n) {
       restore(ctx, snapshot({ ...ctx, ...joined }));
       return;
     }
-    case "while": case "do": case "for": case "try": {
+    case "while": case "do": case "for": {
+      const pre = snapshot(ctx);
+      for (const v of Object.values(n)) {
+        if (Array.isArray(v)) v.forEach((c) => { if (c?.kind) phpStmt(ctx, c); });
+        else if (v && typeof v === "object" && v.kind && v.kind !== "variable")
+          phpStmt(v === n.body
+            ? { ...ctx, loopDepth: (ctx.loopDepth || 0) + 1 } : ctx, v);
+      }
+      mergeInto(ctx, pre, snapshot(ctx));
+      return;
+    }
+    case "try": {
       const pre = snapshot(ctx);
       for (const v of Object.values(n)) {
         if (Array.isArray(v)) v.forEach((c) => { if (c?.kind) phpStmt(ctx, c); });
@@ -1934,6 +2018,7 @@ function recordJsContainer(ctx, name, node) {
     ctx.keyEnv.set(name + "\0" + k,
       /(sell|retail|price)/i.test(k) && isProvableMarkup(ctx, v, vt)
         ? new Set() : vt);
+    recordKeyAffine(ctx, name, k, v, vt);
     const cbs = jsCallbackKeys(ctx, v);
     if (cbs.size) {
       ctx.keyCb.set(name + "\0" + k, cbs);
@@ -2143,6 +2228,7 @@ function jsAssign(ctx, n) {
       recordJsContainer(ctx, n.left.name, n.right);
     }
     noteConsoleBinding(ctx, n.left.name, n.right);
+    recordAffine(ctx, n.left.name, n.right, right, n.operator);
     moneyAssignCheck(ctx, n.left.name, n.right, right);
   } else if (n.left.type === "MemberExpression") {
     const prop = jsPropName(n.left);
@@ -2182,6 +2268,7 @@ function jsAssign(ctx, n) {
       const key = prop !== null && prop !== undefined ? prop : "*";
       if (prop !== null && prop !== undefined)
         ctx.keyEnv.set(n.left.object.name + "\0" + prop, right);
+      recordKeyAffine(ctx, n.left.object.name, prop, n.right, right);
       if (cbs.size) {
         ctx.keyCb.set(n.left.object.name + "\0" + key,
           union(ctx.keyCb.get(n.left.object.name + "\0" + key) || [], cbs));
@@ -2232,6 +2319,13 @@ function bindPattern(ctx, pattern, taint, srcNode) {
         else if (!taint.has("src")) t = taint;
       }
       bindPattern(ctx, p.value, t);
+      if (p.value.type === "Identifier" && key) {
+        const kf = srcNode?.type === "Identifier"
+          ? ctx.keyAffineEnv.get(srcNode.name + "\0" + key) : undefined;
+        if (kf) ctx.affineEnv.set(p.value.name, cloneAffine(kf));
+        else if (t.has("cost")) ctx.affineEnv.set(p.value.name, null);
+        else ctx.affineEnv.delete(p.value.name);
+      }
       if (p.value.type === "Identifier" && key) {
         const bound = p.value.name;
         // const { console: c } = window / { document: d } = window
@@ -2494,6 +2588,7 @@ function jsStmt(ctx, n) {
             ctx.numEnv.set(d.id.name, new Set([d.init.value]));
             moneyLiteralPairCheck(ctx, d);
           }
+          recordAffine(ctx, d.id.name, d.init, t);
           moneyAssignCheck(ctx, d.id.name, d.init, t);
         } else {
           if (isConsoleObject(ctx, d.init) && d.id.type === "ObjectPattern")
@@ -2683,17 +2778,21 @@ function exprHasNonCostSecret(ctx, n) {
   visit(n);
   return bad;
 }
-function isProvableMarkup(ctx, n, taint) {
-  if (!n || !taint?.has("cost") || exprHasNonCostSecret(ctx, n))
-    return false;
-  // Affine form: sum of coeff * cost-atom plus a constant, or
-  // unknown. The net coefficient decides, so (cost * 0.1) * 2
-  // is a factor of 0.2 and fails however it is nested, and
-  // cost + discount fails because the sign of the added value
-  // is unproven. Only a net factor above 1 with a non-negative
-  // constant, or cost plus a provably positive constant (a
-  // positive literal, or a variable holding only positive
-  // literals), declassifies.
+const affineEqual = (a, b) => a && b && a.constant === b.constant &&
+  a.coeff.size === b.coeff.size &&
+  [...a.coeff].every(([k, v]) => b.coeff.get(k) === v);
+const cloneAffine = (a) => a
+  ? { coeff: new Map(a.coeff), constant: a.constant } : null;
+// Affine provenance: an expression's form as coefficients of
+// original supplier-cost atoms plus a constant, following
+// assignments, aliases and container entries. An intermediate
+// variable holding cost * 0.5 therefore contributes a 0.5
+// coefficient, so retail = intermediate * 1.5 is a net 0.75
+// and never declassifies; only a net factor above 1 (or cost
+// plus a provably positive constant) is a markup. Unknown
+// derived values (null form) never declassify.
+function affineOfExpr(ctx, n) {
+  if (!n) return null;
   const lit = (y) => y?.kind === "number" ? Number(y.value)
     : y?.type === "Literal" && typeof y.value === "number" ? y.value
     : y?.kind === "unary" && y.type === "-" ? -lit(y.what)
@@ -2704,101 +2803,149 @@ function isProvableMarkup(ctx, n, taint) {
     if (k !== null && Number.isFinite(k)) return k;
     const name = y?.kind === "variable" && typeof y.name === "string"
       ? y.name : y?.type === "Identifier" ? y.name : null;
-    if (name && ctx.numEnv?.has(name)) {
+    if (name && ctx.numEnv?.has(name) && !ctx.affineEnv?.has(name)) {
       const vals = [...ctx.numEnv.get(name)];
       if (vals.length && vals.every((v) => Number.isFinite(v)))
-        return Math.min(...vals); // lower bound is what is proven
+        return Math.min(...vals);
     }
     return null;
-  };
-  const atomKey = (y) => {
-    if (y.kind === "variable" && typeof y.name === "string")
-      return "var:" + y.name;
-    if (y.type === "Identifier") return "var:" + y.name;
-    const key = y.kind === "offsetlookup" && y.offset?.kind === "string"
-      ? y.offset.value
-      : y.kind === "propertylookup" ||
-        y.kind === "nullsafepropertylookup" ? y.offset?.name
-      : y.type === "MemberExpression" ? jsPropName(y) : null;
-    const base = y.what?.kind === "variable" ? y.what.name
-      : y.object?.type === "Identifier" ? y.object.name
-      : y.what?.name || y.object?.name || "?";
-    if (key) return "prop:" + base + "." + key;
-    if (y.kind === "call" || y.type === "CallExpression") {
-      const nm = (y.what?.name || y.callee?.name || "").toLowerCase();
-      if (nm) return "call:" + nm;
-    }
-    return null;
-  };
-  const isCostAtom = (y) => {
-    const name = y.kind === "variable" && typeof y.name === "string"
-      ? y.name : y.type === "Identifier" ? y.name : null;
-    if (name) {
-      const t = ctx.lang === "php" ? phpVarTaint(ctx, name)
-        : jsVarTaint(ctx, name);
-      return t.has("cost") || isCostName(name);
-    }
-    const key = y.kind === "offsetlookup" && y.offset?.kind === "string"
-      ? y.offset.value
-      : y.kind === "propertylookup" ||
-        y.kind === "nullsafepropertylookup" ? y.offset?.name
-      : y.type === "MemberExpression" ? jsPropName(y) : null;
-    if (key && isCostName(key)) return true;
-    const base = y.what?.kind === "variable" ? y.what.name
-      : y.object?.type === "Identifier" ? y.object.name : null;
-    if (base && key) {
-      const t = ctx.lang === "php" ? phpVarTaint(ctx, base)
-        : jsVarTaint(ctx, base);
-      if (t.has("cost")) return true;
-    }
-    const nm = (y.what?.name || y.callee?.name || "");
-    return !!nm && isCostName(nm.split("\\").pop());
-  };
-  const affine = (x) => {
-    if (!x) return null;
-    const k = constOf(x);
-    if (k !== null) return { coeff: new Map(), constant: k };
-    if (x.kind === "cast") return affine(x.expr);
-    if ((x.kind === "unary" && x.type === "-") ||
-        (x.type === "UnaryExpression" && x.operator === "-")) {
-      const a = affine(x.what || x.argument);
-      if (!a) return null;
-      return { coeff: new Map([...a.coeff].map(([m, v]) => [m, -v])),
-               constant: -a.constant };
-    }
-    if ((x.kind === "unary" && x.type === "+") ||
-        (x.type === "UnaryExpression" && x.operator === "+"))
-      return affine(x.what || x.argument);
-    const op = x.type === "BinaryExpression" ? x.operator
-      : x.kind === "bin" ? x.type : null;
-    if (op && ["+", "-", "*", "/"].includes(op)) {
-      const a = affine(x.left), b = affine(x.right);
-      if (!a || !b) return null;
-      if (op === "+" || op === "-") {
-        const sign = op === "+" ? 1 : -1;
-        const coeff = new Map(a.coeff);
-        for (const [m, v] of b.coeff)
-          coeff.set(m, (coeff.get(m) || 0) + sign * v);
-        return { coeff, constant: a.constant + sign * b.constant };
-      }
-      if (op === "*") {
-        if (!a.coeff.size) return scale(b, a.constant);
-        if (!b.coeff.size) return scale(a, b.constant);
-        return null; // cost times cost: sign and size unproven
-      }
-      if (!b.coeff.size && b.constant !== 0)
-        return scale(a, 1 / b.constant);
-      return null;
-    }
-    const key = atomKey(x);
-    if (key && isCostAtom(x))
-      return { coeff: new Map([[key, 1]]), constant: 0 };
-    return null; // unproven sign or value: never a markup
   };
   const scale = (a, k) => ({
     coeff: new Map([...a.coeff].map(([m, v]) => [m, v * k])),
     constant: a.constant * k,
   });
+  const k0 = constOf(n);
+  if (k0 !== null) return { coeff: new Map(), constant: k0 };
+  if (n.kind === "cast") return affineOfExpr(ctx, n.expr);
+  if ((n.kind === "unary" && n.type === "-") ||
+      (n.type === "UnaryExpression" && n.operator === "-")) {
+    const a = affineOfExpr(ctx, n.what || n.argument);
+    return a ? scale(a, -1) : null;
+  }
+  if ((n.kind === "unary" && n.type === "+") ||
+      (n.type === "UnaryExpression" && n.operator === "+"))
+    return affineOfExpr(ctx, n.what || n.argument);
+  const op = n.type === "BinaryExpression" ? n.operator
+    : n.kind === "bin" ? n.type : null;
+  if (op && ["+", "-", "*", "/"].includes(op)) {
+    const a = affineOfExpr(ctx, n.left), b = affineOfExpr(ctx, n.right);
+    if (!a || !b) return null;
+    if (op === "+" || op === "-") {
+      const sign = op === "+" ? 1 : -1;
+      const coeff = new Map(a.coeff);
+      for (const [m, v] of b.coeff)
+        coeff.set(m, (coeff.get(m) || 0) + sign * v);
+      return { coeff, constant: a.constant + sign * b.constant };
+    }
+    if (op === "*") {
+      if (!a.coeff.size) return scale(b, a.constant);
+      if (!b.coeff.size) return scale(a, b.constant);
+      return null;
+    }
+    if (!b.coeff.size && b.constant !== 0)
+      return scale(a, 1 / b.constant);
+    return null;
+  }
+  // Variable: recorded provenance wins over the name; a
+  // recorded null means derived-but-unknown, never a fresh
+  // cost atom however the variable is named.
+  const varName = n.kind === "variable" && typeof n.name === "string"
+    ? n.name : n.type === "Identifier" ? n.name : null;
+  if (varName) {
+    if (ctx.affineEnv?.has(varName))
+      return cloneAffine(ctx.affineEnv.get(varName));
+    const t = ctx.lang === "php" ? phpVarTaint(ctx, varName)
+      : jsVarTaint(ctx, varName);
+    if (t.has("cost") || isCostName(varName))
+      return { coeff: new Map([["var:" + varName, 1]]), constant: 0 };
+    return null;
+  }
+  const key = n.kind === "offsetlookup" && n.offset?.kind === "string"
+    ? n.offset.value
+    : n.kind === "offsetlookup" && n.offset?.kind === "number"
+      ? String(n.offset.value)
+    : n.kind === "propertylookup" ||
+      n.kind === "nullsafepropertylookup" ? n.offset?.name
+    : n.type === "MemberExpression" ? jsPropName(n) : null;
+  const base = n.what?.kind === "variable" ? n.what.name
+    : n.object?.type === "Identifier" ? n.object.name
+    : n.what?.name || n.object?.name || null;
+  if (key && base) {
+    const ck = base + "\0" + key;
+    if (ctx.keyAffineEnv?.has(ck))
+      return cloneAffine(ctx.keyAffineEnv.get(ck));
+    if (ctx.keyAffineEnv?.has(base + "\0*")) return null;
+  }
+  if (key && isCostName(key))
+    return { coeff: new Map([["prop:" + (base || "?") + "." + key, 1]]),
+             constant: 0 };
+  if (base && key) {
+    const t = ctx.lang === "php" ? phpVarTaint(ctx, base)
+      : jsVarTaint(ctx, base);
+    if (t.has("cost"))
+      return { coeff: new Map([["prop:" + base + "." + key, 1]]),
+               constant: 0 };
+  }
+  const nm = (n.what?.name || n.callee?.name || "");
+  if (nm && isCostName(nm.split("\\").pop()))
+    return { coeff: new Map([["call:" + nm.toLowerCase(), 1]]),
+             constant: 0 };
+  return null;
+}
+function recordAffine(ctx, name, expr, taint, operator = "=") {
+  if (!name) return;
+  if (operator === "=") {
+    const form = affineOfExpr(ctx, expr);
+    if (form && form.coeff.size) ctx.affineEnv.set(name, form);
+    else if (taint?.has("cost")) ctx.affineEnv.set(name, null);
+    else ctx.affineEnv.delete(name);
+    return;
+  }
+  const prev = ctx.affineEnv.has(name)
+    ? cloneAffine(ctx.affineEnv.get(name))
+    : affineOfExpr(ctx, ctx.lang === "php"
+        ? { kind: "variable", name } : { type: "Identifier", name });
+  const rhs = affineOfExpr(ctx, expr);
+  let form = null;
+  if (prev && rhs) {
+    if (operator === "+=" || operator === "-=") {
+      const sign = operator === "+=" ? 1 : -1;
+      const coeff = new Map(prev.coeff);
+      for (const [m, v] of rhs.coeff)
+        coeff.set(m, (coeff.get(m) || 0) + sign * v);
+      form = { coeff, constant: prev.constant + sign * rhs.constant };
+    } else if (operator === "*=" && !rhs.coeff.size)
+      form = { coeff: new Map([...prev.coeff].map(([m, v]) =>
+                 [m, v * rhs.constant])),
+               constant: prev.constant * rhs.constant };
+    else if (operator === "/=" && !rhs.coeff.size && rhs.constant !== 0)
+      form = { coeff: new Map([...prev.coeff].map(([m, v]) =>
+                 [m, v / rhs.constant])),
+               constant: prev.constant / rhs.constant };
+  }
+  if (form && form.coeff.size) ctx.affineEnv.set(name, form);
+  else if (taint?.has("cost") || ctx.affineEnv.has(name))
+    ctx.affineEnv.set(name, null);
+}
+function recordKeyAffine(ctx, base, key, expr, taint) {
+  if (!base) return;
+  if (key === null || key === undefined) {
+    // Dynamic-key write may overwrite any entry.
+    for (const k of [...ctx.keyAffineEnv.keys()])
+      if (k.startsWith(base + "\0")) ctx.keyAffineEnv.set(k, null);
+    ctx.keyAffineEnv.set(base + "\0*", null);
+    return;
+  }
+  const form = affineOfExpr(ctx, expr);
+  if (form && form.coeff.size)
+    ctx.keyAffineEnv.set(base + "\0" + key, form);
+  else if (taint?.has("cost"))
+    ctx.keyAffineEnv.set(base + "\0" + key, null);
+  else ctx.keyAffineEnv.delete(base + "\0" + key);
+}
+function isProvableMarkup(ctx, n, taint) {
+  if (!n || !taint?.has("cost") || exprHasNonCostSecret(ctx, n))
+    return false;
   const check = (x) => {
     if (!x) return false;
     if (x.kind === "cast") return check(x.expr);
@@ -2806,12 +2953,12 @@ function isProvableMarkup(ctx, n, taint) {
       return check(x.trueExpr || x.test) && check(x.falseExpr);
     if (x.type === "ConditionalExpression")
       return check(x.consequent) && check(x.alternate);
-    const a = affine(x);
+    const a = affineOfExpr(ctx, x);
     if (!a || !a.coeff.size) return false;
     const coeffs = [...a.coeff.values()];
     if (coeffs.some((v) => !(v >= 1))) return false;
     if (coeffs.some((v) => v > 1)) return a.constant >= 0;
-    return a.constant > 0; // exact cost plus a positive constant
+    return a.constant > 0;
   };
   return check(n);
 }
@@ -2989,55 +3136,159 @@ const isClaimSql = (sql) => {
     "i").test(s);
 };
 const isAtomicSql = (sql) => {
+  // Atomic transition proof over the WHERE boolean structure:
+  // every OR disjunct must itself prove the transition, an AND
+  // needs one proving conjunct, NOT flips the atom it wraps,
+  // and a tautology (1 = 1, status = status, TRUE) proves
+  // nothing. A proving atom excludes the value being SET:
+  // status = 'pending' / status <> 'done' / status IN (...)
+  // without 'done' / status NOT IN (...) with 'done' /
+  // claim_reference IS NULL while SET assigns it, or a
+  // NOT EXISTS claim-key subquery. Anything unrecognised
+  // fails closed. Same value on both sides and a bare
+  // WHERE idempotency_key never waive.
   const s = normalizeSql(sql);
-  // Guarded by absence of a prior claim row, in one statement.
-  if (new RegExp(
-        `not\\s+exists\\s*\\(\\s*select\\b[\\s\\S]*?\\b${CLAIM_KEY_COLUMN}\\s*=`,
-        "i").test(s)) return true;
-  // Atomic state transition: SET status='done' WHERE
-  // status='pending'. Same value on both sides is replayable
-  // and never waives; a bare WHERE idempotency_key on a money
-  // update proves nothing about a prior claim either.
-  const setAt = s.search(/\bset\b/i), whereAt = s.search(/\bwhere\b/i);
-  if (setAt < 0 || whereAt < setAt) return false;
-  const grab = (part) => {
-    const out = new Map();
-    for (const m of part.matchAll(
-           /\b(state|status)\s*=\s*'([^']*)'/gi))
-      out.set(m[1].toLowerCase(), m[2].toLowerCase());
-    return out;
-  };
-  const setPart = s.slice(setAt, whereAt), wherePart = s.slice(whereAt);
-  const setVals = grab(setPart);
-  const whereVals = grab(wherePart);
-  for (const [col, v] of setVals) {
-    if (whereVals.has(col) && whereVals.get(col) !== v) return true;
-    // WHERE state <> 'claimed' / state IN ('a','b') excluding
-    // the value being set is the same atomic transition.
-    for (const m of wherePart.matchAll(
-           new RegExp(`\\b${col}\\s*(?:<>|!=)\\s*'([^']*)'`, "gi")))
-      if (m[1].toLowerCase() === v) return true;
-    for (const m of wherePart.matchAll(
-           new RegExp(`\\b${col}\\s+in\\s*\\(([^)]*)\\)`, "gi"))) {
-      const vals = [...m[1].matchAll(/'([^']*)'/g)]
-        .map((x) => x[1].toLowerCase());
-      if (vals.length && !vals.includes(v)) return true;
-    }
+  const setAt = s.search(/\bset\b/i);
+  const whereMatch = /\bwhere\b/i.exec(s);
+  if (setAt < 0 || !whereMatch || whereMatch.index < setAt) {
+    // No SET/WHERE (e.g. INSERT ... SELECT ... WHERE NOT
+    // EXISTS claim): only a bare NOT EXISTS claim guard with
+    // no OR anywhere outside the subquery proves anything.
+    return new RegExp(
+      `not\\s+exists\\s*\\(\\s*select\\b[\\s\\S]*?\\b${CLAIM_KEY_COLUMN}\\s*=`,
+      "i").test(s) && !/\bor\b/i.test(
+        s.replace(/\([\s\S]*\)/, ""));
   }
-  // Claim-reference transition: SET claim_reference = ?,
-  // state = 'claimed', amount_cents = ? WHERE state = ? .
-  // Absolute assignments only: a self-referential increment
-  // (credits = credits + 1) replayed on the same row would
-  // move money twice and never waives, and a same-literal
-  // state on both sides never waives either.
+  const setPart = s.slice(setAt, whereMatch.index);
+  let wherePart = s.slice(whereMatch.index + 5)
+    .replace(/;[\s\S]*$/, "")
+    .replace(/\b(order\s+by|group\s+by|limit|having|for\s+update)\b[\s\S]*$/i, "")
+    .trim();
+  // SET assignments: column -> literal value (or null marker).
+  const setVals = new Map();
+  for (const m of setPart.matchAll(
+         /`?(\w+)`?\s*=\s*(?:'([^']*)'|"([^"]*)"|(\?|%[sdif]|null\b|now\s*\(\s*\)|current_timestamp\b|[\w.]+(?:\s*\([^)]*\))?))/gi))
+    setVals.set(m[1].toLowerCase(),
+      (m[2] ?? m[3] ?? null)?.toLowerCase() ?? "\0nonnull");
   const selfIncrement = /\b(\w+)\s*=\s*\1\s*[+-]/i.test(setPart);
-  if (!selfIncrement &&
-      new RegExp(`\\b(?:${CLAIM_KEY_COLUMN}|claim_reference)\\s*=`, "i")
-        .test(setPart))
-    for (const [col, v] of setVals)
-      if (new RegExp(`\\b${col}\\s*=`, "i").test(wherePart) &&
-          whereVals.get(col) !== v) return true;
-  return false;
+  const claimRefSet = new RegExp(
+    `\\b(?:${CLAIM_KEY_COLUMN}|claim_reference)\\s*=`, "i").test(setPart);
+  // Split on a top-level keyword, respecting quotes and parens.
+  const splitTop = (text, kw) => {
+    const parts = []; let depth = 0, quote = null, last = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) { if (ch === quote) quote = null; continue; }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      else if (depth === 0 &&
+               text.slice(i, i + kw.length).toLowerCase() === kw &&
+               !/[\w]/.test(text[i - 1] || " ") &&
+               !/[\w]/.test(text[i + kw.length] || " ")) {
+        parts.push(text.slice(last, i));
+        i += kw.length - 1; last = i + 1;
+      }
+    }
+    parts.push(text.slice(last));
+    return parts.map((x) => x.trim()).filter(Boolean);
+  };
+  const stripParens = (text) => {
+    let t = text.trim();
+    while (t.startsWith("(") && t.endsWith(")")) {
+      let depth = 0, quote = null, wraps = true;
+      for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (quote) { if (ch === quote) quote = null; continue; }
+        if (ch === "'" || ch === '"') quote = ch;
+        else if (ch === "(") depth++;
+        else if (ch === ")" && --depth === 0 && i < t.length - 1)
+          wraps = false;
+      }
+      if (!wraps) break;
+      t = t.slice(1, -1).trim();
+    }
+    return t;
+  };
+  const atomProves = (raw) => {
+    const t = stripParens(raw);
+    // NOT EXISTS claim subquery (whole atom).
+    if (new RegExp(
+          `^not\\s+exists\\s*\\(\\s*select\\b[\\s\\S]*?\\b${CLAIM_KEY_COLUMN}\\s*=`,
+          "i").test(t)) return true;
+    const not = /^not\b\s*/i.exec(t);
+    if (not) {
+      const inner = stripParens(t.slice(not[0].length));
+      // NOT (col = 'setvalue') / NOT (col IN (...setvalue...))
+      // exclude the set value; NOT of anything else proves not.
+      let m = inner.match(/^`?(\w+)`?\s*=\s*'([^']*)'$/i);
+      if (m) return setVals.get(m[1].toLowerCase()) ===
+        m[2].toLowerCase();
+      m = inner.match(/^`?(\w+)`?\s+in\s*\(([^)]*)\)$/i);
+      if (m) {
+        const vals = [...m[2].matchAll(/'([^']*)'/g)]
+          .map((x) => x[1].toLowerCase());
+        const set = setVals.get(m[1].toLowerCase());
+        return !!set && set !== "\0nonnull" && vals.includes(set);
+      }
+      return false;
+    }
+    let m = t.match(/^`?(\w+)`?\s*=\s*'([^']*)'$/i);
+    if (m) {
+      const set = setVals.get(m[1].toLowerCase());
+      if (set && set !== "\0nonnull")
+        return set !== m[2].toLowerCase();
+      // Claim-reference shape: SET claim_reference = ?, state =
+      // 'claimed' WHERE state = ? (parameterised old state),
+      // absolute assignments only.
+      return false;
+    }
+    m = t.match(/^`?(\w+)`?\s*(?:<>|!=)\s*'([^']*)'$/i);
+    if (m) return setVals.get(m[1].toLowerCase()) ===
+      m[2].toLowerCase();
+    m = t.match(/^`?(\w+)`?\s+in\s*\(([^)]*)\)$/i);
+    if (m) {
+      const vals = [...m[2].matchAll(/'([^']*)'/g)]
+        .map((x) => x[1].toLowerCase());
+      const set = setVals.get(m[1].toLowerCase());
+      return !!set && set !== "\0nonnull" && vals.length > 0 &&
+        !vals.includes(set) &&
+        // Every list entry must be a literal we read.
+        vals.length === m[2].split(",").filter((x) => x.trim()).length;
+    }
+    m = t.match(/^`?(\w+)`?\s+not\s+in\s*\(([^)]*)\)$/i);
+    if (m) {
+      const vals = [...m[2].matchAll(/'([^']*)'/g)]
+        .map((x) => x[1].toLowerCase());
+      const set = setVals.get(m[1].toLowerCase());
+      return !!set && set !== "\0nonnull" && vals.includes(set);
+    }
+    m = t.match(/^`?(\w+)`?\s+is\s+null$/i);
+    if (m) {
+      const col = m[1].toLowerCase();
+      // SET assigns a non-null value to a column that must
+      // currently be NULL: replay finds it non-NULL.
+      return setVals.has(col) && setVals.get(col) !== "null" &&
+        !new RegExp(`\\b${col}\\s*[+\\-*/]`).test(setPart);
+    }
+    // Parameterised old state with a claim-reference SET and
+    // no self-increment (existing repair4 safe shape).
+    m = t.match(/^`?(\w+)`?\s*=\s*(?:\?|%[sdif])$/i);
+    if (m && claimRefSet && !selfIncrement) {
+      const set = setVals.get(m[1].toLowerCase());
+      return !!set && set !== "\0nonnull";
+    }
+    return false;
+  };
+  const proves = (text) => {
+    const t = stripParens(text);
+    const ors = splitTop(t, "or");
+    if (ors.length > 1) return ors.every(proves);
+    const ands = splitTop(t, "and");
+    if (ands.length > 1) return ands.some(proves);
+    return atomProves(t);
+  };
+  return wherePart.length > 0 && proves(wherePart);
 };
 const isTxSql = (sql) => /^(start\s+transaction|begin)\b/i.test(normalizeSql(sql));
 const isCommitSql = (sql) => /^commit\b/i.test(normalizeSql(sql));
@@ -3080,22 +3331,40 @@ function guardTokensJs(n, out = new Set()) {
 // rows properties, or the claim call itself; any other value
 // in the test is unknown, never a claim check.
 function claimTokens(ev) {
+  // Versioned proof tokens: resultVar@version and
+  // affected:object@version as they stood at the claim.
+  // Any later reassignment, mutation, alias overwrite,
+  // container write, closure capture or second query bumps
+  // the version, so a guard reading the overwritten value
+  // can never match the claim token. No wildcard token:
+  // an affected-rows read on some other object proves
+  // nothing about this claim.
   const out = new Set();
-  if (ev.resultVar) out.add(ev.resultVar);
-  if (ev.objectVar) out.add("affected:" + ev.objectVar);
-  out.add("affected:?");
+  if (ev.resultToken) out.add(ev.resultToken);
+  if (ev.affectedToken) out.add(ev.affectedToken);
   return out;
 }
-function guardPolarity(test, lang, claim, aliases) {
+function guardPolarity(test, lang, claim, proof) {
   const tokens = claimTokens(claim);
+  const aliases = proof?.aliases || new Map();
   let grew = true;
   while (grew) {
     grew = false;
-    for (const [name, src] of aliases || [])
+    for (const [name, src] of aliases)
       if (!tokens.has(name) && [...src].some((t) => tokens.has(t))) {
         tokens.add(name); grew = true;
       }
   }
+  const versioned = (raw) => {
+    if (raw.startsWith("\0")) return raw;
+    if (raw.startsWith("affected:")) {
+      const obj = raw.slice(9);
+      return `affected:${obj}@${proof?.epoch || 0}:` +
+        `${proof?.objVersions?.get(obj) ?? 0}`;
+    }
+    return `${raw}@${proof?.epoch || 0}:` +
+      `${proof?.versions?.get(raw) ?? 0}`;
+  };
   const UNKNOWN = { won: false, failed: false };
   const atom = (n) => {
     if (!n) return false;
@@ -3110,7 +3379,7 @@ function guardPolarity(test, lang, claim, aliases) {
       : ["Identifier", "MemberExpression"].includes(n.type);
     if (!simple) return false;
     const ts = lang === "php" ? guardTokensPhp(n) : guardTokensJs(n);
-    return [...ts].some((t) => tokens.has(t));
+    return [...ts].some((t) => tokens.has(versioned(t)));
   };
   const litOf = (n) => lang === "php"
     ? (n?.kind === "number" ? Number(n.value)
@@ -3181,7 +3450,7 @@ function guardPolarity(test, lang, claim, aliases) {
   return evalTest(test);
 }
 const guardBranchPolarity = (guard, claim) => {
-  const p = guardPolarity(guard.test, guard.lang, claim, guard.aliases);
+  const p = guardPolarity(guard.test, guard.lang, claim, guard.proof);
   return guard.negated ? { won: p.failed, failed: p.won } : p;
 };
 // Exit/rollback of a guard branch is computed lazily, only
@@ -3278,9 +3547,11 @@ function claimHelperInfo(keys, seen = new Set()) {
     const { events, guards, aliases } = fn.lang === "php"
       ? moneyEventsPhp(fn, new Set([...seen, fn]))
       : moneyEventsJs(fn, new Set([...seen, fn]));
-    const claim = events.find((e) => e.claim && !e.dead && e.depth === 0);
+    const claim = events.find((e) => e.claim && !e.dead &&
+      e.depth === 0 && !(e.path || []).length && !(e.loops || []).length);
     if (!claim) { info = null; break; }
     const exits = guards.some((g) => g.seq > claim.seq &&
+      !(g.path || []).length &&
       guardBranchPolarity(g, claim).failed && guardExits(g) === "exit");
     const returns = fnReturnsClaimResult(
       fn, claim, aliases, new Set([...seen, fn]));
@@ -3390,16 +3661,43 @@ function moneyEventsPhp(fn, seen = new Set()) {
   let vars = new Map();       // var -> Set of possible SQL strings
   let prepared = new Map();   // stmt var -> Set of SQL strings
   let varClasses = new Map(); // var -> Set of class names from new
-  const aliases = new Map();  // guard var -> Set of source tokens
+  let aliases = new Map();    // var@epoch:version -> Set of proof tokens
+  let versions = new Map();   // var -> version id
+  let objVersions = new Map();// object var -> affected-rows version
+  let refGroups = new Map();  // var -> Set of reference-linked vars
+  let epoch = 0;              // extract()/$$ invalidates everything
+  let counter = 0;
   let seq = 0;
+  const branchStack = [], loopStack = [];
+  const tokenOf = (name) =>
+    `${name}@${epoch}:${versions.get(name) ?? 0}`;
+  const affectedOf = (obj) =>
+    `affected:${obj}@${epoch}:${objVersions.get(obj) ?? 0}`;
+  const proofSnap = () => ({
+    aliases: new Map([...aliases].map(([k, v]) => [k, new Set(v)])),
+    versions: new Map(versions), objVersions: new Map(objVersions),
+    epoch,
+  });
+  const invalidate = (name) => {
+    if (!name || typeof name !== "string") { epoch++; return; }
+    const group = refGroups.get(name) || new Set([name]);
+    for (const member of group) versions.set(member, ++counter);
+  };
   const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
     vars: cloneMap(vars), prepared: cloneMap(prepared),
-    varClasses: cloneMap(varClasses),
+    varClasses: cloneMap(varClasses), aliases: cloneMap(aliases),
+    versions: new Map(versions), objVersions: new Map(objVersions),
+    refGroups: cloneMap(refGroups), epoch,
   });
   const restoreVars = (snap) => {
     vars = snap.vars; prepared = snap.prepared;
     varClasses = snap.varClasses || new Map();
+    aliases = snap.aliases || new Map();
+    versions = snap.versions || new Map();
+    objVersions = snap.objVersions || new Map();
+    refGroups = snap.refGroups || new Map();
+    epoch = snap.epoch || 0;
   };
   const mergeVars = (a, b) => {
     const merge = (x, y) => {
@@ -3410,42 +3708,140 @@ function moneyEventsPhp(fn, seen = new Set()) {
     vars = merge(a.vars, b.vars);
     prepared = merge(a.prepared, b.prepared);
     varClasses = merge(a.varClasses || new Map(), b.varClasses || new Map());
+    refGroups = merge(a.refGroups || new Map(), b.refGroups || new Map());
+    // Proof state joins conservatively: an alias survives only
+    // if identical on both paths, and a version survives only
+    // if both paths agree; anything else is a fresh unknown
+    // version that matches no claim token.
+    aliases = new Map();
+    for (const [k, v] of a.aliases || []) {
+      const w = (b.aliases || new Map()).get(k);
+      if (w && v.size === w.size && [...v].every((t) => w.has(t)))
+        aliases.set(k, new Set(v));
+    }
+    const mergeVersions = (x, y) => {
+      const out = new Map();
+      for (const k of new Set([...x.keys(), ...y.keys()]))
+        out.set(k, x.get(k) === y.get(k) ? x.get(k) : ++counter);
+      return out;
+    };
+    versions = mergeVersions(a.versions || new Map(),
+                             b.versions || new Map());
+    objVersions = mergeVersions(a.objVersions || new Map(),
+                                b.objVersions || new Map());
+    epoch = a.epoch === b.epoch ? a.epoch : ++counter;
   };
   const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
+    // Executing a statement sets affected rows to a fresh
+    // version; the event token is that version, and any
+    // later statement bumps it again.
+    if (objectVar && sqls.size) objVersions.set(objectVar, ++counter);
     for (const sql of sqls)
       events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
+        path: [...branchStack], loops: [...loopStack],
+        resultToken: resultVar ? tokenOf(resultVar) : null,
+        affectedToken: objectVar ? affectedOf(objectVar) : null,
         claim: isClaimSql(sql), money: isMoneySql(sql),
         tx: isTxSql(sql), commit: isCommitSql(sql),
         rollback: isRollbackSql(sql) });
   };
+  const rootVar = (n) => {
+    while (n && ["offsetlookup", "propertylookup",
+                 "nullsafepropertylookup"].includes(n.kind))
+      n = n.what;
+    return n?.kind === "variable" && typeof n.name === "string"
+      ? n.name : null;
+  };
+  const versionedTokens = (n) => new Set(
+    [...guardTokensPhp(n)].map((t) => t.startsWith("affected:")
+      ? affectedOf(t.slice(9)) : tokenOf(t)));
   const visitExpr = (n, depth, dead, resultVar = null) => {
     if (!n || typeof n !== "object" || !n.kind) return;
-    if (n.kind === "assign" && n.left?.kind === "variable" &&
-        typeof n.left.name === "string") {
-      const sqls = sqlStringsPhp(n.right, vars);
-      if (sqls.size) vars.set(n.left.name, sqls);
-      else if (n.operator === "=") vars.delete(n.left.name);
-      // $stmt = $pdo->prepare(sql)
-      if (n.right?.kind === "call" &&
-          (n.right.what?.offset?.name || "").toLowerCase() === "prepare")
-        prepared.set(n.left.name,
-          sqlStringsPhp(n.right.arguments?.[0], vars));
-      if (n.right?.kind === "call" &&
-          (n.right.what?.name || "").toLowerCase() === "mysqli_prepare")
-        prepared.set(n.left.name,
-          sqlStringsPhp(n.right.arguments?.[1], vars));
-      const tokens = guardTokensPhp(n.right);
-      if (tokens.size) aliases.set(n.left.name, tokens);
-      if (n.operator === "=") {
+    if (n.kind === "closure") {
+      // By-reference capture can mutate the captured proof
+      // variable whenever the closure runs: invalidate now.
+      for (const u of n.uses || [])
+        if (u.byref && typeof u.name === "string") invalidate(u.name);
+      return;
+    }
+    if (n.kind === "assignref") {
+      const left = n.left, right = n.right;
+      if (left?.kind === "variable" && typeof left.name === "string" &&
+          right?.kind === "variable" && typeof right.name === "string") {
+        const group = union(refGroups.get(left.name) || [left.name],
+                            refGroups.get(right.name) || [right.name]);
+        for (const member of group) refGroups.set(member, group);
+        const tokens = versionedTokens(right);
+        invalidate(left.name);
+        if (tokens.size) aliases.set(tokenOf(left.name), tokens);
+      } else epoch++;
+      visitExpr(right, depth, dead);
+      return;
+    }
+    if (n.kind === "assign") {
+      const left = n.left;
+      if (left?.kind === "variable" && typeof left.name === "string" &&
+          n.operator === "=") {
+        const sqls = sqlStringsPhp(n.right, vars);
+        if (sqls.size) vars.set(left.name, sqls);
+        else vars.delete(left.name);
+        if (n.right?.kind === "call" &&
+            (n.right.what?.offset?.name || "").toLowerCase() === "prepare")
+          prepared.set(left.name,
+            sqlStringsPhp(n.right.arguments?.[0], vars));
+        if (n.right?.kind === "call" &&
+            (n.right.what?.name || "").toLowerCase() === "mysqli_prepare")
+          prepared.set(left.name,
+            sqlStringsPhp(n.right.arguments?.[1], vars));
+        const tokens = versionedTokens(n.right);
+        if (n.right?.kind === "variable" && n.right.byref) {
+          // $a =& $b links both: writing either invalidates both.
+          const group = union(refGroups.get(left.name) || [left.name],
+                              refGroups.get(n.right.name) || [n.right.name]);
+          for (const member of group) refGroups.set(member, group);
+        }
+        invalidate(left.name);
+        if (tokens.size) aliases.set(tokenOf(left.name), tokens);
         if (n.right?.kind === "new" && n.right.what?.name)
-          varClasses.set(n.left.name, new Set([
+          varClasses.set(left.name, new Set([
             String(n.right.what.name).toLowerCase().split("\\").pop()]));
         else if (n.right?.kind === "variable" &&
                  varClasses.has(n.right.name))
-          varClasses.set(n.left.name, new Set(varClasses.get(n.right.name)));
-        else varClasses.delete(n.left.name);
+          varClasses.set(left.name, new Set(varClasses.get(n.right.name)));
+        else varClasses.delete(left.name);
+        visitExpr(n.right, depth, dead, left.name);
+        return;
       }
-      visitExpr(n.right, depth, dead, n.left.name);
+      // Compound assignment, container/property write,
+      // destructuring, variable-variable: the proof value
+      // may change, so invalidate every written root.
+      const roots = new Set();
+      const collect = (x) => {
+        if (!x || typeof x !== "object") return;
+        const r = rootVar(x);
+        if (r) roots.add(r);
+        if (x.kind === "variable" && typeof x.name !== "string")
+          epoch++;
+        for (const v of Object.values(x)) {
+          if (Array.isArray(v)) v.forEach(collect);
+          else if (v && typeof v === "object" && v.kind) collect(v);
+        }
+      };
+      collect(left);
+      if (n.operator === "=" && left?.kind !== "variable") {
+        // $box['ok'] = ... / $o->ok = ... also overwrites any
+        // affected-rows proof held on that object.
+        for (const r of roots) objVersions.set(r, ++counter);
+      }
+      visitExpr(n.right, depth, dead);
+      for (const r of roots) invalidate(r);
+      if (left?.kind !== "variable") visitExpr(left?.what, depth, dead);
+      return;
+    }
+    if (["pre", "post"].includes(n.kind) &&
+        ["+", "-"].includes(n.type)) {
+      visitExpr(n.what, depth, dead);
+      invalidate(rootVar(n.what));
       return;
     }
     if (n.kind === "bin" && ["&&", "||", "and", "or", "??"].includes(n.type)) {
@@ -3456,41 +3852,56 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const litLive = n.left?.kind === "boolean" &&
         ((["&&", "and"].includes(n.type) && !!n.left.value) ||
          (["||", "or"].includes(n.type) && !n.left.value));
-      // Short-circuit claim may not run: deeper than the update.
+      const pre = snapshotVars();
+      if (!litLive) branchStack.push(`sc${seq}:${n.type}`);
       visitExpr(n.right, litLive ? depth : depth + 1, dead || litDead);
+      if (!litLive) branchStack.pop();
+      if (!litLive && !litDead) mergeVars(pre, snapshotVars());
       return;
     }
     if (n.kind === "retif") {
       visitExpr(n.test, depth, dead);
       const testDead = n.test?.kind === "boolean" && !n.test.value;
       const elseDead = n.test?.kind === "boolean" && !!n.test.value;
+      const id = `tern${seq}`;
       const pre = snapshotVars();
+      if (!elseDead && !testDead) branchStack.push(id + ":then");
       visitExpr(n.trueExpr || n.test,
         n.test?.kind === "boolean" && n.test.value ? depth : depth + 1,
         dead || testDead, resultVar);
+      if (!elseDead && !testDead) branchStack.pop();
       const thenSnap = snapshotVars();
       restoreVars(pre);
+      if (!elseDead && !testDead) branchStack.push(id + ":else");
       visitExpr(n.falseExpr,
         n.test?.kind === "boolean" && !n.test.value ? depth : depth + 1,
         dead || elseDead, resultVar);
+      if (!elseDead && !testDead) branchStack.pop();
       mergeVars(thenSnap, snapshotVars());
       return;
     }
     if (n.kind === "match") {
       visitExpr(n.cond, depth, dead);
+      const id = `match${seq}`;
       const pre = snapshotVars();
       let joined = pre;
-      for (const arm of n.arms || []) {
+      (n.arms || []).forEach((arm, i) => {
         restoreVars({
           vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
           varClasses: cloneMap(pre.varClasses),
+          aliases: cloneMap(pre.aliases),
+          versions: new Map(pre.versions),
+          objVersions: new Map(pre.objVersions),
+          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
         });
+        branchStack.push(`${id}:arm${i}`);
         visitExpr(arm.body, depth + 1, dead, resultVar);
+        branchStack.pop();
         const armSnap = snapshotVars();
         restoreVars(joined);
         mergeVars(joined, armSnap);
         joined = snapshotVars();
-      }
+      });
       restoreVars(joined);
       return;
     }
@@ -3499,6 +3910,15 @@ function moneyEventsPhp(fn, seen = new Set()) {
       const fname = (n.what?.name || "").toLowerCase().split("\\").pop();
       const objectVar = n.what?.what?.kind === "variable"
         ? n.what.what.name : null;
+      if (["extract", "parse_str"].includes(fname)) epoch++;
+      // Known by-reference parameters mutate their argument.
+      const candidates = helperKeysForCall(fn, n, varClasses)
+        .flatMap((k) => functions.get(k) || []);
+      (n.arguments || []).forEach((a, i) => {
+        if (a?.kind === "variable" && typeof a.name === "string" &&
+            candidates.some((c) => c.byref?.[i]))
+          invalidate(a.name);
+      });
       const executing = ["query", "exec", "get_row", "get_var",
         "get_results", "get_col"].includes(method) ||
         ["mysqli_query", "pg_query", "mysql_query"].includes(fname);
@@ -3517,8 +3937,6 @@ function moneyEventsPhp(fn, seen = new Set()) {
           resultVar, null, n);
       if (["update", "replace", "insert"].includes(method) &&
           n.arguments?.[1]?.kind === "array") {
-        // $wpdb->update(table, data, where), ->replace(...) and
-        // ->insert(table, data) with a key column as claim.
         const entriesOf = (arr) => (arr?.items || []).filter(Boolean)
           .map((i) => {
             const k = i.key?.kind === "string" ? i.key.value : null;
@@ -3535,24 +3953,33 @@ function moneyEventsPhp(fn, seen = new Set()) {
         const sql = `UPDATE ${table} SET ${dataEntries.map(([k, v]) => k + " = " + v).join(", ")}` +
           (whereEntries.length
             ? ` WHERE ${whereEntries.map(([k, v]) => k + " = " + v).join(" AND ")}` : "");
+        if (objectVar) objVersions.set(objectVar, ++counter);
         if (method === "replace" || method === "insert") {
           const verb = method === "replace" ? "REPLACE" : "INSERT";
           const isql = `${verb} INTO ${table} (${dataKeys.join(", ")}) VALUES (?)`;
           events.push({ sql: isql, depth, dead, seq: seq++, resultVar,
-            objectVar, node: n, claim: isClaimSql(isql),
-            money: isMoneySql(isql),
+            objectVar, node: n, path: [...branchStack],
+            loops: [...loopStack],
+            resultToken: resultVar ? tokenOf(resultVar) : null,
+            affectedToken: objectVar ? affectedOf(objectVar) : null,
+            claim: isClaimSql(isql), money: isMoneySql(isql),
             tx: false, commit: false, rollback: false });
         } else
           events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar,
-            node: n, claim: false, money: isMoneySql(sql),
+            node: n, path: [...branchStack], loops: [...loopStack],
+            resultToken: resultVar ? tokenOf(resultVar) : null,
+            affectedToken: objectVar ? affectedOf(objectVar) : null,
+            claim: false, money: isMoneySql(sql),
             tx: false, commit: false, rollback: false });
       }
-      // Claim helper resolved by body and class scope.
       const info = claimHelperInfo(
         helperKeysForCall(fn, n, varClasses), seen);
       if (info)
         events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
           seq: seq++, resultVar, objectVar, node: n, claim: true,
+          path: [...branchStack], loops: [...loopStack],
+          resultToken: resultVar ? tokenOf(resultVar) : null,
+          affectedToken: null,
           money: false,
           tx: false, commit: false, rollback: false,
           helperExits: info.exitsOnFail,
@@ -3564,7 +3991,7 @@ function moneyEventsPhp(fn, seen = new Set()) {
     for (const v of Object.values(n)) {
       const skip = (c) => ["if", "while", "do", "for", "foreach",
         "switch", "case", "block", "try", "function", "class",
-        "method", "closure", "arrowfunc"].includes(c.kind);
+        "method", "arrowfunc"].includes(c.kind);
       if (Array.isArray(v)) v.forEach((c) => {
         if (c?.kind && !skip(c)) visitExpr(c, depth, dead);
       });
@@ -3575,44 +4002,69 @@ function moneyEventsPhp(fn, seen = new Set()) {
   const visitStmt = (n, depth, dead) => {
     if (Array.isArray(n)) { n.forEach((c) => visitStmt(c, depth, dead)); return; }
     if (!n || typeof n !== "object" || !n.kind) return;
-    if (["function", "class", "method", "closure", "arrowfunc"].includes(n.kind))
+    if (["function", "class", "method", "arrowfunc"].includes(n.kind))
       return;
+    if (n.kind === "closure") { visitExpr(n, depth, dead); return; }
     if (n.kind === "block" || n.kind === "program") {
       (n.children || []).forEach((c) => visitStmt(c, depth, dead));
       return;
     }
+    if (n.kind === "unset") {
+      (n.variables || []).forEach((v) => invalidate(rootVar(v)));
+      return;
+    }
+    if (n.kind === "global" || n.kind === "static") {
+      (n.items || []).forEach((i) => {
+        if (i.name) invalidate(i.name);
+        if (i.variable?.name) invalidate(i.variable.name);
+      });
+      return;
+    }
     if (n.kind === "if") {
       const testStart = seq;
+      const enclosingPath = [...branchStack];
+      const enclosingLoops = [...loopStack];
       visitExpr(n.test, depth, dead);
       const tokens = guardTokensPhp(n.test);
-      // if (!reserve_once($db)) / if (1 !== $db->query(claim)):
-      // the claim call is inside the guard test itself.
       for (const e of events)
         if (e.claim && e.seq >= testStart && !e.resultVar) {
           e.resultVar = "\0guardcall" + testStart;
+          e.resultToken = e.resultVar;
           tokens.add(e.resultVar);
         }
+      const proof = proofSnap();
       const testDead = n.test?.kind === "boolean" && !n.test.value;
       const elseDead = n.test?.kind === "boolean" && !!n.test.value;
-      const bodyDepth = n.test?.kind === "boolean" && n.test.value
-        ? depth : depth + 1; // if (true) { claim } dominates
-      const elseDepth = n.test?.kind === "boolean" && !n.test.value
-        ? depth : depth + 1;
+      const literal = testDead || elseDead;
+      const id = `if${testStart}`;
+      const bodyDepth = elseDead ? depth : depth + 1;
+      const elseDepth = testDead ? depth : depth + 1;
       const pre = snapshotVars();
       const startSeq = seq;
+      if (!literal) branchStack.push(id + ":then");
       visitStmt(n.body, bodyDepth, dead || testDead);
+      if (!literal) branchStack.pop();
       if (tokens.size)
         guards.push({ test: n.test, lang: "php", negated: false, tokens,
           depth, seq: startSeq, endSeq: seq, branch: n.body, scopeFn: fn,
-          aliases });
+          proof, path: enclosingPath, loops: enclosingLoops,
+          branchPath: literal ? enclosingPath
+            : [...enclosingPath, id + ":then"] });
       const thenSnap = snapshotVars();
       restoreVars(pre);
       const elseStart = seq;
-      if (n.alternate) visitStmt(n.alternate, elseDepth, dead || elseDead);
+      if (n.alternate) {
+        if (!literal) branchStack.push(id + ":else");
+        visitStmt(n.alternate, elseDepth, dead || elseDead);
+        if (!literal) branchStack.pop();
+      }
       if (n.alternate && tokens.size)
         guards.push({ test: n.test, lang: "php", negated: true, tokens,
           depth, seq: elseStart, endSeq: seq, branch: n.alternate,
-          scopeFn: fn, aliases });
+          scopeFn: fn, proof, path: enclosingPath,
+          loops: enclosingLoops,
+          branchPath: literal ? enclosingPath
+            : [...enclosingPath, id + ":else"] });
       mergeVars(thenSnap, snapshotVars());
       return;
     }
@@ -3622,53 +4074,121 @@ function moneyEventsPhp(fn, seen = new Set()) {
       if (n.source) visitExpr(n.source, depth, dead);
       if (n.init) visitStmt(n.init, depth, dead);
       const pre = snapshotVars();
+      if (n.kind === "foreach") {
+        invalidate(rootVar(n.value));
+        invalidate(rootVar(n.key));
+      }
+      const id = `loop${seq}`;
+      branchStack.push(id + ":body");
+      loopStack.push(id);
       visitStmt(n.body, depth + 1, dead || loopDead);
+      loopStack.pop();
+      branchStack.pop();
+      if (n.increment) visitStmt(n.increment, depth, dead);
       mergeVars(pre, snapshotVars());
       return;
     }
     if (n.kind === "switch") {
       visitExpr(n.test, depth, dead);
+      const id = `switch${seq}`;
       const pre = snapshotVars();
       let joined = pre;
-      for (const c of n.body?.children || []) {
+      (n.body?.children || []).forEach((c, i) => {
         restoreVars({
           vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
           varClasses: cloneMap(pre.varClasses),
+          aliases: cloneMap(pre.aliases),
+          versions: new Map(pre.versions),
+          objVersions: new Map(pre.objVersions),
+          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
         });
+        branchStack.push(`${id}:case${i}`);
         visitStmt(c.body, depth + 1, dead);
+        branchStack.pop();
         const caseSnap = snapshotVars();
         restoreVars(joined);
         mergeVars(joined, caseSnap);
         joined = snapshotVars();
-      }
+      });
       restoreVars(joined);
       return;
     }
     if (n.kind === "try") {
+      const id = `try${seq}`;
+      const pre = snapshotVars();
+      branchStack.push(id + ":try");
       visitStmt(n.body, depth, dead);
-      for (const c of n.catches || []) visitStmt(c.body, depth + 1, dead);
+      branchStack.pop();
+      const trySnap = snapshotVars();
+      restoreVars(pre);
+      let joined = trySnap;
+      (n.catches || []).forEach((c, i) => {
+        restoreVars({
+          vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
+          varClasses: cloneMap(pre.varClasses),
+          aliases: cloneMap(pre.aliases),
+          versions: new Map(pre.versions),
+          objVersions: new Map(pre.objVersions),
+          refGroups: cloneMap(pre.refGroups), epoch: pre.epoch,
+        });
+        if (c.variable?.name) invalidate(c.variable.name);
+        branchStack.push(`${id}:catch${i}`);
+        visitStmt(c.body, depth + 1, dead);
+        branchStack.pop();
+        const catchSnap = snapshotVars();
+        restoreVars(joined);
+        mergeVars(joined, catchSnap);
+        joined = snapshotVars();
+      });
+      restoreVars(joined);
       if (n.always) visitStmt(n.always, depth, dead);
       return;
     }
     visitExpr(n, depth, dead);
   };
   visitStmt(fn.body, 0, false);
-  return { events, guards, aliases };
+  return { events, guards, aliases: proofSnap() };
 }
 function moneyEventsJs(fn, seen = new Set()) {
   const events = [], guards = [];
   let vars = new Map(), prepared = new Map(), varClasses = new Map();
-  const aliases = new Map();
-  let seq = 0;
+  let aliases = new Map(), versions = new Map(), objVersions = new Map();
+  let epoch = 0, counter = 0, seq = 0;
+  const branchStack = [], loopStack = [];
+  const tokenOf = (name) => `${name}@${epoch}:${versions.get(name) ?? 0}`;
+  const affectedOf = (obj) =>
+    `affected:${obj}@${epoch}:${objVersions.get(obj) ?? 0}`;
+  const proofSnap = () => ({
+    aliases: new Map([...aliases].map(([k, v]) => [k, new Set(v)])),
+    versions: new Map(versions), objVersions: new Map(objVersions),
+    epoch,
+  });
+  const invalidate = (name) => {
+    if (name && typeof name === "string") versions.set(name, ++counter);
+    else epoch++;
+  };
   const cloneMap = (m) => new Map([...m].map(([k, v]) => [k, new Set(v)]));
   const snapshotVars = () => ({
     vars: cloneMap(vars), prepared: cloneMap(prepared),
-    varClasses: cloneMap(varClasses),
+    varClasses: cloneMap(varClasses), aliases: cloneMap(aliases),
+    versions: new Map(versions), objVersions: new Map(objVersions),
+    epoch,
   });
   const restoreVars = (snap) => {
     vars = snap.vars; prepared = snap.prepared;
     varClasses = snap.varClasses || new Map();
+    aliases = snap.aliases || new Map();
+    versions = snap.versions || new Map();
+    objVersions = snap.objVersions || new Map();
+    epoch = snap.epoch || 0;
   };
+  const freshCopy = (snap) => ({
+    vars: cloneMap(snap.vars), prepared: cloneMap(snap.prepared),
+    varClasses: cloneMap(snap.varClasses),
+    aliases: cloneMap(snap.aliases),
+    versions: new Map(snap.versions),
+    objVersions: new Map(snap.objVersions), epoch: snap.epoch,
+  });
   const mergeVars = (a, b) => {
     const merge = (x, y) => {
       const out = new Map(x);
@@ -3678,48 +4198,123 @@ function moneyEventsJs(fn, seen = new Set()) {
     vars = merge(a.vars, b.vars);
     prepared = merge(a.prepared, b.prepared);
     varClasses = merge(a.varClasses || new Map(), b.varClasses || new Map());
+    aliases = new Map();
+    for (const [k, v] of a.aliases || []) {
+      const w = (b.aliases || new Map()).get(k);
+      if (w && v.size === w.size && [...v].every((t) => w.has(t)))
+        aliases.set(k, new Set(v));
+    }
+    const mergeVersions = (x, y) => {
+      const out = new Map();
+      for (const k of new Set([...x.keys(), ...y.keys()]))
+        out.set(k, x.get(k) === y.get(k) ? x.get(k) : ++counter);
+      return out;
+    };
+    versions = mergeVersions(a.versions || new Map(),
+                             b.versions || new Map());
+    objVersions = mergeVersions(a.objVersions || new Map(),
+                                b.objVersions || new Map());
+    epoch = a.epoch === b.epoch ? a.epoch : ++counter;
   };
   const pushSql = (sqls, depth, dead, resultVar, objectVar, node = null) => {
+    // Executing a statement sets affected rows to a fresh
+    // version; the event token is that version, and any
+    // later statement bumps it again.
+    if (objectVar && sqls.size) objVersions.set(objectVar, ++counter);
     for (const sql of sqls)
       events.push({ sql, depth, dead, seq: seq++, resultVar, objectVar, node,
+        path: [...branchStack], loops: [...loopStack],
+        resultToken: resultVar ? tokenOf(resultVar) : null,
+        affectedToken: objectVar ? affectedOf(objectVar) : null,
         claim: isClaimSql(sql), money: isMoneySql(sql),
         tx: isTxSql(sql), commit: isCommitSql(sql),
         rollback: isRollbackSql(sql) });
   };
+  const rootVar = (n) => {
+    while (n?.type === "MemberExpression") n = n.object;
+    return n?.type === "Identifier" ? n.name : null;
+  };
+  const versionedTokens = (n) => new Set(
+    [...guardTokensJs(n)].map((t) => t.startsWith("affected:")
+      ? affectedOf(t.slice(9)) : tokenOf(t)));
+  const boundNames = (pattern, out = new Set()) => {
+    if (!pattern || typeof pattern.type !== "string") return out;
+    if (pattern.type === "Identifier") out.add(pattern.name);
+    for (const v of Object.values(pattern)) {
+      if (Array.isArray(v)) v.forEach((c) => boundNames(c, out));
+      else if (v && typeof v === "object" && v.type) boundNames(v, out);
+    }
+    return out;
+  };
+  // A nested closure that assigns a captured name can
+  // overwrite the proof whenever it runs: invalidate at
+  // the point the closure is created.
+  const invalidateClosureWrites = (n) => {
+    const walk = (x) => {
+      if (!x || typeof x.type !== "string") return;
+      if (x.type === "AssignmentExpression")
+        for (const name of boundNames(x.left)) invalidate(name);
+      if (x.type === "UpdateExpression") invalidate(rootVar(x.argument));
+      for (const v of Object.values(x)) {
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === "object" && v.type) walk(v);
+      }
+    };
+    walk(n.body);
+  };
   const visit = (n, depth, dead, resultVar = null) => {
     if (!n || typeof n.type !== "string") return;
     if (["FunctionDeclaration", "FunctionExpression",
-         "ArrowFunctionExpression"].includes(n.type) && n !== fn.node) return;
+         "ArrowFunctionExpression"].includes(n.type) && n !== fn.node) {
+      invalidateClosureWrites(n);
+      return;
+    }
     if (n.type === "IfStatement") {
       const testStart = seq;
+      const enclosingPath = [...branchStack];
+      const enclosingLoops = [...loopStack];
       visit(n.test, depth, dead);
       const tokens = guardTokensJs(n.test);
       for (const e of events)
         if (e.claim && e.seq >= testStart && !e.resultVar) {
           e.resultVar = "\0guardcall" + testStart;
+          e.resultToken = e.resultVar;
           tokens.add(e.resultVar);
         }
+      const proof = proofSnap();
       const testDead = n.test?.type === "Literal" && !n.test.value;
       const elseDead = n.test?.type === "Literal" && !!n.test.value;
-      const bodyDepth = n.test?.type === "Literal" && n.test.value
-        ? depth : depth + 1;
-      const elseDepth = n.test?.type === "Literal" && !n.test.value
-        ? depth : depth + 1;
+      const literal = testDead || elseDead;
+      const id = `if${testStart}`;
+      const bodyDepth = elseDead ? depth : depth + 1;
+      const elseDepth = testDead ? depth : depth + 1;
       const pre = snapshotVars();
       const startSeq = seq;
+      if (!literal) branchStack.push(id + ":then");
       visit(n.consequent, bodyDepth, dead || testDead);
+      if (!literal) branchStack.pop();
       if (tokens.size)
         guards.push({ test: n.test, lang: "js", negated: false, tokens,
           depth, seq: startSeq, endSeq: seq, branch: n.consequent,
-          scopeFn: fn, aliases });
+          scopeFn: fn, proof, path: enclosingPath,
+          loops: enclosingLoops,
+          branchPath: literal ? enclosingPath
+            : [...enclosingPath, id + ":then"] });
       const thenSnap = snapshotVars();
       restoreVars(pre);
       const elseStart = seq;
-      if (n.alternate) visit(n.alternate, elseDepth, dead || elseDead);
+      if (n.alternate) {
+        if (!literal) branchStack.push(id + ":else");
+        visit(n.alternate, elseDepth, dead || elseDead);
+        if (!literal) branchStack.pop();
+      }
       if (n.alternate && tokens.size)
         guards.push({ test: n.test, lang: "js", negated: true, tokens,
           depth, seq: elseStart, endSeq: seq, branch: n.alternate,
-          scopeFn: fn, aliases });
+          scopeFn: fn, proof, path: enclosingPath,
+          loops: enclosingLoops,
+          branchPath: literal ? enclosingPath
+            : [...enclosingPath, id + ":else"] });
       mergeVars(thenSnap, snapshotVars());
       return;
     }
@@ -3728,77 +4323,145 @@ function moneyEventsJs(fn, seen = new Set()) {
       const pre = snapshotVars();
       visit(n.init || n.left, depth, dead);
       visit(n.test, depth, dead);
+      const id = `loop${seq}`;
+      branchStack.push(id + ":body");
+      loopStack.push(id);
       visit(n.body, depth + 1, dead);
+      loopStack.pop();
+      branchStack.pop();
+      visit(n.update, depth, dead);
       mergeVars(pre, snapshotVars());
+      return;
+    }
+    if (n.type === "TryStatement") {
+      const id = `try${seq}`;
+      const pre = snapshotVars();
+      branchStack.push(id + ":try");
+      visit(n.block, depth, dead);
+      branchStack.pop();
+      const trySnap = snapshotVars();
+      restoreVars(pre);
+      let joined = trySnap;
+      if (n.handler) {
+        restoreVars(freshCopy(pre));
+        for (const name of boundNames(n.handler.param)) invalidate(name);
+        branchStack.push(id + ":catch");
+        visit(n.handler.body, depth + 1, dead);
+        branchStack.pop();
+        const catchSnap = snapshotVars();
+        restoreVars(joined);
+        mergeVars(joined, catchSnap);
+        joined = snapshotVars();
+      }
+      restoreVars(joined);
+      if (n.finalizer) visit(n.finalizer, depth, dead);
       return;
     }
     if (n.type === "SwitchStatement") {
       visit(n.discriminant, depth, dead);
+      const id = `switch${seq}`;
       const pre = snapshotVars();
       let joined = pre;
-      for (const c of n.cases) {
-        restoreVars({
-          vars: cloneMap(pre.vars), prepared: cloneMap(pre.prepared),
-          varClasses: cloneMap(pre.varClasses),
-        });
+      n.cases.forEach((c, i) => {
+        restoreVars(freshCopy(pre));
+        branchStack.push(`${id}:case${i}`);
         c.consequent.forEach((stmt) => visit(stmt, depth + 1, dead));
+        branchStack.pop();
         const caseSnap = snapshotVars();
         restoreVars(joined);
         mergeVars(joined, caseSnap);
         joined = snapshotVars();
-      }
+      });
       restoreVars(joined);
       return;
     }
     if (n.type === "ConditionalExpression") {
       visit(n.test, depth, dead);
+      const id = `tern${seq}`;
       const pre = snapshotVars();
+      branchStack.push(id + ":then");
       visit(n.consequent, depth + 1, dead, resultVar);
+      branchStack.pop();
       const thenSnap = snapshotVars();
       restoreVars(pre);
+      branchStack.push(id + ":else");
       visit(n.alternate, depth + 1, dead, resultVar);
+      branchStack.pop();
       mergeVars(thenSnap, snapshotVars());
       return;
     }
     if (n.type === "LogicalExpression") {
       visit(n.left, depth, dead);
+      const pre = snapshotVars();
+      branchStack.push(`sc${seq}:${n.operator}`);
       visit(n.right, depth + 1, dead, resultVar);
+      branchStack.pop();
+      mergeVars(pre, snapshotVars());
       return;
     }
-    if (n.type === "VariableDeclarator" && n.id?.type === "Identifier") {
-      const sqls = sqlStringsJs(n.init, vars);
-      if (sqls.size) vars.set(n.id.name, sqls);
-      if (n.init?.type === "CallExpression" &&
-          jsPropName(n.init.callee) === "prepare")
-        prepared.set(n.id.name, sqlStringsJs(n.init.arguments?.[0], vars));
-      const tokens = guardTokensJs(n.init);
-      if (tokens.size) aliases.set(n.id.name, tokens);
-      if (n.init?.type === "NewExpression" && n.init.callee?.name)
-        varClasses.set(n.id.name, new Set([n.init.callee.name]));
-      else if (n.init?.type === "Identifier" &&
-               varClasses.has(n.init.name))
-        varClasses.set(n.id.name, new Set(varClasses.get(n.init.name)));
-      visit(n.init, depth, dead, n.id.name);
+    if (n.type === "VariableDeclarator") {
+      if (n.id?.type === "Identifier") {
+        const sqls = sqlStringsJs(n.init, vars);
+        if (sqls.size) vars.set(n.id.name, sqls);
+        if (n.init?.type === "CallExpression" &&
+            jsPropName(n.init.callee) === "prepare")
+          prepared.set(n.id.name, sqlStringsJs(n.init.arguments?.[0], vars));
+        const tokens = versionedTokens(n.init);
+        invalidate(n.id.name);
+        if (tokens.size) aliases.set(tokenOf(n.id.name), tokens);
+        if (n.init?.type === "NewExpression" && n.init.callee?.name)
+          varClasses.set(n.id.name, new Set([n.init.callee.name]));
+        else if (n.init?.type === "Identifier" &&
+                 varClasses.has(n.init.name))
+          varClasses.set(n.id.name, new Set(varClasses.get(n.init.name)));
+        visit(n.init, depth, dead, n.id.name);
+      } else {
+        visit(n.init, depth, dead);
+        for (const name of boundNames(n.id)) invalidate(name);
+      }
       return;
     }
-    if (n.type === "AssignmentExpression" && n.left?.type === "Identifier") {
-      const sqls = sqlStringsJs(n.right, vars);
-      if (sqls.size) vars.set(n.left.name, sqls);
-      else if (n.operator === "=") vars.delete(n.left.name);
-      if (n.right?.type === "CallExpression" &&
-          jsPropName(n.right.callee) === "prepare")
-        prepared.set(n.left.name, sqlStringsJs(n.right.arguments?.[0], vars));
-      const tokens = guardTokensJs(n.right);
-      if (tokens.size) aliases.set(n.left.name, tokens);
-      if (n.operator === "=") {
+    if (n.type === "AssignmentExpression") {
+      if (n.left?.type === "Identifier" && n.operator === "=") {
+        const sqls = sqlStringsJs(n.right, vars);
+        if (sqls.size) vars.set(n.left.name, sqls);
+        else vars.delete(n.left.name);
+        if (n.right?.type === "CallExpression" &&
+            jsPropName(n.right.callee) === "prepare")
+          prepared.set(n.left.name,
+            sqlStringsJs(n.right.arguments?.[0], vars));
+        const tokens = versionedTokens(n.right);
+        invalidate(n.left.name);
+        if (tokens.size) aliases.set(tokenOf(n.left.name), tokens);
         if (n.right?.type === "NewExpression" && n.right.callee?.name)
           varClasses.set(n.left.name, new Set([n.right.callee.name]));
         else if (n.right?.type === "Identifier" &&
                  varClasses.has(n.right.name))
-          varClasses.set(n.left.name, new Set(varClasses.get(n.right.name)));
+          varClasses.set(n.left.name,
+            new Set(varClasses.get(n.right.name)));
         else varClasses.delete(n.left.name);
+        visit(n.right, depth, dead, n.left.name);
+      } else {
+        visit(n.right, depth, dead);
+        const root = rootVar(n.left);
+        if (root) {
+          invalidate(root);
+          objVersions.set(root, ++counter);
+        }
+        for (const name of boundNames(n.left)) invalidate(name);
+        if (n.left?.type === "MemberExpression")
+          visit(n.left.object, depth, dead);
       }
-      visit(n.right, depth, dead, n.left.name);
+      return;
+    }
+    if (n.type === "UpdateExpression") {
+      visit(n.argument, depth, dead);
+      invalidate(rootVar(n.argument));
+      return;
+    }
+    if (n.type === "UnaryExpression" && n.operator === "delete") {
+      const root = rootVar(n.argument);
+      if (root) { invalidate(root); objVersions.set(root, ++counter); }
       return;
     }
     if (n.type === "CallExpression") {
@@ -3806,6 +4469,19 @@ function moneyEventsJs(fn, seen = new Set()) {
         ? jsPropName(n.callee) : null;
       const objectVar = n.callee?.object?.type === "Identifier"
         ? n.callee.object.name : null;
+      if (n.callee?.type === "Identifier" && n.callee.name === "eval")
+        epoch++;
+      // Container mutation: Object.assign(target, ...),
+      // target.push(...) and friends overwrite held proof.
+      if (prop === "assign" && n.arguments?.[0]?.type === "Identifier") {
+        invalidate(n.arguments[0].name);
+        objVersions.set(n.arguments[0].name, ++counter);
+      }
+      if (["push", "splice", "fill", "copyWithin"].includes(prop) &&
+          objectVar) {
+        invalidate(objectVar);
+        objVersions.set(objectVar, ++counter);
+      }
       if (["query", "exec", "execute", "run", "all", "get"].includes(prop) &&
           n.arguments?.length)
         pushSql(sqlStringsJs(n.arguments[0], vars), depth, dead,
@@ -3819,6 +4495,9 @@ function moneyEventsJs(fn, seen = new Set()) {
       if (info)
         events.push({ sql: "INSERT idempotency claim (helper)", depth, dead,
           seq: seq++, resultVar, objectVar, node: n, claim: true,
+          path: [...branchStack], loops: [...loopStack],
+          resultToken: resultVar ? tokenOf(resultVar) : null,
+          affectedToken: null,
           money: false,
           tx: false, commit: false, rollback: false,
           helperExits: info.exitsOnFail,
@@ -3833,14 +4512,27 @@ function moneyEventsJs(fn, seen = new Set()) {
     }
   };
   visit(fn.body, 0, false);
-  return { events, guards, aliases };
+  return { events, guards, aliases: proofSnap() };
 }
 function moneyFunctionCheck(key, fn) {
   // Every money function in the tree is judged in every run,
   // changed list or not. The changed list only adds money-path
   // and unscanned checks; it never suppresses a finding.
+  // Dominance is path-sensitive, not order-sensitive: a claim
+  // waives a money update only if the claim's branch path is
+  // a prefix of the update's (the claim runs on every path
+  // that reaches the update), every loop enclosing the update
+  // also encloses the claim (a claim before a loop does not
+  // gate money that repeats inside it), and the guard that
+  // checks the claim likewise dominates the update or the
+  // update sits inside the branch the guard proves won.
   const { events, guards } = fn.lang === "php"
     ? moneyEventsPhp(fn) : moneyEventsJs(fn);
+  const isPrefix = (a, b) => (a || []).length <= (b || []).length &&
+    (a || []).every((x, i) => x === b[i]);
+  const claimDominates = (claim, ev) =>
+    isPrefix(claim.path, ev.path) &&
+    (ev.loops || []).every((l) => (claim.loops || []).includes(l));
   for (const ev of events) {
     if (!ev.money || ev.dead) continue;
     if (isAtomicSql(ev.sql)) continue;
@@ -3849,32 +4541,50 @@ function moneyFunctionCheck(key, fn) {
       if (!claim.claim || claim.dead) continue;
       // Pattern A: dominating claim before the update, gated by
       // an affected-rows check (or a helper that exits on duplicate).
-      if (claim.seq < ev.seq && claim.depth <= ev.depth) {
+      if (claim.seq < ev.seq && claimDominates(claim, ev)) {
         if (claim.helperExits) waived = true;
         for (const g of guards) {
           if (g.seq <= claim.seq) continue;
           const p = guardBranchPolarity(g, claim);
           const exitKind = p.failed ? guardExits(g) : null;
+          // A break/continue guard only skips the rest of the
+          // same loop iteration: it waives money in that same
+          // loop, never money after the loop.
           const definiteExit = exitKind === "exit" ||
-            (exitKind === "loop" && ev.depth >= g.depth);
+            (exitKind === "loop" &&
+             (g.loops || []).length === (ev.loops || []).length &&
+             (g.loops || []).every((l) => (ev.loops || []).includes(l)));
           if (p.failed && definiteExit &&
-              g.endSeq <= ev.seq && g.depth <= ev.depth) waived = true;
-          if (p.won && ev.seq >= g.seq && ev.seq < g.endSeq)
+              g.endSeq <= ev.seq && isPrefix(g.path, ev.path))
+            waived = true;
+          if (p.won && ev.seq >= g.seq && ev.seq < g.endSeq &&
+              isPrefix(g.branchPath, ev.path))
             waived = true;
         }
       }
       // Pattern B: same-transaction claim after the update with
-      // an affected-rows rollback guard before COMMIT.
+      // an affected-rows rollback guard before COMMIT. The
+      // transaction must dominate the update, and every COMMIT
+      // after the claim must be dominated by a guard whose
+      // failed branch rolls back or exits and whose proof
+      // token is version-linked to this claim (directly or
+      // through an unmodified alias such as
+      // $writes_ok = 1 === $claimed). Reaching a commit then
+      // proves the claim won on that path; a commit on a path
+      // that skipped the claim, or a guard inside a sibling
+      // branch, never waives.
       if (claim.seq > ev.seq) {
         const tx = events.some((e) => e.tx && !e.dead &&
-          e.seq < ev.seq && e.depth <= ev.depth);
-        const commit = events.find((e) => e.commit && !e.dead &&
+          e.seq < ev.seq && isPrefix(e.path, ev.path));
+        const commits = events.filter((e) => e.commit && !e.dead &&
           e.seq > claim.seq);
-        const rollbackGuard = guards.some((g) =>
-          g.seq > claim.seq && (!commit || g.seq < commit.seq) &&
+        const guard = guards.find((g) =>
+          g.seq > claim.seq &&
           guardBranchPolarity(g, claim).failed &&
-          (guardRollsBack(g) || guardExits(g) === "exit"));
-        if (tx && commit && rollbackGuard) waived = true;
+          (guardRollsBack(g) || guardExits(g) === "exit") &&
+          commits.length &&
+          commits.every((c) => isPrefix(g.path, c.path)));
+        if (tx && guard) waived = true;
       }
       if (waived) break;
     }

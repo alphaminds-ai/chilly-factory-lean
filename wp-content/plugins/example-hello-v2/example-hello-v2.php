@@ -1502,17 +1502,18 @@ function chilly_order_booking_apply( array $request, array $actor ): array {
 		);
 		$writes_ok = 1 === (int) $mirrored;
 	}
-	if ( $writes_ok ) {
-		$claimed   = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $claims (idempotency_key, payload_hash, operation, wallet_user_id, product_id, booking_id, journal_id) VALUES (%s, %s, %s, %d, %d, %d, %d)", $key, $hash, $operation, $wallet_user_id, $product_id, $booking_id, $journal_id ) );
-		$writes_ok = 1 === (int) $claimed;
-		if ( ! $writes_ok ) {
-			$wpdb->query( 'ROLLBACK' );
-			$claim = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
-			if ( null !== $claim && hash_equals( (string) $claim->payload_hash, $hash ) ) {
-				return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
-			}
-			return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, null !== $claim ? 'mismatch' : 'failed', $hold_id, $key );
+	// The claim insert and its guard are unconditional so the
+	// guard dominates the commit on every path; a duplicate
+	// rolls the whole transaction back, and a failed
+	// $writes_ok below rolls this claim back with it.
+	$claimed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $claims (idempotency_key, payload_hash, operation, wallet_user_id, product_id, booking_id, journal_id) VALUES (%s, %s, %s, %d, %d, %d, %d)", $key, $hash, $operation, $wallet_user_id, $product_id, $booking_id, $journal_id ) );
+	if ( 1 !== (int) $claimed ) {
+		$wpdb->query( 'ROLLBACK' );
+		$claim = $wpdb->get_row( $wpdb->prepare( "SELECT payload_hash, booking_id, journal_id FROM $claims WHERE idempotency_key = %s", $key ) );
+		if ( null !== $claim && hash_equals( (string) $claim->payload_hash, $hash ) ) {
+			return chilly_order_booking_duplicate( (int) $claim->booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, (int) $claim->journal_id, $key );
 		}
+		return chilly_order_booking_reject( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, null !== $claim ? 'mismatch' : 'failed', $hold_id, $key );
 	}
 	if ( $writes_ok ) {
 		$writes_ok = chilly_order_booking_audit( $booking_id, $wallet_user_id, $actor_id, $operation, $product_id, $quantity, $amount_cents, 'applied', $journal_id, $hold_id, $key );

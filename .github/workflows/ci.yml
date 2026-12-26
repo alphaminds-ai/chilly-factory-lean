@@ -112,7 +112,25 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.49.0-noble
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: {python-version: "3.12"}
+      # Pre-install dependency gate, same as the gates job:
+      # package.json, package-lock.json and .npmrc are
+      # forbidden-path without the policy-approved label, so
+      # a dependency change fails here before npm install
+      # fetches or installs anything from it.
+      - name: Sabotage anti-gaming + pre-install dependency gate (base diff)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
+          git diff "$BASE_SHA" "$HEAD_SHA" > /tmp/pr.diff
+          FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | paste -sd, -)
+          python3 scripts/factory/sabotage_suite.py /tmp/pr.diff "$FILES" $POLICY
       - name: Playwright preview screenshots and purchase clicks (sample data)
         run: |
           npm install --no-save playwright@1.49.0
