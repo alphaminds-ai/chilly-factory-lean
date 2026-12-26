@@ -17,9 +17,7 @@ jobs:
         image: mariadb:10.11
         env:
           MARIADB_DATABASE: cas_test
-          MARIADB_USER: cas
-          MARIADB_PASSWORD: cas_test_only
-          MARIADB_ROOT_PASSWORD: cas_root_test_only
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
         ports:
           - 3306:3306
         options: >-
@@ -87,8 +85,8 @@ jobs:
       - name: Unit tests
         env:
           CHILLY_SR_CAS_MYSQL_DSN: "mysql:host=127.0.0.1;port=3306;dbname=cas_test"
-          CHILLY_SR_CAS_MYSQL_USER: cas
-          CHILLY_SR_CAS_MYSQL_PASS: cas_test_only
+          CHILLY_SR_CAS_MYSQL_USER: root
+          CHILLY_SR_CAS_MYSQL_PASS: ""
         run: python3 tests/run.py
       - name: PHPStan
         run: composer install --no-interaction --prefer-dist && composer run phpstan
