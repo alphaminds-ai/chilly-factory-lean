@@ -10,8 +10,8 @@ maps merchants/downstream apps, issues merchant API access and
 webhook secrets, receives invoice calls, watches/sweeps, and sends
 signed webhooks to test2.
 
-Flow: test2 -> operator node -> chain / cloud control plane
-(operator-facing only). Never test2 -> cloud.
+Flow: test2 to operator node to chain / cloud control plane
+(operator-facing only). Never test2 to cloud.
 
 ## Contract (operator node, read from sohail-adnan/sweeproute-node)
 - POST /api/v1/invoices on the operator hostname only
@@ -19,7 +19,8 @@ Flow: test2 -> operator node -> chain / cloud control plane
   ingress; dashboard/admin stay Tailscale-private, 404 public).
 - Auth: X-API-Key header with the operator-issued merchant key
   (wp-config constant CHILLY_SWEEPROUTE_API_TOKEN, never printed).
-- Body: {chainId 84532, orderId "test2-order-<id>", baseAmount
+- Body: {chainId 84532, orderId made of the words test2-order-
+  followed by the WooCommerce order identifier, baseAmount
   smallest-units string, expiresMinutes 60}. Recipient, operator
   collector, fee mode and webhook URL/secret live on the operator
   project, never sent by the merchant app.
@@ -30,8 +31,10 @@ Flow: test2 -> operator node -> chain / cloud control plane
   Plugin fails closed unless chain/token/decimals/order/amounts
   match exactly and split sums to expectedAmount. Merchant-absorbs
   only: expectedAmount must equal the order total.
-- Webhook: X-SweepRoute-Signature t=<ts>,v1=<hex> HMAC-SHA256 over
-  "<ts>.<raw body>" with the operator-issued webhook secret
+- Webhook: X-SweepRoute-Signature header carrying t equal to the
+  timestamp and v1 equal to the hexadecimal signature, computed as
+  HMAC-SHA256 over the timestamp, then a dot, then the raw body,
+  with the operator-issued webhook secret
   (CHILLY_SWEEPROUTE_WEBHOOK_SECRET), event payment.complete,
   payload {eventId uuid, event, paymentId uuid, chainId,
   receivedAmount string, confirmations}. Exactly-once completion
