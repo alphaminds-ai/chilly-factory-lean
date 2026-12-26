@@ -23,6 +23,9 @@ final class Webhook {
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return; // Test2 only: never register on any other host.
 		}
+		if ( ! chilly_sweeproute_module_enabled( 'webhook' ) ) {
+			return; // Story 162: webhook module off, no route exists.
+		}
 		register_rest_route(
 			self::ROUTE_NAMESPACE,
 			self::ROUTE_PATH,
@@ -36,14 +39,20 @@ final class Webhook {
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
 		// Kill-switch decision, intended: the gateway enabled
-		// flag is deliberately NOT checked here. Disabling the
-		// gateway stops new checkout, process_payment and
-		// deposit instructions, but a signed payment.complete
-		// for an invoice the customer already paid must still
-		// complete the order; stranding paid funds behind the
-		// kill switch would be the worse failure. Every other
-		// guard below still applies in full.
-		if ( ! chilly_sweeproute_on_test2() ) {
+		// setting and the gateway module flag are deliberately
+		// NOT checked here. Disabling the gateway stops new
+		// checkout, process_payment and deposit instructions,
+		// but a signed payment.complete for an invoice the
+		// customer already paid must still complete the order;
+		// stranding paid funds behind the kill switch would be
+		// the worse failure. That is the Story 162 drain mode:
+		// webhook module on, gateway module off. The webhook
+		// module flag itself IS checked: with it off, no
+		// completion endpoint exists at all. Every other guard
+		// below still applies in full.
+		if ( ! chilly_sweeproute_on_test2()
+			|| ! chilly_sweeproute_module_enabled( 'webhook' )
+		) {
 			return self::reject( 'wrong_host', 404 ); // Test2 only.
 		}
 		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
