@@ -34,12 +34,18 @@ price, coverage or fee.
 - Malformed rows, missing or invalid destination, HTML or script
   in names, oversized text and non-integer data or validity are
   quarantined and counted; one good row beside bad rows still
-  parses. A malformed, oversized, timeout or error top-level
-  payload fails closed with a fixed error result and no plans;
-  supplier error text is never echoed.
+  parses. Destination codes are capped at 32 characters and
+  destination names at 200, so an oversized code is quarantined
+  and can never become the destination name; double-quote and
+  backtick attribute-breakout characters in display text are
+  quarantined too. A malformed, oversized, timeout or error
+  top-level payload fails closed with a fixed error result and
+  no plans; supplier error text is never echoed.
 - Duplicate ids: an identical repeat is quarantined once; a
   repeat with a different price or destination quarantines both
-  rows, so no ambiguous price can survive.
+  rows, so no ambiguous price can survive. Ids are compared
+  case-insensitively, so a case-variant repeat cannot smuggle
+  the same plan in at a second price.
 - Redaction is by allowlist: only the fixed plan keys are copied
   out of a supplier row. Secret, API key, raw supplier cost and
   activation fields, nested or renamed, never reach the

@@ -165,6 +165,69 @@ class T(unittest.TestCase):
             r.stdout, "kept;" + "clean;" * 34 + "allowlist;" + "mbclean;" * 4, r.stderr
         )
 
+    def test_oversized_destination_case_variant_duplicate_and_quote_breakout(self):
+        code = (
+            "require 'wp-content/plugins/example-hello-v2/src/SupplierFixtures.php';"
+            "use ChillyLean\\SupplierFixtures as F;"
+            f"$base={ESIM_ROW}; $variants=[];"
+            # Oversized destination code, with and without a name to fall
+            # back from: quarantined, never destination_name (repair 1).
+            "$v=$base; $v['locationCode']=str_repeat('A',100000); $variants[]=$v;"
+            "$v=$base; $v['locationCode']='AE-'.str_repeat('B',100000);"
+            "  unset($v['locationName']); $variants[]=$v;"
+            "$v=$base; $v['locationCode']=str_repeat('A',F::MAX_DESTINATION_CODE+1);"
+            "  $variants[]=$v;"
+            "$v=$base; $v['locationName']=str_repeat('a',F::MAX_TEXT+1); $variants[]=$v;"
+            # Quote-only attribute-breakout display text (residual).
+            "$v=$base; $v['name']='\" onmouseover=\"syn'; $variants[]=$v;"
+            "$v=$base; $v['locationName']='x\" onmouseover=\"syn'; $variants[]=$v;"
+            "$v=$base; $v['name']='x`onmouseover=syn'; $variants[]=$v;"
+            "$r=F::parseEsimAccess($variants);"
+            "echo ([]===$r['plans'] && count($variants)===$r['quarantined'])?'esimq;':'bad;';"
+            "echo (strlen(json_encode(F::publicView($r)))<1000)?'bounded;':'bad;';"
+            # Boundary: a code exactly at the cap still parses.
+            "$v=$base; $v['locationCode']=str_repeat('A',F::MAX_DESTINATION_CODE);"
+            "  unset($v['locationName']);"
+            "$r=F::parseEsimAccess([$v]);"
+            "echo (1===count($r['plans'])"
+            "  && F::MAX_DESTINATION_CODE===strlen($r['plans'][0]['destination_name']))"
+            "  ?'atcap;':'bad;';"
+            # Multibyte synthetic: oversized destination fields and
+            # quote-breakout names quarantine the same way.
+            f"$mb={MB_ROW}; $bad=[];"
+            "$v=$mb; $v['destination']=str_repeat('A',100000); $bad[]=$v;"
+            "$v=$mb; $v['destination_name']=str_repeat('a',F::MAX_TEXT+1); $bad[]=$v;"
+            "$v=$mb; $v['name']='\" onmouseover=\"syn'; $bad[]=$v;"
+            "$v=$mb; $v['destination_name']='x\" onmouseover=\"syn'; $bad[]=$v;"
+            "$r=F::parseMultibyteSynthetic($bad);"
+            "echo ([]===$r['plans'] && count($bad)===$r['quarantined'])?'mbq;':'bad;';"
+            # Case-variant duplicate id (repair 2): different price or
+            # destination quarantines both; identical apart from case
+            # keeps one and quarantines the repeat, for both suppliers.
+            "$a=$base; $b=$base; $b['packageCode']='syn-ae-1'; $b['retailPrice']=999900;"
+            "$r=F::parseEsimAccess([$a,$b]);"
+            "echo ([]===$r['plans'] && 2===$r['quarantined'])?'casedupprice;':'bad;';"
+            "$b=$base; $b['packageCode']='SYN-ae-1'; $b['locationCode']='IN';"
+            "$r=F::parseEsimAccess([$a,$b]);"
+            "echo ([]===$r['plans'] && 2===$r['quarantined'])?'casedupdest;':'bad;';"
+            "$b=$base; $b['packageCode']='syn-ae-1';"
+            "$r=F::parseEsimAccess([$a,$b]);"
+            "echo (1===count($r['plans']) && 1===$r['quarantined'])?'casedupsame;':'bad;';"
+            "$m=$mb; $n=$mb; $n['sku']='syn-mb-1'; $n['price_cents']=9999;"
+            "$r=F::parseMultibyteSynthetic([$m,$n]);"
+            "echo ([]===$r['plans'] && 2===$r['quarantined'])?'mbcasedupprice;':'bad;';"
+            "$n=$mb; $n['sku']='syn-mb-1';"
+            "$r=F::parseMultibyteSynthetic([$m,$n]);"
+            "echo (1===count($r['plans']) && 1===$r['quarantined'])?'mbcasedupsame;':'bad;';"
+        )
+        r = php(code)
+        self.assertEqual(
+            r.stdout,
+            "esimq;bounded;atcap;mbq;casedupprice;casedupdest;casedupsame;"
+            "mbcasedupprice;mbcasedupsame;",
+            r.stderr,
+        )
+
     def test_no_live_call_no_float_money_and_story_contract(self):
         self.assertTrue(SRC_PATH.exists())
         for forbidden in [

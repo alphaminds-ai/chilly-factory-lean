@@ -32,6 +32,7 @@ namespace ChillyLean;
 final class SupplierFixtures {
 	public const MAX_ROWS = 5000;
 	public const MAX_TEXT = 200;
+	public const MAX_DESTINATION_CODE = 32;
 	public const MAX_PRICE_CENTS = 10000000;
 	public const MAX_VALIDITY_DAYS = 3650;
 
@@ -151,7 +152,9 @@ final class SupplierFixtures {
 	/**
 	 * Duplicate ids: an identical repeat is quarantined once; a repeat
 	 * with a different price or destination quarantines both rows, so
-	 * no ambiguous price can survive.
+	 * no ambiguous price can survive. Ids are compared case-insensitively
+	 * (ids are ASCII-only by validId), so a case-variant repeat cannot
+	 * smuggle the same plan in at a second price.
 	 *
 	 * @param array<int,array<string,mixed>> $plans Valid plans.
 	 * @return array{status:string,plans:array<int,array<string,mixed>>,quarantined:int}
@@ -160,7 +163,7 @@ final class SupplierFixtures {
 		$by_id = array();
 		$conflict = array();
 		foreach ( $plans as $plan ) {
-			$id = (string) $plan['id'];
+			$id = strtolower( (string) $plan['id'] );
 			if ( ! isset( $by_id[ $id ] ) ) {
 				$by_id[ $id ] = $plan;
 				continue;
@@ -195,7 +198,10 @@ final class SupplierFixtures {
 		$id = self::text( $row, 'packageCode' );
 		$name = self::text( $row, 'name' );
 		$slug = self::text( $row, 'slug' );
-		$dest = strtoupper( self::text( $row, 'locationCode' ) );
+		// Cap before strtoupper/regex: an oversized code is quarantined,
+		// never copied into destination_code or destination_name.
+		$dest_raw = self::text( $row, 'locationCode' );
+		$dest = strlen( $dest_raw ) <= self::MAX_DESTINATION_CODE ? strtoupper( $dest_raw ) : '';
 		$dest_name = self::text( $row, 'locationName' );
 		$volume = $row['volume'] ?? null;
 		$duration = $row['duration'] ?? null;
@@ -238,7 +244,8 @@ final class SupplierFixtures {
 	private static function multibytePlan( array $row ): ?array {
 		$id = self::text( $row, 'sku' );
 		$name = self::text( $row, 'name' );
-		$dest = strtoupper( self::text( $row, 'destination' ) );
+		$dest_raw = self::text( $row, 'destination' );
+		$dest = strlen( $dest_raw ) <= self::MAX_DESTINATION_CODE ? strtoupper( $dest_raw ) : '';
 		$dest_name = self::text( $row, 'destination_name' );
 		$data_mb = $row['data_mb'] ?? null;
 		$days = $row['validity_days'] ?? null;
@@ -277,10 +284,15 @@ final class SupplierFixtures {
 		return 1 === preg_match( '/^[A-Za-z0-9._-]{1,64}$/', $id );
 	}
 
-	/** Plain display text only: no HTML, script or control characters. */
+	/**
+	 * Plain display text only: no HTML, script, control characters or
+	 * double-quote/backtick attribute-breakout characters. A single
+	 * quote stays allowed (real destination names contain apostrophes);
+	 * renderers must still escape on output.
+	 */
 	private static function plainText( string $text ): bool {
 		return '' !== $text
 			&& strlen( $text ) <= self::MAX_TEXT
-			&& 1 !== preg_match( '/[<>\x00-\x1F\x7F]/', $text );
+			&& 1 !== preg_match( '/[<>"`\x00-\x1F\x7F]/', $text );
 	}
 }
