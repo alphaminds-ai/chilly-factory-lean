@@ -1,5 +1,10 @@
 # Story 160: SweepRoute WooCommerce gateway, test2 test merchant only
 
+> SUPERSEDED 2026-12-27 by Story 161 (operator-only): the
+> cloud-direct contract below must not be used. Test2 talks only
+> to the self-hosted operator node. See
+> STORY-161-operator-only-gateway.md.
+
 Issue 242. Test2 only, live chilly.red parked and untouched.
 Dry-run provisioning stays on. No real money, no mainnet, no
 provisioning, payout, refund or supplier order. Sepolia test
@@ -156,8 +161,9 @@ closed for manual review and never resurrects the order.
   served from stored state and a stored exact payment reconciles
   from stored evidence, never falling through to an unbounded
   remote call. Reconciliation and expiry notes are note-once per
-  canonical invoice. Invoice ids are canonical lowercase hex for
-  every hash, reservation, claim, note key and comparison, and
+  canonical invoice. Invoice ids are the canonical lowercase
+  operator payment uuid for every hash, reservation, claim, note
+  key and comparison, and a legacy hex invoice id is refused, and
   the deposit address is reserved for the same order alongside
   the invoice. CAS allowed statuses are per caller: only an
   explicit customer retry may move failed to on-hold; webhook

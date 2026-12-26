@@ -241,7 +241,7 @@ $check = static function ( string $name, bool $ok ) use ( &$fail ): void {
 echo 'cas db engine ' . ( $mysql ? 'mysql exact sql' : 'sqlite dialect shim' ) . PHP_EOL;
 
 $bound_values = array(
-	'_chilly_sweeproute_invoice_id'           => '0x' . str_repeat( 'a', 64 ),
+	'_chilly_sweeproute_invoice_id'           => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
 	'_chilly_sweeproute_deposit_address'      => '0x327B543CfecbBB9D9735f802AC8F9E4318033936',
 	'_chilly_sweeproute_expected_units'       => '10000000',
 	'_chilly_sweeproute_recipient'            => '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
@@ -451,14 +451,15 @@ $check( 'reservation same order retry ok', chilly_sweeproute_reserve_invoice( $i
 $check( 'reservation second order refused', ! chilly_sweeproute_reserve_invoice( $invoice, 43 ) );
 $check( 'reservation owner verified', chilly_sweeproute_invoice_reserved_for( $invoice, 42 ) );
 $check( 'reservation second order not owner', ! chilly_sweeproute_invoice_reserved_for( $invoice, 43 ) );
-$check( 'reservation missing refused', ! chilly_sweeproute_invoice_reserved_for( '0x' . str_repeat( 'b', 64 ), 42 ) );
+$check( 'reservation missing refused', ! chilly_sweeproute_invoice_reserved_for( 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 42 ) );
 $check( 'reservation empty invoice refused', ! chilly_sweeproute_reserve_invoice( '', 42 ) );
+$check( 'reservation legacy hex invoice refused', ! chilly_sweeproute_reserve_invoice( '0x' . str_repeat( 'e', 64 ), 42 ) );
 $wpdb->raw(
 	"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ("
-	. $pdo->quote( chilly_sweeproute_invoice_reservation_key( '0x' . str_repeat( 'c', 64 ) ) )
+	. $pdo->quote( chilly_sweeproute_invoice_reservation_key( 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' ) )
 	. ", 'not-an-order', 'no')"
 );
-$check( 'reservation corrupted value refused', ! chilly_sweeproute_reserve_invoice( '0x' . str_repeat( 'c', 64 ), 42 ) );
+$check( 'reservation corrupted value refused', ! chilly_sweeproute_reserve_invoice( 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 42 ) );
 
 // Claim comparison is byte-exact (BINARY in production SQL; the
 // SQLite shim strips BINARY and its text equality is already
@@ -557,7 +558,7 @@ $check( 'cas legacy total byte exact refused', ! chilly_sweeproute_cas_order_on_
 
 // Repair: canonical reservation keys, deposit reservation.
 $reset( true, 'wc-pending' );
-$upper_invoice = '0x' . str_repeat( 'A', 64 );
+$upper_invoice = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
 $check( 'reservation uppercase first wins', chilly_sweeproute_reserve_invoice( $upper_invoice, 42 ) );
 $check( 'reservation lowercase same order ok', chilly_sweeproute_reserve_invoice( $invoice, 42 ) );
 $check( 'reservation lowercase second order refused', ! chilly_sweeproute_reserve_invoice( $invoice, 43 ) );
@@ -568,7 +569,7 @@ $check( 'deposit reservation first wins', chilly_sweeproute_reserve_deposit( $up
 $check( 'deposit reservation lowercase same order ok', chilly_sweeproute_reserve_deposit( strtolower( $deposit_addr ), 42 ) );
 $check( 'deposit reservation second order refused', ! chilly_sweeproute_reserve_deposit( $deposit_addr, 43 ) );
 $check( 'deposit reserved owner verified', chilly_sweeproute_deposit_reserved_for( $upper_deposit, 42 ) );
-$check( 'invoice deposit combined second refused', ! chilly_sweeproute_reserve_invoice_deposit( '0x' . str_repeat( 'd', 64 ), $deposit_addr, 43 ) );
+$check( 'invoice deposit combined second refused', ! chilly_sweeproute_reserve_invoice_deposit( 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', $deposit_addr, 43 ) );
 $check( 'invoice deposit combined owner ok', chilly_sweeproute_reserve_invoice_deposit( $upper_invoice, $upper_deposit, 42 ) );
 
 // Repair: future attempt timestamp within clock skew rate-limits,

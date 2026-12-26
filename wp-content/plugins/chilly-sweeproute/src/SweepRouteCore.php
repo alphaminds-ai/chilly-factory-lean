@@ -1,16 +1,19 @@
 <?php
 /**
- * Story 160 pure core: real SweepRoute cloud contract, no WordPress calls.
+ * Story 161 pure core: operator-only SweepRoute contract, no WordPress calls.
  *
- * Contract read from sohail-adnan/sweeproute-cloud + sweeproute-core
- * (2026-12-26): POST /v1/invoices {chainId, terms{recipient,
- * operatorCollector, orderId, minGrossAmount}, webhookUrl, webhookSecret}
- * with Bearer token + Idempotency-Key; response {id, chainId, orderId,
- * recipient, operatorCollector, token, expectedDecimals, expectedAmount,
- * minGrossAmount, salt, depositAddress, status, receivedAmount, feeTerms,
- * custody}. Webhook: header X-SweepRoute-Signature "t=<ts>,v1=<hex>",
- * HMAC-SHA256 over "<ts>.<raw body>", event "payment.confirmed", payload
- * {eventId, event, invoiceId, chainId, receivedAmount (string),
+ * Sohail 2026-12-27: test2 talks only to the self-hosted operator
+ * node container, never to the Cloudflare Worker/backend directly.
+ * Contract read from sohail-adnan/sweeproute-node: POST
+ * /api/v1/invoices {chainId, orderId, baseAmount, expiresMinutes}
+ * with X-API-Key (operator-issued merchant key); response
+ * {payment {id, chainId, tokenAddress, tokenDecimals,
+ * depositAddress, orderId, baseAmount, expectedAmount,
+ * receivedAmount, platformFee, operatorFee, netAmount,
+ * feePayerMode, status, confirmations}, checkoutUrl}. Webhook:
+ * header X-SweepRoute-Signature "t=<ts>,v1=<hex>", HMAC-SHA256
+ * over "<ts>.<raw body>", event "payment.complete", payload
+ * {eventId, event, paymentId, chainId, receivedAmount (string),
  * confirmations}. Testnet only: Base Sepolia 84532, USDC 6 decimals.
  *
  * @package ChillySweepRoute
@@ -26,9 +29,9 @@ final class SweepRouteCore {
 	public const CHAIN_ID        = 84532; // Base Sepolia testnet only.
 	public const USDC_CONTRACT   = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 	public const USDC_DECIMALS  = 6;
-	public const EVENT_CONFIRMED = 'payment.confirmed';
+	public const EVENT_COMPLETE  = 'payment.complete';
 	public const SIG_TOLERANCE   = 300; // Seconds, matches sweeproute-core.
-	public const DEFAULT_HOST    = 'sweeproute-cloud-worker.sohail-adnan-c17.workers.dev';
+	public const DEFAULT_HOST    = 'operator-testnet.blackbyte.net';
 	public const GATEWAY_ID      = 'chilly_sweeproute';
 	/** Only host this testnet gateway may ever run on. */
 	public const TEST2_HOST      = 'test2.blackbyte.net';
@@ -41,14 +44,14 @@ final class SweepRouteCore {
 	public const PAYABLE_STATUSES = array( 'pending', 'on-hold' );
 	/**
 	 * Bounded testnet payment window, 60 minutes from invoice
-	 * creation. The cloud invoice has no expiry field, so creation
+	 * creation. The operator invoice expiry is set by expiresMinutes; creation, so creation
 	 * time is stored on the order and a confirmation after the
 	 * window fails closed for manual review.
 	 */
 	public const EXPIRY_SECONDS = 3600;
 	/**
-	 * Confirmations sanity floor. The cloud watcher sends
-	 * payment.confirmed only at its per-invoice required depth;
+	 * Confirmations sanity floor. The operator watcher sends
+	 * payment.complete only at its per-invoice required depth;
 	 * that threshold is not exposed in the webhook or invoice
 	 * response, so no higher value can be checked here.
 	 */
@@ -117,15 +120,13 @@ final class SweepRouteCore {
 	}
 
 	/**
-	 * Canonical invoice id: lowercase 0x + 64 hex, or '' when the
-	 * value is not an invoice id at all. Invoice ids are hex, so
-	 * case carries no meaning: every hash, reservation key, claim
-	 * key, note key and comparison must use this form, or the same
-	 * invoice in uppercase would reserve, claim and bind as a
-	 * different invoice on a second order.
+	 * Canonical invoice id: lowercase operator payment uuid, or ''
+	 * when the value is not a uuid. Case carries no meaning: every
+	 * hash, reservation key, claim key, note key and comparison
+	 * must use this form.
 	 */
 	public static function canonical_invoice_id( string $value ): string {
-		return 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', $value )
+		return 1 === preg_match( '/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $value )
 			? strtolower( $value )
 			: '';
 	}
@@ -165,21 +166,34 @@ final class SweepRouteCore {
 			return false;
 		}
 		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] )
-			|| isset( $parts['query'] ) || '/v1/invoices' !== ( $parts['path'] ?? '' ) ) {
+			|| isset( $parts['query'] ) || '/api/v1/invoices' !== ( $parts['path'] ?? '' ) ) {
 			return false;
 		}
 		if ( isset( $parts['port'] ) && 443 !== $parts['port'] ) {
 			return false;
 		}
 		$host = strtolower( rtrim( (string) ( $parts['host'] ?? '' ), '.' ) );
-		if ( '' === $host || false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
-			return false;
+		if ( '' === $host || false !== filter_var( $host, FILTER_VALIDATE_IP )
+			|| self::is_cloud_host( $host ) ) {
+			return false; // Never cloud-direct, even if allowlisted.
 		}
 		$allowed = array_map(
 			static fn ( string $h ): string => strtolower( rtrim( trim( $h ), '.' ) ),
 			$allowed_hosts
 		);
 		return in_array( $host, $allowed, true );
+	}
+
+	/**
+	 * Cloud/backend hosts are never merchant-facing: the Cloudflare
+	 * Worker and its custom domain are refused even when an admin
+	 * allowlists them by mistake. Test2 talks to the operator only.
+	 */
+	public static function is_cloud_host( string $candidate ): bool {
+		$candidate = strtolower( rtrim( trim( $candidate ), '.' ) );
+		return str_ends_with( $candidate, '.workers.dev' )
+			|| 'workers.dev' === $candidate
+			|| 'sweeproute-testnet.blackbyte.net' === $candidate;
 	}
 
 	/**
@@ -203,77 +217,70 @@ final class SweepRouteCore {
 	}
 
 	/**
-	 * Build the real POST /v1/invoices body. Amount is a string of
-	 * smallest units; webhook secret travels only in this TLS body.
+	 * Build the operator POST /api/v1/invoices body. Recipient,
+	 * operator collector, fee mode and webhook URL/secret live on
+	 * the operator project and are never sent by the merchant app.
 	 *
 	 * @return array<string,mixed>|null Null on any invalid input.
 	 */
 	public static function invoice_payload(
 		int $order_id,
-		string $amount_units,
-		string $recipient,
-		string $operator_collector,
-		string $webhook_url,
-		string $webhook_secret
+		string $amount_units
 	): ?array {
 		if ( $order_id <= 0 || 1 !== preg_match( '/^[1-9]\d*$/', $amount_units ) ) {
 			return null;
 		}
-		if ( ! self::is_address( $recipient ) || ! self::is_address( $operator_collector ) ) {
-			return null;
-		}
-		$secret_len = strlen( $webhook_secret );
-		if ( $secret_len < 16 || $secret_len > 256 ) {
-			return null; // Cloud validate_webhook_input bound.
-		}
-		if ( ! self::validate_webhook_url( $webhook_url ) ) {
-			return null; // Only the exact test2 webhook route may receive it.
-		}
 		return array(
-			'chainId'       => self::CHAIN_ID,
-			'terms'         => array(
-				'recipient'         => $recipient,
-				'operatorCollector' => $operator_collector,
-				'orderId'           => 'test2-order-' . $order_id,
-				'minGrossAmount'    => $amount_units,
-			),
-			'webhookUrl'    => $webhook_url,
-			'webhookSecret' => $webhook_secret,
+			'chainId'        => self::CHAIN_ID,
+			'orderId'        => 'test2-order-' . $order_id,
+			'baseAmount'     => $amount_units,
+			'expiresMinutes' => intdiv( self::EXPIRY_SECONDS, 60 ),
 		);
 	}
 
 	/**
-	 * Verify an invoice response against what we asked for before storing
-	 * anything. Returns the deposit address, or null (fail closed).
+	 * Operator payment object from a response, or null.
+	 *
+	 * @param array<array-key,mixed> $body Decoded response.
+	 * @return array<array-key,mixed>|null
+	 */
+	public static function payment_object( array $body ): ?array {
+		$payment = $body['payment'] ?? null;
+		return is_array( $payment ) ? $payment : null;
+	}
+
+	/**
+	 * Verify an operator invoice response against what we asked for
+	 * before storing anything. Returns the deposit address, or null
+	 * (fail closed). Merchant-absorbs only: expectedAmount must
+	 * equal the order total, and the split must sum to it exactly.
 	 *
 	 * @param array<string,mixed> $body Decoded response.
 	 */
 	public static function validate_invoice_response(
 		array $body,
 		int $order_id,
-		string $amount_units,
-		string $recipient,
-		string $operator_collector
+		string $amount_units
 	): ?string {
-		$deposit = (string) ( $body['depositAddress'] ?? '' );
-		$id      = (string) ( $body['id'] ?? '' );
-		if ( self::CHAIN_ID !== ( $body['chainId'] ?? null )
-			|| 'test2-order-' . $order_id !== ( $body['orderId'] ?? null )
-			|| 0 !== strcasecmp( (string) ( $body['recipient'] ?? '' ), $recipient )
-			|| 0 !== strcasecmp( (string) ( $body['operatorCollector'] ?? '' ), $operator_collector )
-			|| 0 !== strcasecmp( (string) ( $body['token'] ?? '' ), self::USDC_CONTRACT )
-			|| self::USDC_DECIMALS !== ( $body['expectedDecimals'] ?? null )
-			|| $amount_units !== (string) ( $body['expectedAmount'] ?? '' )
-			|| $amount_units !== (string) ( $body['minGrossAmount'] ?? '' )
-			|| '' === self::canonical_invoice_id( $id )
-			|| ! self::invoice_id_equals( $id, (string) ( $body['salt'] ?? '' ) )
+		$payment = self::payment_object( $body );
+		if ( null === $payment ) {
+			return null;
+		}
+		$deposit = (string) ( $payment['depositAddress'] ?? '' );
+		if ( self::CHAIN_ID !== ( $payment['chainId'] ?? null )
+			|| 'test2-order-' . $order_id !== ( $payment['orderId'] ?? null )
+			|| 0 !== strcasecmp( (string) ( $payment['tokenAddress'] ?? '' ), self::USDC_CONTRACT )
+			|| self::USDC_DECIMALS !== ( $payment['tokenDecimals'] ?? null )
+			|| $amount_units !== (string) ( $payment['baseAmount'] ?? '' )
+			|| $amount_units !== (string) ( $payment['expectedAmount'] ?? '' )
+			|| 'merchant_absorbs' !== ( $payment['feePayerMode'] ?? null )
+			|| '' === self::canonical_invoice_id( (string) ( $payment['id'] ?? '' ) )
 			|| ! self::is_address( $deposit )
-			|| ! in_array( (string) ( $body['status'] ?? '' ), array( 'pending', 'confirming', 'confirmed', 'swept' ), true )
-			|| 'none' !== ( $body['custody'] ?? null )
-			|| ! is_string( $body['receivedAmount'] ?? null )
-			|| 1 !== preg_match( '/^\d+$/', (string) $body['receivedAmount'] )
-			|| ( in_array( (string) $body['status'], array( 'confirmed', 'swept' ), true )
-				&& $amount_units !== (string) $body['receivedAmount'] )
+			|| ! in_array( (string) ( $payment['status'] ?? '' ), array( 'pending', 'confirming', 'complete' ), true )
+			|| ! is_string( $payment['receivedAmount'] ?? null )
+			|| 1 !== preg_match( '/^\d+$/', (string) $payment['receivedAmount'] )
+			|| ( 'complete' === (string) $payment['status']
+				&& $amount_units !== (string) $payment['receivedAmount'] )
 			|| null === self::split_quote( $body, $amount_units )
 		) {
 			return null;
@@ -282,48 +289,41 @@ final class SweepRouteCore {
 	}
 
 	/**
-	 * Fee terms from an invoice response, bounded by the SweepRoute
-	 * caps (flat <= 1.00 USD micros, platform <= 100 bps, operator
-	 * <= 1500 bps). Stored as split evidence; the split itself is
-	 * executed and proven SweepRoute-side at sweep time.
+	 * Split evidence from an operator invoice response: the exact
+	 * platformFee / operatorFee / netAmount smallest units the
+	 * operator quoted, stored on the order. Bounded: every part is
+	 * a non-negative integer string, merchant net is positive, and
+	 * the platform share is positive (flat fee always applies).
 	 *
-	 * @param array<string,mixed> $body Decoded response.
-	 * @return array<string,int|string>|null
+	 * @param array<string,mixed> $body Decoded invoice response.
+	 * @return array<string,string>|null
 	 */
 	public static function fee_terms( array $body ): ?array {
-		$fee = $body['feeTerms'] ?? null;
-		if ( ! is_array( $fee )
-			|| ! is_int( $fee['flatFeeUsdMicros'] ?? null )
-			|| ! is_int( $fee['platformFeeBps'] ?? null )
-			|| ! is_int( $fee['operatorFeeBps'] ?? null )
-			|| ! is_int( $fee['policyEpoch'] ?? null )
-			|| ! in_array( $fee['policySource'] ?? null, array( 'stored', 'default' ), true )
-			|| $fee['flatFeeUsdMicros'] < 0 || $fee['flatFeeUsdMicros'] > 1000000
-			|| $fee['platformFeeBps'] < 0 || $fee['platformFeeBps'] > 100
-			|| $fee['operatorFeeBps'] < 0 || $fee['operatorFeeBps'] > 1500
-			|| $fee['policyEpoch'] < 0
-		) {
+		$payment = self::payment_object( $body );
+		if ( null === $payment ) {
 			return null;
 		}
-		return array(
-			'flatFeeUsdMicros' => $fee['flatFeeUsdMicros'],
-			'platformFeeBps'   => $fee['platformFeeBps'],
-			'operatorFeeBps'   => $fee['operatorFeeBps'],
-			'policyEpoch'      => $fee['policyEpoch'],
-			'policySource'     => $fee['policySource'],
+		$terms = array(
+			'platformFee' => (string) ( $payment['platformFee'] ?? '' ),
+			'operatorFee' => (string) ( $payment['operatorFee'] ?? '' ),
+			'netAmount'   => (string) ( $payment['netAmount'] ?? '' ),
 		);
+		foreach ( $terms as $value ) {
+			if ( 1 !== preg_match( '/^(0|[1-9]\d*)$/', $value ) ) {
+				return null;
+			}
+		}
+		if ( '0' === $terms['netAmount'] || '0' === $terms['platformFee'] ) {
+			return null;
+		}
+		return $terms;
 	}
 
 	/**
-	 * Expected split from invoice feeTerms, integer micro units.
-	 * The invoice response carries fee terms only (flatFeeUsdMicros,
-	 * platformFeeBps, operatorFeeBps, policyEpoch, policySource in
-	 * sweeproute-cloud responses.rs), no split amounts, so amounts
-	 * use sweeproute-core / SweepFactory ceiling arithmetic:
-	 * platform = flat micros (6-decimal token: micros are units)
-	 * + ceil(amount * platformBps / 10000); operator =
-	 * ceil(amount * operatorBps / 10000); merchant = remainder.
-	 * Zero-fee terms and fees seizing the whole amount refuse.
+	 * Expected split from the operator response, integer smallest
+	 * units: merchant netAmount, operator operatorFee, platform
+	 * platformFee. The parts must sum to the expected amount
+	 * exactly or the invoice is refused.
 	 *
 	 * @param array<string,mixed> $body Decoded invoice response.
 	 * @return array{merchant:string,operator:string,platform:string}|null
@@ -333,27 +333,15 @@ final class SweepRouteCore {
 		if ( null === $terms || 1 !== preg_match( '/^[1-9]\d*$/', $amount_units ) ) {
 			return null;
 		}
-		$flat     = (int) $terms['flatFeeUsdMicros'];
-		$platform = (int) $terms['platformFeeBps'];
-		$operator = (int) $terms['operatorFeeBps'];
-		if ( $operator < 1 || ( 0 === $flat && 0 === $platform ) ) {
-			return null; // Collector always set: zero-fee terms never sweep.
-		}
-		$platform_units = self::add_units( (string) $flat, self::ceil_bps_fee( $amount_units, $platform ) );
-		$operator_units = self::ceil_bps_fee( $amount_units, $operator );
-		$fees           = self::add_units( $platform_units, $operator_units );
-		if ( self::compare_units( $fees, $amount_units ) >= 0 ) {
-			return null;
-		}
-		$merchant = self::sub_units( $amount_units, $fees );
-		if ( ! self::split_sum_matches( $merchant, $operator_units, $platform_units, $amount_units ) ) {
-			return null;
-		}
-		return array(
-			'merchant' => $merchant,
-			'operator' => $operator_units,
-			'platform' => $platform_units,
+		$split = array(
+			'merchant' => $terms['netAmount'],
+			'operator' => $terms['operatorFee'],
+			'platform' => $terms['platformFee'],
 		);
+		if ( ! self::split_sum_matches( $split['merchant'], $split['operator'], $split['platform'], $amount_units ) ) {
+			return null;
+		}
+		return $split;
 	}
 
 	/** True only when merchant + operator + platform equals expected. */
@@ -388,11 +376,11 @@ final class SweepRouteCore {
 	/**
 	 * Payment state of an authenticated invoice response, branched
 	 * on receivedAmount against the exact expected units. In the
-	 * cloud contract confirming means received > 0 (partial, exact
+	 * operator contract confirming means received > 0 (partial, exact
 	 * awaiting confirmations, or overpaid): every confirming state
 	 * must stop the customer paying again, never re-show the full
 	 * amount. Inconsistent states (pending with funds received,
-	 * confirming with none, confirmed/swept not exact, malformed
+	 * confirming with none, complete not exact, malformed
 	 * amounts) fail closed as manual_review.
 	 */
 	public static function invoice_payment_verdict( string $status, string $received_units, string $expected_units ): string {
@@ -416,7 +404,7 @@ final class SweepRouteCore {
 			}
 			return 0 === $compare ? 'confirming_exact' : 'confirming_over';
 		}
-		if ( 'confirmed' === $status || 'swept' === $status ) {
+		if ( 'complete' === $status ) {
 			return 0 === $compare ? 'paid_exact' : 'manual_review';
 		}
 		return 'manual_review';
@@ -446,14 +434,6 @@ final class SweepRouteCore {
 		return 'set_attempt_time';
 	}
 
-	private static function ceil_bps_fee( string $amount_units, int $bps ): string {
-		if ( 0 === $bps || '0' === $amount_units ) {
-			return '0';
-		}
-		list( $quotient, $remainder ) = self::divmod_small( self::mul_small( $amount_units, $bps ), 10000 );
-		return 0 === $remainder ? $quotient : self::add_units( $quotient, '1' );
-	}
-
 	private static function compare_units( string $a, string $b ): int {
 		$a = ltrim( $a, '0' );
 		$b = ltrim( $b, '0' );
@@ -477,62 +457,13 @@ final class SweepRouteCore {
 		return '' === $out ? '0' : $out;
 	}
 
-	/** Subtract b from a; caller guarantees a >= b. */
-	private static function sub_units( string $a, string $b ): string {
-		$i      = strlen( $a ) - 1;
-		$j      = strlen( $b ) - 1;
-		$borrow = 0;
-		$out    = '';
-		while ( $i >= 0 ) {
-			$digit = (int) $a[ $i-- ] - $borrow - ( $j >= 0 ? (int) $b[ $j-- ] : 0 );
-			if ( $digit < 0 ) {
-				$digit += 10;
-				$borrow = 1;
-			} else {
-				$borrow = 0;
-			}
-			$out = $digit . $out;
-		}
-		$out = ltrim( $out, '0' );
-		return '' === $out ? '0' : $out;
-	}
-
-	private static function mul_small( string $a, int $factor ): string {
-		$carry = 0;
-		$out   = '';
-		for ( $i = strlen( $a ) - 1; $i >= 0; $i-- ) {
-			$product = (int) $a[ $i ] * $factor + $carry;
-			$out     = ( $product % 10 ) . $out;
-			$carry   = intdiv( $product, 10 );
-		}
-		while ( $carry > 0 ) {
-			$out   = ( $carry % 10 ) . $out;
-			$carry = intdiv( $carry, 10 );
-		}
-		$out = ltrim( $out, '0' );
-		return '' === $out ? '0' : $out;
-	}
-
-	/** @return array{0:string,1:int} Quotient and remainder. */
-	private static function divmod_small( string $a, int $divisor ): array {
-		$remainder = 0;
-		$out       = '';
-		for ( $i = 0, $len = strlen( $a ); $i < $len; $i++ ) {
-			$current   = $remainder * 10 + (int) $a[ $i ];
-			$out      .= (string) intdiv( $current, $divisor );
-			$remainder = $current % $divisor;
-		}
-		$out = ltrim( $out, '0' );
-		return array( '' === $out ? '0' : $out, $remainder );
-	}
-
 	/**
 	 * Verify "t=<ts>,v1=<hex>" HMAC-SHA256 over "<ts>.<raw body>".
 	 * Canonical timestamp, no duplicate/unknown fields, 300s window.
 	 */
 	public static function verify_signature( string $header, string $raw_body, string $secret, int $now ): bool {
 		if ( strlen( $secret ) < 16 || strlen( $secret ) > 256 ) {
-			return false; // Same bound invoice_payload enforces on creation.
+			return false; // Operator webhook secret bound.
 		}
 		$ts  = null;
 		$sig = null;
@@ -570,26 +501,23 @@ final class SweepRouteCore {
 	 * @param array<string,mixed> $data Decoded payload.
 	 */
 	public static function classify_webhook( array $data, string $invoice_id, string $expected_units ): string {
-		if ( self::EVENT_CONFIRMED !== ( $data['event'] ?? null ) ) {
+		if ( self::EVENT_COMPLETE !== ( $data['event'] ?? null ) ) {
 			return 'unsupported_event';
 		}
 		if ( self::CHAIN_ID !== ( $data['chainId'] ?? null ) ) {
 			return 'wrong_chain';
 		}
-		if ( ! is_string( $data['invoiceId'] ?? null )
-			|| ! self::invoice_id_equals( $invoice_id, $data['invoiceId'] )
+		if ( ! is_string( $data['paymentId'] ?? null )
+			|| ! self::invoice_id_equals( $invoice_id, $data['paymentId'] )
 		) {
 			return 'unknown_invoice';
 		}
-		// Event id suffix is the invoice id in any hex case; the
-		// claim key is always hashed from the canonical form.
+		// Operator event id is its own delivery uuid; the claim key
+		// is hashed from the canonical payment id, so a redelivery
+		// with a fresh event id still cannot complete twice.
 		$event_id = $data['eventId'] ?? null;
 		if ( ! is_string( $event_id )
-			|| ! str_starts_with( $event_id, self::EVENT_CONFIRMED . ':' )
-			|| ! self::invoice_id_equals(
-				$invoice_id,
-				substr( $event_id, strlen( self::EVENT_CONFIRMED ) + 1 )
-			)
+			|| '' === self::canonical_invoice_id( $event_id )
 		) {
 			return 'bad_event_id';
 		}
@@ -674,7 +602,7 @@ final class SweepRouteCore {
 			return 'ok';
 		}
 		if ( 'on-hold' === $status
-			&& 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', $existing_invoice_id )
+			&& '' !== self::canonical_invoice_id( $existing_invoice_id )
 		) {
 			return 'ok';
 		}

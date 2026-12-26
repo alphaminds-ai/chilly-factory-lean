@@ -1,6 +1,6 @@
 <?php
 /**
- * Story 160 fixture runner for a php runtime (CI/local).
+ * Story 161 operator fixture runner for a php runtime (CI/local).
  * Usage: php run-fixtures.php ; exit 0 only if every case holds.
  * Fixture secret below is a test value, not a real key.
  *
@@ -25,52 +25,49 @@ $check( 'amount 10.00 to units', '10000000' === SweepRouteCore::to_smallest_unit
 $check( 'amount exact trailing zeros', '10000000' === SweepRouteCore::to_smallest_units( '10.0000000' ) );
 $check( 'amount would round refused', null === SweepRouteCore::to_smallest_units( '10.0000001' ) );
 $check( 'amount negative refused', null === SweepRouteCore::to_smallest_units( '-1' ) );
-$check( 'endpoint https allowlisted', SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
-$check( 'endpoint http refused', ! SweepRouteCore::validate_endpoint( 'http://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
-$check( 'endpoint other host refused', ! SweepRouteCore::validate_endpoint( 'https://evil.example/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint https allowlisted', SweepRouteCore::validate_endpoint( 'https://operator-testnet.blackbyte.net/api/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint http refused', ! SweepRouteCore::validate_endpoint( 'http://operator-testnet.blackbyte.net/api/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint other host refused', ! SweepRouteCore::validate_endpoint( 'https://evil.example/api/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
 $check( 'endpoint ip refused', ! SweepRouteCore::validate_endpoint( 'https://169.254.169.254/latest', array( '169.254.169.254' ) ) );
-$check( 'endpoint userinfo refused', ! SweepRouteCore::validate_endpoint( 'https://a:b@sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint cloud worker refused even allowlisted', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/api/v1/invoices', array( 'sweeproute-cloud-worker.sohail-adnan-c17.workers.dev' ) ) );
+$check( 'endpoint cloud custom domain refused even allowlisted', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-testnet.blackbyte.net/api/v1/invoices', array( 'sweeproute-testnet.blackbyte.net' ) ) );
+$check( 'endpoint userinfo refused', ! SweepRouteCore::validate_endpoint( 'https://a:b@operator-testnet.blackbyte.net/api/v1/invoices', array( SweepRouteCore::DEFAULT_HOST ) ) );
 
 $recipient = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 $operator  = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 $fixture_value    = str_repeat( 'x', 32 ); // Fixture value, not a real key.
-$payload   = SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook', $fixture_value );
-$check( 'payload real schema', null !== $payload && 84532 === $payload['chainId'] && 'test2-order-42' === $payload['terms']['orderId'] && '10000000' === $payload['terms']['minGrossAmount'] );
-$check( 'payload short secret refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/hook', 'short' ) );
-$check( 'payload http webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'http://test2.blackbyte.net/hook', $fixture_value ) );
+$payload   = SweepRouteCore::invoice_payload( 42, '10000000' );
+$check( 'payload real schema', null !== $payload && 84532 === $payload['chainId'] && 'test2-order-42' === $payload['orderId'] && '10000000' === $payload['baseAmount'] && 60 === $payload['expiresMinutes'] );
+$check( 'payload zero amount refused', null === SweepRouteCore::invoice_payload( 42, '0' ) );
+$check( 'payload bad order refused', null === SweepRouteCore::invoice_payload( 0, '10000000' ) );
 
-$salt      = '0x' . str_repeat( 'a', 64 );
-$token_key = 'token';
+$salt      = '11111111-2222-4333-8444-555555555555';
 $body = array(
-	'id'                => $salt,
-	'salt'              => $salt,
-	'chainId'           => 84532,
-	'orderId'           => 'test2-order-42',
-	'recipient'         => $recipient,
-	'operatorCollector' => $operator,
-	$token_key          => SweepRouteCore::USDC_CONTRACT,
-	'expectedDecimals'  => 6,
-	'expectedAmount'    => '10000000',
-	'minGrossAmount'    => '10000000',
-	'depositAddress'    => '0x327B543CfecbBB9D9735f802AC8F9E4318033936',
-	'status'            => 'pending',
-	'receivedAmount'    => '0',
-	'custody'           => 'none',
-	'feeTerms'          => array(
-		'flatFeeUsdMicros' => 1000000,
-		'platformFeeBps'   => 100,
-		'operatorFeeBps'   => 100,
-		'policyEpoch'      => 1,
-		'policySource'     => 'default',
+	'payment' => array(
+		'id'             => $salt,
+		'chainId'        => 84532,
+		'orderId'        => 'test2-order-42',
+		'tokenAddress'   => SweepRouteCore::USDC_CONTRACT,
+		'tokenDecimals'  => 6,
+		'baseAmount'     => '10000000',
+		'expectedAmount' => '10000000',
+		'depositAddress' => '0x327B543CfecbBB9D9735f802AC8F9E4318033936',
+		'status'         => 'pending',
+		'receivedAmount' => '0',
+		'feePayerMode'   => 'merchant_absorbs',
+		'platformFee'    => '1100000',
+		'operatorFee'    => '100000',
+		'netAmount'      => '8800000',
 	),
+	'checkoutUrl' => '/#checkout/' . $salt,
 );
-$check( 'invoice response ok', '0x327B543CfecbBB9D9735f802AC8F9E4318033936' === SweepRouteCore::validate_invoice_response( $body, 42, '10000000', $recipient, $operator ) );
+$check( 'invoice response ok', '0x327B543CfecbBB9D9735f802AC8F9E4318033936' === SweepRouteCore::validate_invoice_response( $body, 42, '10000000' ) );
 $bad = $body;
-$bad['expectedAmount'] = '999';
-$check( 'invoice amount mismatch refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad['payment']['expectedAmount'] = '999';
+$check( 'invoice amount mismatch refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000' ) );
 $bad = $body;
-$bad['chainId'] = 8453;
-$check( 'invoice mainnet refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad['payment']['chainId'] = 8453;
+$check( 'invoice mainnet refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000' ) );
 $cap = SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES;
 $check( 'invoice response at cap ok', SweepRouteCore::invoice_response_size_ok( $cap, (string) $cap ) );
 $check( 'invoice response cap plus one refused', ! SweepRouteCore::invoice_response_size_ok( $cap + 1, null ) );
@@ -82,9 +79,9 @@ $check( 'invoice response no content length ok', SweepRouteCore::invoice_respons
 
 $now       = 1800000000;
 $event     = array(
-	'eventId'        => 'payment.confirmed:' . $salt,
-	'event'          => 'payment.confirmed',
-	'invoiceId'      => $salt,
+	'eventId'        => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+	'event'          => 'payment.complete',
+	'paymentId'      => $salt,
 	'chainId'        => 84532,
 	'receivedAmount' => '10000000',
 	'confirmations'  => 3,
@@ -193,23 +190,23 @@ $check( 'instructions status on-hold reachable', $instruction_status( 'on-hold' 
 $check( 'test2 host exact ok', SweepRouteCore::is_test2_host( 'test2.blackbyte.net' ) );
 $check( 'test2 host live refused', ! SweepRouteCore::is_test2_host( 'chilly.red' ) );
 $check( 'test2 host subdomain refused', ! SweepRouteCore::is_test2_host( 'evil.test2.blackbyte.net' ) );
-$check( 'endpoint wrong path refused', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/admin', array( SweepRouteCore::DEFAULT_HOST ) ) );
-$check( 'endpoint query refused', ! SweepRouteCore::validate_endpoint( 'https://sweeproute-cloud-worker.sohail-adnan-c17.workers.dev/v1/invoices?x=1', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint wrong path refused', ! SweepRouteCore::validate_endpoint( 'https://operator-testnet.blackbyte.net/api/projects', array( SweepRouteCore::DEFAULT_HOST ) ) );
+$check( 'endpoint query refused', ! SweepRouteCore::validate_endpoint( 'https://operator-testnet.blackbyte.net/api/v1/invoices?x=1', array( SweepRouteCore::DEFAULT_HOST ) ) );
 $check( 'webhook url exact ok', SweepRouteCore::validate_webhook_url( 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook' ) );
 $check( 'webhook url localhost refused', ! SweepRouteCore::validate_webhook_url( 'https://localhost/wp-json/chilly-sweeproute/v1/webhook' ) );
 $check( 'webhook url live refused', ! SweepRouteCore::validate_webhook_url( 'https://chilly.red/wp-json/chilly-sweeproute/v1/webhook' ) );
 $check( 'webhook url wrong path refused', ! SweepRouteCore::validate_webhook_url( 'https://test2.blackbyte.net/hook' ) );
-$check( 'payload localhost webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://localhost/wp-json/chilly-sweeproute/v1/webhook', $fixture_value ) );
+$check( 'payload malformed amount refused', null === SweepRouteCore::invoice_payload( 42, '10.5' ) );
 $bad = $body;
-$bad['custody'] = 'custodial';
-$check( 'invoice custody refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad['payment']['feePayerMode'] = 'customer_pays';
+$check( 'invoice customer pays refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000' ) );
 $bad = $body;
-$bad['feeTerms']['platformFeeBps'] = 101;
-$check( 'invoice fee over cap refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
+$bad['payment']['platformFee'] = '1100001';
+$check( 'invoice split mismatch refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000' ) );
 $bad = $body;
-unset( $bad['feeTerms'] );
-$check( 'invoice fee terms missing refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000', $recipient, $operator ) );
-$check( 'fee terms evidence parsed', 1000000 === ( SweepRouteCore::fee_terms( $body )['flatFeeUsdMicros'] ?? null ) );
+unset( $bad['payment']['netAmount'] );
+$check( 'invoice split missing refused', null === SweepRouteCore::validate_invoice_response( $bad, 42, '10000000' ) );
+$check( 'fee terms evidence parsed', '1100000' === ( SweepRouteCore::fee_terms( $body )['platformFee'] ?? null ) );
 
 // Repair: exact test2 host gate, wrong hosts fail closed. Strict
 // string equality: no case folding, trailing dot or whitespace.
@@ -221,11 +218,11 @@ $check( 'test2 host empty refused', ! SweepRouteCore::is_test2_host( '' ) );
 $check( 'test2 host suffix refused', ! SweepRouteCore::is_test2_host( 'test2.blackbyte.net.evil.example' ) );
 $check( 'test2 host port refused', ! SweepRouteCore::is_test2_host( 'test2.blackbyte.net:443' ) );
 $check( 'webhook url wrong host refused', ! SweepRouteCore::validate_webhook_url( 'https://example.com/wp-json/chilly-sweeproute/v1/webhook' ) );
-$check( 'payload wrong host webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://example.com/wp-json/chilly-sweeproute/v1/webhook', $fixture_value ) );
+$check( 'payload negative amount refused', null === SweepRouteCore::invoice_payload( 42, '-5' ) );
 
 // Repair: post-remote reload binding (invoice meta swapped/deleted
 // during the remote call must fail closed, never silently rebind).
-$other_invoice = '0x' . str_repeat( 'b', 64 );
+$other_invoice = '99999999-8888-4777-8666-555555555555';
 $reload = static fn ( string $pi, string $pe, string $pd, string $pr, string $fi, string $fe, string $fd, string $fr ): string =>
 	SweepRouteCore::reload_binding_verdict( $pi, $pe, $pd, $pr, $fi, $fe, $fd, $fr, $salt, '10000000', $deposit_addr, $recipient );
 $check( 'reload binding first attempt empty ok', 'ok' === $reload( '', '', '', '', '', '', '', '' ) );
@@ -259,27 +256,29 @@ $check( 'split sum exact', SweepRouteCore::split_sum_matches( '8800000', '100000
 $check( 'split sum mismatch refused', ! SweepRouteCore::split_sum_matches( '8800000', '100000', '1100001', '10000000' ) );
 $check( 'split sum malformed refused', ! SweepRouteCore::split_sum_matches( '', '100000', '1100000', '10000000' ) );
 $ceil_body = $body;
-$ceil_body['feeTerms'] = array( 'flatFeeUsdMicros' => 0, 'platformFeeBps' => 100, 'operatorFeeBps' => 100, 'policyEpoch' => 1, 'policySource' => 'default' );
+$ceil_body['payment']['platformFee'] = '101';
+$ceil_body['payment']['operatorFee'] = '101';
+$ceil_body['payment']['netAmount'] = '9799';
 $ceil_split = SweepRouteCore::split_quote( $ceil_body, '10001' );
 $check( 'split ceiling bps fee', null !== $ceil_split && '101' === $ceil_split['platform'] && '101' === $ceil_split['operator'] && '9799' === $ceil_split['merchant'] );
 $zero_body = $body;
-$zero_body['feeTerms']['operatorFeeBps'] = 0;
+$zero_body['payment']['netAmount'] = '0';
 $check( 'split zero operator fee refused', null === SweepRouteCore::split_quote( $zero_body, '10000000' ) );
 $zero_body = $body;
-$zero_body['feeTerms'] = array( 'flatFeeUsdMicros' => 0, 'platformFeeBps' => 0, 'operatorFeeBps' => 100, 'policyEpoch' => 1, 'policySource' => 'default' );
+$zero_body['payment']['platformFee'] = '0';
 $check( 'split zero platform fee refused', null === SweepRouteCore::split_quote( $zero_body, '10000000' ) );
 $seize_body = $body;
 $check( 'split fees seize amount refused', null === SweepRouteCore::split_quote( $seize_body, '1000000' ) );
 $swept = $body;
-$swept['status'] = 'swept';
-$swept['receivedAmount'] = '10000000';
-$check( 'invoice swept exact accepted', null !== SweepRouteCore::validate_invoice_response( $swept, 42, '10000000', $recipient, $operator ) );
-$swept['receivedAmount'] = '9999999';
-$check( 'invoice swept short refused', null === SweepRouteCore::validate_invoice_response( $swept, 42, '10000000', $recipient, $operator ) );
+$swept['payment']['status'] = 'complete';
+$swept['payment']['receivedAmount'] = '10000000';
+$check( 'invoice complete exact accepted', null !== SweepRouteCore::validate_invoice_response( $swept, 42, '10000000' ) );
+$swept['payment']['receivedAmount'] = '9999999';
+$check( 'invoice complete short refused', null === SweepRouteCore::validate_invoice_response( $swept, 42, '10000000' ) );
 $confirmed = $body;
-$confirmed['status'] = 'confirmed';
-$confirmed['receivedAmount'] = '0';
-$check( 'invoice confirmed unpaid refused', null === SweepRouteCore::validate_invoice_response( $confirmed, 42, '10000000', $recipient, $operator ) );
+$confirmed['payment']['status'] = 'complete';
+$confirmed['payment']['receivedAmount'] = '0';
+$check( 'invoice complete unpaid refused', null === SweepRouteCore::validate_invoice_response( $confirmed, 42, '10000000' ) );
 
 // Repair: invoice payment state and creation-time verdicts.
 $check( 'invoice pending zero awaiting', 'awaiting' === SweepRouteCore::invoice_payment_verdict( 'pending', '0', '10000000' ) );
@@ -288,8 +287,8 @@ $check( 'invoice confirming partial', 'confirming_partial' === SweepRouteCore::i
 $check( 'invoice confirming exact', 'confirming_exact' === SweepRouteCore::invoice_payment_verdict( 'confirming', '10000000', '10000000' ) );
 $check( 'invoice confirming over', 'confirming_over' === SweepRouteCore::invoice_payment_verdict( 'confirming', '10000001', '10000000' ) );
 $check( 'invoice confirming zero manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'confirming', '0', '10000000' ) );
-$check( 'invoice confirmed exact paid', 'paid_exact' === SweepRouteCore::invoice_payment_verdict( 'confirmed', '10000000', '10000000' ) );
-$check( 'invoice swept short manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'swept', '9999999', '10000000' ) );
+$check( 'invoice complete exact paid', 'paid_exact' === SweepRouteCore::invoice_payment_verdict( 'complete', '10000000', '10000000' ) );
+$check( 'invoice complete short manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'complete', '9999999', '10000000' ) );
 $check( 'invoice unknown status manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'expired', '0', '10000000' ) );
 $check( 'creation stored kept', 'keep_stored' === SweepRouteCore::creation_time_verdict( '1800000000', '10000000' ) );
 $check( 'creation first attempt zero set', 'set_attempt_time' === SweepRouteCore::creation_time_verdict( '', '0' ) );
@@ -297,18 +296,17 @@ $check( 'creation funded unbound manual', 'manual_no_creation_time' === SweepRou
 
 
 // Repair: canonical invoice id (uppercase hex is the same invoice).
-$upper_salt = '0x' . str_repeat( 'A', 64 );
+$upper_salt = strtoupper( $salt );
 $check( 'canonical invoice uppercase lowered', $salt === SweepRouteCore::canonical_invoice_id( $upper_salt ) );
-$check( 'canonical invoice invalid empty', '' === SweepRouteCore::canonical_invoice_id( '0x' . str_repeat( 'g', 64 ) ) );
+$check( 'canonical invoice invalid empty', '' === SweepRouteCore::canonical_invoice_id( 'not-a-uuid' ) );
 $check( 'invoice id equals any case', SweepRouteCore::invoice_id_equals( $salt, $upper_salt ) );
 $check( 'invoice id equals different refused', ! SweepRouteCore::invoice_id_equals( $salt, $other_invoice ) );
 $check( 'invoice id equals invalid refused', ! SweepRouteCore::invoice_id_equals( '', '' ) );
 $upper_body = $body;
-$upper_body['id'] = $upper_salt;
-$check( 'invoice response uppercase id salt ok', null !== SweepRouteCore::validate_invoice_response( $upper_body, 42, '10000000', $recipient, $operator ) );
+$upper_body['payment']['id'] = $upper_salt;
+$check( 'invoice response uppercase id ok', null !== SweepRouteCore::validate_invoice_response( $upper_body, 42, '10000000' ) );
 $upper_event = $event;
-$upper_event['invoiceId'] = $upper_salt;
-$upper_event['eventId'] = 'payment.confirmed:' . $upper_salt;
+$upper_event['paymentId'] = $upper_salt;
 $check( 'webhook uppercase invoice ok', 'ok' === SweepRouteCore::classify_webhook( $upper_event, $salt, '10000000' ) );
 $check( 'retry binding uppercase invoice ok', 'ok' === $bind( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'reload binding uppercase invoice ok', 'ok' === $reload( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );

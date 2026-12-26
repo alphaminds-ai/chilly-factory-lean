@@ -1,6 +1,6 @@
 <?php
 /**
- * Story 160 signed webhook: payment.confirmed completes an order once.
+ * Story 160 signed webhook: payment.complete completes an order once.
  *
  * @package ChillySweepRoute
  */
@@ -38,7 +38,7 @@ final class Webhook {
 		// Kill-switch decision, intended: the gateway enabled
 		// flag is deliberately NOT checked here. Disabling the
 		// gateway stops new checkout, process_payment and
-		// deposit instructions, but a signed payment.confirmed
+		// deposit instructions, but a signed payment.complete
 		// for an invoice the customer already paid must still
 		// complete the order; stranding paid funds behind the
 		// kill switch would be the worse failure. Every other
@@ -66,12 +66,12 @@ final class Webhook {
 			return self::reject( 'invalid_signature', 401 );
 		}
 		$data = json_decode( $raw_body, true );
-		if ( ! is_array( $data ) || ! is_string( $data['invoiceId'] ?? null ) ) {
+		if ( ! is_array( $data ) || ! is_string( $data['paymentId'] ?? null ) ) {
 			return self::reject( 'invalid_json', 400 );
 		}
 		// Canonical lowercase invoice id everywhere below: lookup,
 		// reservation, claim key, comparisons, transaction id.
-		$invoice_id = SweepRouteCore::canonical_invoice_id( $data['invoiceId'] );
+		$invoice_id = SweepRouteCore::canonical_invoice_id( $data['paymentId'] );
 		if ( '' === $invoice_id ) {
 			return self::reject( 'unknown_invoice', 404 );
 		}
@@ -103,7 +103,7 @@ final class Webhook {
 			self::note_rejection_once( $order, $verdict );
 			return self::reject( $verdict, 400 );
 		}
-		$claim = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_CONFIRMED . ':' . $invoice_id );
+		$claim = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_COMPLETE . ':' . $invoice_id );
 		// Raw claim row straight from the database. A corrupted
 		// non-string claim is a serialized string here, so the stale
 		// takeover compare-and-swap below can always match and
@@ -387,7 +387,7 @@ final class Webhook {
 						$order,
 						'webhook_verified|' . $invoice_id,
 						sprintf(
-							'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
+							'SweepRoute payment.complete verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
 							$invoice_id,
 							$expected,
 							(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
