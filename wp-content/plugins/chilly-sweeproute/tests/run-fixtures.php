@@ -89,4 +89,52 @@ $wrong = $event;
 $wrong['chainId'] = 8453;
 $check( 'webhook wrong chain', 'wrong_chain' === SweepRouteCore::classify_webhook( $wrong, $salt, '10000000' ) );
 
+// Security repair: confirmations int >= 1, secret >= 16 on verify.
+$conf = $event;
+$conf['confirmations'] = 0;
+$check( 'webhook confirmations zero refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$conf = $event;
+unset( $conf['confirmations'] );
+$check( 'webhook confirmations missing refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$conf = $event;
+$conf['confirmations'] = '3';
+$check( 'webhook confirmations string refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$short_sig = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, 'short' );
+$check( 'signature short secret refused', ! SweepRouteCore::verify_signature( $short_sig, $raw, 'short', $now ) );
+
+// Security repair HIGH: webhook binds to current order state.
+// Args: method, currency, status, is_paid, chain meta, current units, expected units.
+$guard = static fn ( string $m, string $c, string $s, bool $p, string $chain, ?string $cur, string $exp ): string =>
+	SweepRouteCore::webhook_order_verdict( $m, $c, $s, $p, $chain, $cur, $exp );
+$check( 'webhook guard payable ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard pending ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'pending', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard failed ok', 'ok' === $guard( 'chilly_sweeproute', 'USD', 'failed', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard wrong method', 'wrong_payment_method' === $guard( 'cod', 'USD', 'on-hold', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard wrong currency', 'wrong_currency' === $guard( 'chilly_sweeproute', 'EUR', 'on-hold', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard completed refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'completed', true, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard processing refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'processing', true, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard cancelled refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'cancelled', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard refunded refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'refunded', false, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard paid flag refused', 'order_not_payable' === $guard( 'chilly_sweeproute', 'USD', 'pending', true, '84532', '10000000', '10000000' ) );
+$check( 'webhook guard wrong chain meta', 'wrong_chain_meta' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '8453', '10000000', '10000000' ) );
+$check( 'webhook guard missing chain meta', 'wrong_chain_meta' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '', '10000000', '10000000' ) );
+$check( 'webhook guard total changed refused', 'order_total_mismatch' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '12000000', '10000000' ) );
+$check( 'webhook guard total unparseable refused', 'order_total_mismatch' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', null, '10000000' ) );
+$check( 'webhook guard expected malformed refused', 'order_total_mismatch' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '' ) );
+
+// Security repair MEDIUM: process_payment order-state guard.
+// Args: needs_payment, is_paid, status, method, existing invoice id.
+$pguard = static fn ( bool $needs, bool $paid, string $s, string $m, string $inv ): string =>
+	SweepRouteCore::process_payment_verdict( $needs, $paid, $s, $m, $inv );
+$check( 'process guard needs payment ok', 'ok' === $pguard( true, false, 'pending', 'chilly_sweeproute', '' ) );
+$check( 'process guard failed retry ok', 'ok' === $pguard( true, false, 'failed', 'chilly_sweeproute', $salt ) );
+$check( 'process guard on-hold own invoice ok', 'ok' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', $salt ) );
+$check( 'process guard processing refused', 'already_paid' === $pguard( false, true, 'processing', 'chilly_sweeproute', $salt ) );
+$check( 'process guard completed refused', 'already_paid' === $pguard( false, true, 'completed', 'chilly_sweeproute', $salt ) );
+$check( 'process guard cancelled refused', 'order_not_payable' === $pguard( false, false, 'cancelled', 'chilly_sweeproute', '' ) );
+$check( 'process guard paid refused', 'already_paid' === $pguard( true, true, 'pending', 'chilly_sweeproute', '' ) );
+$check( 'process guard on-hold foreign refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'cod', '' ) );
+$check( 'process guard on-hold no invoice refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', '' ) );
+$check( 'process guard on-hold malformed invoice refused', 'order_not_payable' === $pguard( false, false, 'on-hold', 'chilly_sweeproute', 'not-an-invoice' ) );
+
 exit( $fail > 0 ? 1 : 0 );

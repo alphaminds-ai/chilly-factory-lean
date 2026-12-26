@@ -33,7 +33,7 @@ final class Webhook {
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
 		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
-		if ( '' === $hook_value ) {
+		if ( strlen( $hook_value ) < 16 ) {
 			return self::reject( 'webhook_secret_missing', 500 );
 		}
 		$raw_body  = (string) $request->get_body();
@@ -52,33 +52,78 @@ final class Webhook {
 		$expected = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
 		$verdict  = SweepRouteCore::classify_webhook( $data, $data['invoiceId'], $expected );
 		if ( 'ok' !== $verdict ) {
-			$order->add_order_note( 'SweepRoute webhook rejected: ' . $verdict );
+			self::note_rejection_once( $order, $verdict );
 			return self::reject( $verdict, 400 );
+		}
+		// Already claimed? A paid order is a true duplicate (stop
+		// retries); an unpaid one means the claim holder is still
+		// working or failed after claiming, so ask for a retry
+		// instead of telling the sender to give up.
+		$claim = 'chilly_sr_evt_' . hash( 'sha256', (string) $data['eventId'] );
+		if ( false !== get_option( $claim, false ) ) {
+			return $order->is_paid()
+				? new \WP_REST_Response(
+					array(
+						'status' => 'duplicate',
+						'error'  => 'duplicate_event',
+					),
+					200
+				)
+				: self::reject( 'duplicate_in_progress', 503 );
+		}
+		// Bind to the order's current state BEFORE claiming: our
+		// method, USD, payable status, unpaid, chain meta, and the
+		// current total still equals the invoiced amount.
+		$guard = SweepRouteCore::webhook_order_verdict(
+			$order->get_payment_method(),
+			$order->get_currency(),
+			$order->get_status(),
+			$order->is_paid(),
+			(string) $order->get_meta( '_chilly_sweeproute_chain_id' ),
+			SweepRouteCore::to_smallest_units( $order->get_total() ),
+			$expected
+		);
+		if ( 'ok' !== $guard ) {
+			self::note_rejection_once( $order, $guard );
+			return self::reject( $guard, 400 );
 		}
 		// Atomic exactly-once claim: option_name is unique in the DB, so
 		// concurrent duplicate deliveries cannot both win.
-		$claim = 'chilly_sr_evt_' . hash( 'sha256', (string) $data['eventId'] );
 		if ( ! add_option( $claim, (string) $order->get_id(), '', false ) ) {
-			return new \WP_REST_Response(
-				array(
-					'status' => 'duplicate',
-					'error'  => 'duplicate_event',
-				),
-				200 // Already processed; stop sender retries, never re-complete.
-			);
+			return self::reject( 'duplicate_in_progress', 503 );
 		}
-		if ( ! $order->is_paid() ) {
-			$order->payment_complete( $data['invoiceId'] );
-			$order->add_order_note(
-				sprintf(
-					'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532). Provisioning stays dry-run.',
-					$data['invoiceId'],
-					$expected
-				)
-			);
+		$completed = $order->payment_complete( $data['invoiceId'] );
+		if ( ! $completed ) {
+			// Release only our own claim so a sender retry can
+			// reprocess; no success note, retryable error.
+			if ( (string) get_option( $claim, '' ) === (string) $order->get_id() ) {
+				delete_option( $claim );
+			}
+			self::note_rejection_once( $order, 'completion_failed' );
+			return self::reject( 'completion_failed', 500 );
+		}
+		$order->add_order_note(
+			sprintf(
+				'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, Base Sepolia 84532). Provisioning stays dry-run.',
+				$data['invoiceId'],
+				$expected
+			)
+		);
+		$order->save();
+		return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
+	}
+
+	/**
+	 * One rejection note per order+reason, however often the sender
+	 * retries. Key is bounded: reason comes from a fixed verdict set
+	 * and the invoice is already bound to this order.
+	 */
+	private static function note_rejection_once( \WC_Order $order, string $reason ): void {
+		$key = 'chilly_sr_rej_' . hash( 'sha256', $order->get_id() . '|' . $reason );
+		if ( add_option( $key, (string) $order->get_id(), '', false ) ) {
+			$order->add_order_note( 'SweepRoute webhook rejected: ' . $reason );
 			$order->save();
 		}
-		return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
 	}
 
 	private static function find_order( string $invoice_id ): ?\WC_Order {

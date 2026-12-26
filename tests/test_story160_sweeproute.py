@@ -84,6 +84,74 @@ class TestStory160(unittest.TestCase):
                      "endpoint ip refused", "invoice mainnet refused"]:
             self.assertIn(name, FIXTURES)
 
+    # --- Security repair: webhook must bind to current order state ---
+    def test_webhook_order_guard_before_claim(self):
+        for token in ["webhook_order_verdict", "get_payment_method()",
+                      "get_status()", "_chilly_sweeproute_chain_id",
+                      "to_smallest_units( $order->get_total() )",
+                      "wrong_payment_method", "wrong_currency",
+                      "order_not_payable", "wrong_chain_meta",
+                      "order_total_mismatch"]:
+            self.assertIn(token, CORE + WEBHOOK)
+        # Guard runs before the atomic claim / completion.
+        self.assertLess(WEBHOOK.index("webhook_order_verdict"),
+                        WEBHOOK.index("add_option( $claim"))
+        self.assertLess(WEBHOOK.index("add_option( $claim"),
+                        WEBHOOK.index("payment_complete"))
+        for status in ["'pending'", "'on-hold'", "'failed'"]:
+            self.assertIn(status, CORE)
+
+    def test_process_payment_state_guard_before_remote(self):
+        for token in ["process_payment_verdict", "needs_payment()",
+                      "is_paid()", "already_paid"]:
+            self.assertIn(token, CORE + GATEWAY)
+        guard = GATEWAY.index("process_payment_verdict")
+        self.assertLess(guard, GATEWAY.index("wp_remote_post"))
+        self.assertLess(guard, GATEWAY.index("update_meta_data"))
+        self.assertLess(guard, GATEWAY.index("update_status"))
+
+    def test_payment_complete_result_checked_and_claim_released(self):
+        self.assertIn("$completed = $order->payment_complete", WEBHOOK)
+        self.assertIn("if ( ! $completed )", WEBHOOK)
+        self.assertIn("delete_option( $claim )", WEBHOOK)
+        self.assertIn("completion_failed", WEBHOOK)
+        # Success note only after a checked completion.
+        self.assertLess(WEBHOOK.index("if ( ! $completed )"),
+                        WEBHOOK.index("verified once"))
+
+    def test_lower_severity_guards(self):
+        # confirmations must be int >= 1; secret >= 16 on verify too.
+        self.assertIn("bad_confirmations", CORE)
+        self.assertIn("is_int( $data['confirmations']", CORE)
+        self.assertIn("strlen( $secret ) < 16", CORE)
+        self.assertIn("strlen( $hook_value ) < 16", WEBHOOK)
+        # Rejected-webhook note dedupe (atomic, bounded key).
+        self.assertIn("note_rejection_once", WEBHOOK)
+        self.assertIn("chilly_sr_rej_", WEBHOOK)
+        # Instructions only for this method in a payable status.
+        instr = GATEWAY[GATEWAY.index("function payment_instructions"):]
+        self.assertIn("get_payment_method()", instr)
+        self.assertIn("get_status()", instr)
+
+    def test_fixtures_cover_security_repair(self):
+        for name in ["webhook guard wrong method", "webhook guard wrong currency",
+                     "webhook guard completed refused",
+                     "webhook guard cancelled refused",
+                     "webhook guard wrong chain meta",
+                     "webhook guard total changed refused",
+                     "webhook guard total unparseable refused",
+                     "webhook guard payable ok",
+                     "process guard processing refused",
+                     "process guard paid refused",
+                     "process guard on-hold foreign refused",
+                     "process guard on-hold own invoice ok",
+                     "process guard needs payment ok",
+                     "webhook confirmations zero refused",
+                     "webhook confirmations missing refused",
+                     "webhook confirmations string refused",
+                     "signature short secret refused"]:
+            self.assertIn(name, FIXTURES)
+
 
 if __name__ == "__main__":
     unittest.main()

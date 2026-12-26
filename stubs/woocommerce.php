@@ -37,6 +37,9 @@ class WC_Order {
 	public function add_order_note( string $note ): int { return 0; }
 	public function payment_complete( string $transaction_id = '' ): bool { return false; }
 	public function is_paid(): bool { return false; }
+	public function needs_payment(): bool { return false; }
+	public function get_status(): string { return ''; }
+	public function get_payment_method(): string { return ''; }
 	public function get_total(): string { return '0.00'; }
 	public function get_currency(): string { return 'USD'; }
 	public function update_status( string $status, string $note = '' ): bool { return true; }

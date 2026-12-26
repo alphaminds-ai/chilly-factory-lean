@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Gateway extends \WC_Payment_Gateway {
 
 	public function __construct() {
-		$this->id                 = 'chilly_sweeproute';
+		$this->id                 = SweepRouteCore::GATEWAY_ID;
 		$this->method_title       = __( 'SweepRoute (Testnet)', 'chilly-sweeproute' );
 		$this->method_description = __( 'Base Sepolia test USDC via SweepRoute. Test2 test merchant only. API token and webhook secret are wp-config constants.', 'chilly-sweeproute' );
 		$this->has_fields         = false;
@@ -97,6 +97,20 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( ! $order instanceof \WC_Order ) {
 			return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
 		}
+		// Order-state guard before any remote call or meta write: only
+		// an order that needs payment, or an unpaid on-hold order
+		// already bound to our invoice (idempotent retry, same
+		// Idempotency-Key). Never force a paid/foreign order on-hold.
+		$state = SweepRouteCore::process_payment_verdict(
+			$order->needs_payment(),
+			$order->is_paid(),
+			$order->get_status(),
+			$order->get_payment_method(),
+			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' )
+		);
+		if ( 'ok' !== $state ) {
+			return $this->fail( __( 'This order cannot be paid with SweepRoute in its current state. No payment was taken.', 'chilly-sweeproute' ) );
+		}
 		if ( 'USD' !== $order->get_currency() ) {
 			return $this->fail( __( 'This gateway accepts USD orders only.', 'chilly-sweeproute' ) );
 		}
@@ -173,7 +187,10 @@ class Gateway extends \WC_Payment_Gateway {
 	 */
 	public function payment_instructions( $order_id ): void {
 		$order = wc_get_order( (int) $order_id );
-		if ( ! $order instanceof \WC_Order || $order->is_paid() ) {
+		if ( ! $order instanceof \WC_Order || $order->is_paid()
+			|| SweepRouteCore::GATEWAY_ID !== $order->get_payment_method()
+			|| ! in_array( $order->get_status(), SweepRouteCore::PAYABLE_STATUSES, true )
+		) {
 			return;
 		}
 		$deposit = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );

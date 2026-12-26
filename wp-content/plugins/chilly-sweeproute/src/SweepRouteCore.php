@@ -29,6 +29,9 @@ final class SweepRouteCore {
 	public const EVENT_CONFIRMED = 'payment.confirmed';
 	public const SIG_TOLERANCE   = 300; // Seconds, matches sweeproute-core.
 	public const DEFAULT_HOST    = 'sweeproute-cloud-worker.sohail-adnan-c17.workers.dev';
+	public const GATEWAY_ID      = 'chilly_sweeproute';
+	/** Statuses a signed confirmation may still complete. */
+	public const PAYABLE_STATUSES = array( 'pending', 'on-hold', 'failed' );
 
 	/** Decimal string to integer smallest units (string, no float). */
 	public static function to_smallest_units( string $amount, int $decimals = self::USDC_DECIMALS ): ?string {
@@ -159,8 +162,8 @@ final class SweepRouteCore {
 	 * Canonical timestamp, no duplicate/unknown fields, 300s window.
 	 */
 	public static function verify_signature( string $header, string $raw_body, string $secret, int $now ): bool {
-		if ( '' === $secret ) {
-			return false;
+		if ( strlen( $secret ) < 16 || strlen( $secret ) > 256 ) {
+			return false; // Same bound invoice_payload enforces on creation.
 		}
 		$ts  = null;
 		$sig = null;
@@ -219,6 +222,74 @@ final class SweepRouteCore {
 				|| ( strlen( ltrim( $received, '0' ) ) === strlen( $expected_units ) && strcmp( $received, $expected_units ) < 0 )
 				? 'underpaid' : 'overpaid';
 		}
+		if ( ! is_int( $data['confirmations'] ?? null ) || $data['confirmations'] < 1 ) {
+			return 'bad_confirmations';
+		}
 		return 'ok';
+	}
+
+	/**
+	 * Bind a verified webhook to the order's CURRENT state before any
+	 * claim/completion: our method, USD, payable status, unpaid, chain
+	 * meta 84532, and current total still equals the invoiced amount.
+	 * Returns 'ok' or a rejection reason; every mismatch fails closed.
+	 */
+	public static function webhook_order_verdict(
+		string $payment_method,
+		string $currency,
+		string $status,
+		bool $is_paid,
+		string $chain_meta,
+		?string $current_units,
+		string $expected_units
+	): string {
+		if ( self::GATEWAY_ID !== $payment_method ) {
+			return 'wrong_payment_method';
+		}
+		if ( 'USD' !== $currency ) {
+			return 'wrong_currency';
+		}
+		if ( $is_paid || ! in_array( $status, self::PAYABLE_STATUSES, true ) ) {
+			return 'order_not_payable';
+		}
+		if ( (string) self::CHAIN_ID !== $chain_meta ) {
+			return 'wrong_chain_meta';
+		}
+		if ( null === $current_units
+			|| 1 !== preg_match( '/^[1-9]\d*$/', $expected_units )
+			|| ! hash_equals( $expected_units, $current_units )
+		) {
+			return 'order_total_mismatch';
+		}
+		return 'ok';
+	}
+
+	/**
+	 * process_payment may only run on an order that still needs payment,
+	 * or an unpaid on-hold order already bound to one of our invoices
+	 * (idempotent retry). Anything else is refused before any remote
+	 * call or meta write, so a paid/foreign order is never forced
+	 * back to on-hold. Returns 'ok' or a rejection reason.
+	 */
+	public static function process_payment_verdict(
+		bool $needs_payment,
+		bool $is_paid,
+		string $status,
+		string $payment_method,
+		string $existing_invoice_id
+	): string {
+		if ( $is_paid ) {
+			return 'already_paid';
+		}
+		if ( $needs_payment ) {
+			return 'ok';
+		}
+		if ( 'on-hold' === $status
+			&& self::GATEWAY_ID === $payment_method
+			&& 1 === preg_match( '/^0x[0-9a-fA-F]{64}$/', $existing_invoice_id )
+		) {
+			return 'ok';
+		}
+		return 'order_not_payable';
 	}
 }
