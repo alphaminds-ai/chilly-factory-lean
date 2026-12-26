@@ -223,40 +223,71 @@ final class Webhook {
 			if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 				return self::reject( 'duplicate_in_progress', 503 );
 			}
+			$completed = false;
 			try {
 				$completed = $order->payment_complete( $data['invoiceId'] );
-				if ( $completed ) {
-					$order->add_order_note(
-						sprintf(
-							'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
-							$data['invoiceId'],
-							$expected,
-							(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
-							(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
-							(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
-							(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
-						)
-					);
-				}
 			} catch ( \Throwable ) {
-				// A fatal in completion must not strand the claim:
-				// release it when a database-fresh load shows the
-				// order still unpaid, so a sender retry can
-				// reprocess. If it did get paid, keep the claim and
-				// the retry reads as a duplicate.
-				self::release_claim_if_unpaid( $claim, $claim_value, $order->get_id() );
+				// Completion may still have landed before the throw:
+				// a database-fresh paid order is a duplicate (200,
+				// claim kept), never a 500 the sender retries into a
+				// second completion attempt. Still unpaid: release
+				// the claim so a sender retry can reprocess.
+				if ( self::paid_now( $order->get_id() ) ) {
+					return self::duplicate_response();
+				}
+				self::release_claim( $claim, $claim_value );
 				self::note_rejection_once( $order, 'completion_failed' );
 				return self::reject( 'completion_failed', 500 );
 			}
 			if ( ! $completed ) {
-				self::release_claim_if_unpaid( $claim, $claim_value, $order->get_id() );
+				if ( self::paid_now( $order->get_id() ) ) {
+					return self::duplicate_response();
+				}
+				self::release_claim( $claim, $claim_value );
 				self::note_rejection_once( $order, 'completion_failed' );
 				return self::reject( 'completion_failed', 500 );
+			}
+			// The audit note is separate from completion: its failure
+			// must not turn a paid, exactly-once completion into a
+			// 500. The claim stays held, this delivery returns ok,
+			// and any sender retry reads as duplicate above.
+			try {
+				$order->add_order_note(
+					sprintf(
+						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
+						$data['invoiceId'],
+						$expected,
+						(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
+						(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
+						(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
+						(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
+					)
+				);
+			} catch ( \Throwable $note_error ) {
+				// Note only: completion and claim already stand.
+				unset( $note_error );
 			}
 			return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
 		} finally {
 			chilly_sweeproute_unlock_order( $order->get_id() );
 		}
+	}
+
+	/** True when a database-fresh load shows the order paid. */
+	private static function paid_now( int $order_id ): bool {
+		$fresh = chilly_sweeproute_fresh_order( $order_id );
+		return null !== $fresh && ( $fresh->is_paid() || null !== $fresh->get_date_paid() );
+	}
+
+	/** Exactly-once duplicate: stop sender retries, claim kept. */
+	private static function duplicate_response(): \WP_REST_Response {
+		return new \WP_REST_Response(
+			array(
+				'status' => 'duplicate',
+				'error'  => 'duplicate_event',
+			),
+			200
+		);
 	}
 
 	/** Full current-state guard for one order. Returns 'ok' or a reason. */
@@ -355,15 +386,6 @@ final class Webhook {
 		if ( 1 === (int) $deleted ) {
 			self::bust_option_cache( $claim );
 		}
-	}
-
-	/** Release our claim after a failed completion, unless now paid. */
-	private static function release_claim_if_unpaid( string $claim, string $value, int $order_id ): void {
-		$fresh = chilly_sweeproute_fresh_order( $order_id );
-		if ( null !== $fresh && ( $fresh->is_paid() || null !== $fresh->get_date_paid() ) ) {
-			return;
-		}
-		self::release_claim( $claim, $value );
 	}
 
 	/** Drop option caches after direct claim-row writes. */

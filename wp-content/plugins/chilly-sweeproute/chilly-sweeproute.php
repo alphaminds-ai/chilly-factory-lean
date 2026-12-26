@@ -63,20 +63,32 @@ function chilly_sweeproute_fresh_order( int $order_id ): ?WC_Order {
 }
 
 /**
+ * Advisory lock name for one order. MySQL lock names are global to
+ * the server, so a predictable name would let any other tenant or
+ * local account pre-acquire it and stall our money paths. Derive
+ * the name from the site secret (wp_salt) with HMAC, so only this
+ * site can compute it. Bounded well under the 64-character limit.
+ */
+function chilly_sweeproute_order_lock_name( int $order_id ): string {
+	$material = 'chilly-sweeproute-order-lock|' . get_current_blog_id() . '|' . $order_id;
+	return 'chilly_sr_' . substr( hash_hmac( 'sha256', $material, wp_salt() ), 0, 48 );
+}
+
+/**
  * Per-order MySQL advisory lock serialising our own process_payment
  * and webhook completion paths for one order. Fail closed on
  * timeout; the caller must always unlock (try/finally).
  */
 function chilly_sweeproute_lock_order( int $order_id ): bool {
 	global $wpdb;
-	$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', 'chilly_sr_order_' . $order_id, 10 ) );
+	$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', chilly_sweeproute_order_lock_name( $order_id ), 10 ) );
 	return '1' === (string) $got;
 }
 
 /** Release the per-order advisory lock. */
 function chilly_sweeproute_unlock_order( int $order_id ): void {
 	global $wpdb;
-	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', 'chilly_sr_order_' . $order_id ) );
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', chilly_sweeproute_order_lock_name( $order_id ) ) );
 }
 
 /** HPOS authoritative? Read the option row directly, never cache. */
@@ -99,17 +111,49 @@ function chilly_sweeproute_hpos_enabled(): bool {
 }
 
 /**
+ * SQL fragment requiring exactly one meta row for a key, holding
+ * exactly the bound value. A LEFT JOIN plus equality would pass
+ * when duplicate rows exist and any one of them matches, so a
+ * second differing invoice/expected/chain (or method/currency)
+ * row could hide behind the matching one. Counting every row for
+ * the key fails closed on any duplicate, identical or not. Table,
+ * column and key are internal constants; the value is appended to
+ * $params and bound through $wpdb->prepare by the caller.
+ *
+ * @param array<int,int|string> $params Prepared values, in order.
+ */
+function chilly_sweeproute_cas_exact_meta(
+	string $table,
+	string $id_column,
+	string $owner_expr,
+	string $meta_key,
+	string $value,
+	array &$params
+): string {
+	$params[] = $value;
+	return " AND 1 = (SELECT COUNT(*) FROM {$table} cm"
+		. " WHERE cm.{$id_column} = {$owner_expr} AND cm.meta_key = '{$meta_key}')"
+		. " AND 1 = (SELECT COUNT(*) FROM {$table} cm"
+		. " WHERE cm.{$id_column} = {$owner_expr} AND cm.meta_key = '{$meta_key}'"
+		. ' AND BINARY cm.meta_value = BINARY %s)';
+}
+
+/**
  * Atomic compare-and-swap status gate: move the order to on-hold in
  * one UPDATE conditioned on the order still being unpaid and
  * payable in the database right now (status pending/on-hold/failed,
  * our payment method, USD, exact total, no date_paid, and any
  * invoice meta given). HPOS (wc_orders + operational data + orders
- * meta) and legacy (posts + postmeta) are both handled. A paid,
- * cancelled, refunded, foreign-method or total-changed order
- * matches zero rows and is never forced back to on-hold. Callers
- * must not overwrite status afterwards with a stale order object;
- * meta is written with save_meta_data() only. An empty meta
- * argument means that meta is not required to match.
+ * meta) and legacy (posts + postmeta) are both handled. Duplicate
+ * meta rows never satisfy the gate: every bound meta key must hold
+ * exactly one row with exactly the bound value, and no date_paid
+ * row may hold a non-empty value, so a paid or re-bound order
+ * cannot hide behind one matching duplicate. A paid, cancelled,
+ * refunded, foreign-method or total-changed order matches zero
+ * rows and is never forced back to on-hold. Callers must not
+ * overwrite status afterwards with a stale order object; meta is
+ * written with save_meta_data() only. An empty meta argument means
+ * that meta is not bound yet and is not required to match.
  */
 function chilly_sweeproute_cas_order_on_hold(
 	int $order_id,
@@ -120,30 +164,33 @@ function chilly_sweeproute_cas_order_on_hold(
 ): bool {
 	global $wpdb;
 	$prefix = $wpdb->prefix;
+	$bound  = array(
+		'_chilly_sweeproute_invoice_id'     => $meta_invoice_id,
+		'_chilly_sweeproute_expected_units' => $meta_expected_units,
+		'_chilly_sweeproute_chain_id'       => $meta_chain_id,
+	);
 	if ( chilly_sweeproute_hpos_enabled() ) {
-		$from   = "{$prefix}wc_orders o"
-			. " LEFT JOIN {$prefix}wc_order_operational_data od ON od.order_id = o.id"
-			. " LEFT JOIN {$prefix}wc_orders_meta mi ON mi.order_id = o.id AND mi.meta_key = '_chilly_sweeproute_invoice_id'"
-			. " LEFT JOIN {$prefix}wc_orders_meta me ON me.order_id = o.id AND me.meta_key = '_chilly_sweeproute_expected_units'"
-			. " LEFT JOIN {$prefix}wc_orders_meta mc ON mc.order_id = o.id AND mc.meta_key = '_chilly_sweeproute_chain_id'";
+		$from   = "{$prefix}wc_orders o";
 		$where  = "o.id = %d AND o.type = 'shop_order'"
 			. " AND o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')"
 			. " AND o.payment_method = 'chilly_sweeproute' AND o.currency = 'USD'"
 			. ' AND CAST(o.total_amount AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8))'
-			. " AND (od.date_paid_gmt IS NULL OR od.date_paid_gmt = '0000-00-00 00:00:00')"
-			. " AND (%s = '' OR mi.meta_value = %s)"
-			. " AND (%s = '' OR me.meta_value = %s)"
-			. " AND (%s = '' OR mc.meta_value = %s)";
-		$params = array(
-			$order_id,
-			$total,
-			$meta_invoice_id,
-			$meta_invoice_id,
-			$meta_expected_units,
-			$meta_expected_units,
-			$meta_chain_id,
-			$meta_chain_id,
-		);
+			. " AND NOT EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od"
+			. ' WHERE od.order_id = o.id AND od.date_paid_gmt IS NOT NULL'
+			. " AND od.date_paid_gmt <> '0000-00-00 00:00:00')";
+		$params = array( $order_id, $total );
+		foreach ( $bound as $meta_key => $meta_value ) {
+			if ( '' !== $meta_value ) {
+				$where .= chilly_sweeproute_cas_exact_meta(
+					"{$prefix}wc_orders_meta",
+					'order_id',
+					'o.id',
+					$meta_key,
+					$meta_value,
+					$params
+				);
+			}
+		}
 		// Table names come from $wpdb; every value is prepared.
 		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
 		if ( false !== $updated && $updated >= 1 ) {
@@ -156,30 +203,30 @@ function chilly_sweeproute_cas_order_on_hold(
 		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$from} WHERE {$where} AND o.status = 'wc-on-hold' LIMIT 1", ...$params ) );
 		return null !== $found;
 	}
-	$from   = "{$wpdb->posts} p"
-		. " JOIN {$wpdb->postmeta} mm ON mm.post_id = p.ID AND mm.meta_key = '_payment_method' AND mm.meta_value = 'chilly_sweeproute'"
-		. " JOIN {$wpdb->postmeta} mcur ON mcur.post_id = p.ID AND mcur.meta_key = '_order_currency' AND mcur.meta_value = 'USD'"
-		. " JOIN {$wpdb->postmeta} mt ON mt.post_id = p.ID AND mt.meta_key = '_order_total' AND CAST(mt.meta_value AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8))"
-		. " LEFT JOIN {$wpdb->postmeta} mp ON mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
-		. " LEFT JOIN {$wpdb->postmeta} mi ON mi.post_id = p.ID AND mi.meta_key = '_chilly_sweeproute_invoice_id'"
-		. " LEFT JOIN {$wpdb->postmeta} me ON me.post_id = p.ID AND me.meta_key = '_chilly_sweeproute_expected_units'"
-		. " LEFT JOIN {$wpdb->postmeta} mc ON mc.post_id = p.ID AND mc.meta_key = '_chilly_sweeproute_chain_id'";
+	$from   = "{$wpdb->posts} p";
 	$where  = "p.ID = %d AND p.post_type = 'shop_order'"
-		. " AND p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')"
-		. " AND (mp.meta_value IS NULL OR mp.meta_value = '' OR mp.meta_value = '0')"
-		. " AND (%s = '' OR mi.meta_value = %s)"
-		. " AND (%s = '' OR me.meta_value = %s)"
-		. " AND (%s = '' OR mc.meta_value = %s)";
-	$params = array(
-		$total,
-		$order_id,
-		$meta_invoice_id,
-		$meta_invoice_id,
-		$meta_expected_units,
-		$meta_expected_units,
-		$meta_chain_id,
-		$meta_chain_id,
-	);
+		. " AND p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')";
+	$params = array( $order_id );
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_payment_method', 'chilly_sweeproute', $params );
+	$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', '_order_currency', 'USD', $params );
+	// Exactly one total row, holding exactly the bound total.
+	$params[] = $total;
+	$where   .= " AND 1 = (SELECT COUNT(*) FROM {$wpdb->postmeta} cm"
+		. " WHERE cm.post_id = p.ID AND cm.meta_key = '_order_total')"
+		. " AND 1 = (SELECT COUNT(*) FROM {$wpdb->postmeta} cm"
+		. " WHERE cm.post_id = p.ID AND cm.meta_key = '_order_total'"
+		. ' AND CAST(cm.meta_value AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8)))';
+	// No date_paid row may hold a non-empty value: one empty row
+	// must not hide a second, paid, row.
+	$where .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp"
+		. " WHERE mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
+		. " AND mp.meta_value IS NOT NULL AND BINARY mp.meta_value <> BINARY ''"
+		. " AND BINARY mp.meta_value <> BINARY '0')";
+	foreach ( $bound as $meta_key => $meta_value ) {
+		if ( '' !== $meta_value ) {
+			$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key, $meta_value, $params );
+		}
+	}
 	// Table names come from $wpdb; every value is prepared.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = UTC_TIMESTAMP(), p.post_modified_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
 	if ( false !== $updated && $updated >= 1 ) {

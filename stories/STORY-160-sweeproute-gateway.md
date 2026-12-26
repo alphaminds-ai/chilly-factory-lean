@@ -68,6 +68,20 @@ closed for manual review and never resurrects the order.
   exact test2 webhook route. Invoice feeTerms (within SweepRoute
   caps), custody none and receivedAmount are verified and the
   fee terms stored on the order as split evidence.
+- Database gate hardening: the on-hold compare-and-swap never
+  uses a join that one matching duplicate meta row can satisfy.
+  Every bound meta key (invoice, expected units, chain, and on
+  legacy also payment method, currency and total) must hold
+  exactly one row with exactly the bound value, and no date_paid
+  row may hold a non-empty value, on both HPOS and legacy stores.
+  The per-order advisory lock name is an HMAC of the order under
+  the site secret, never predictable from the order id, because
+  MySQL lock names are global to the server. The audit note after
+  completion is isolated in its own try/catch: a note failure
+  still returns ok for that delivery, a retry reads duplicate,
+  and a completion that landed despite throwing or returning
+  false also reads duplicate with the claim kept, never a 500
+  that invites a second completion.
 - Split evidence: the invoice response carries feeTerms only
   (flatFeeUsdMicros, platformFeeBps, operatorFeeBps, policyEpoch,
   policySource; sweeproute-cloud responses.rs), no split amounts.

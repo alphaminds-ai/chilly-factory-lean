@@ -395,16 +395,23 @@ class Gateway extends \WC_Payment_Gateway {
 			}
 			return $this->fail( __( 'Payment confirmation failed. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
 		}
-		$order->add_order_note(
-			sprintf(
-				'SweepRoute invoice reconciled as paid once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532). Provisioning stays dry-run.',
-				$invoice_id,
-				$amount_units,
-				$split['merchant'],
-				$split['operator'],
-				$split['platform']
-			)
-		);
+		// Audit note only: its failure must not fail a completion
+		// that already landed exactly once under the claim.
+		try {
+			$order->add_order_note(
+				sprintf(
+					'SweepRoute invoice reconciled as paid once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532). Provisioning stays dry-run.',
+					$invoice_id,
+					$amount_units,
+					$split['merchant'],
+					$split['operator'],
+					$split['platform']
+				)
+			);
+		} catch ( \Throwable $note_error ) {
+			// Note only: completion and claim already stand.
+			unset( $note_error );
+		}
 		$woo = WC();
 		if ( null !== $woo && null !== $woo->cart ) {
 			$woo->cart->empty_cart();

@@ -121,12 +121,13 @@ class TestStory160(unittest.TestCase):
     def test_payment_complete_result_checked_and_claim_released(self):
         self.assertIn("$completed = $order->payment_complete", WEBHOOK)
         self.assertIn("if ( ! $completed )", WEBHOOK)
-        self.assertIn("release_claim_if_unpaid( $claim, $claim_value", WEBHOOK)
+        self.assertIn("paid_now( $order->get_id() )", WEBHOOK)
         self.assertIn("completion_failed", WEBHOOK)
-        # Success note only inside the checked-completion branch.
+        # Success note only after the checked-completion failure
+        # branch, in its own try/catch (see note-isolation test).
         self.assertLess(WEBHOOK.index("payment_complete"),
-                        WEBHOOK.index("if ( $completed )"))
-        self.assertLess(WEBHOOK.index("if ( $completed )"),
+                        WEBHOOK.index("if ( ! $completed )"))
+        self.assertLess(WEBHOOK.index("if ( ! $completed )"),
                         WEBHOOK.index("verified once"))
 
     def test_lower_severity_guards(self):
@@ -228,7 +229,7 @@ class TestStory160(unittest.TestCase):
     def test_webhook_claim_recovery(self):
         for token in ["claim_value", "claim_is_stale", "CLAIM_TTL_SECONDS",
                       "random_bytes( 16 )", "takeover_claim",
-                      "release_claim_if_unpaid", "catch ( \\Throwable )",
+                      "paid_now", "duplicate_response", "catch ( \\Throwable",
                       "option_value = %s"]:
             self.assertIn(token, CORE + WEBHOOK)
         # Guard before claim makes terminal rejection reachable even
@@ -236,9 +237,12 @@ class TestStory160(unittest.TestCase):
         self.assertLess(WEBHOOK.index("order_guard( $order"),
                         WEBHOOK.index("duplicate_in_progress"))
         self.assertIn("claim_is_stale( $held_raw", WEBHOOK)
-        # Exception path releases only when fresh load is unpaid.
+        # Exception path: fresh-paid reads duplicate, else the
+        # claim is released for a sender retry.
         catch_at = WEBHOOK.index("catch (")
-        self.assertIn("release_claim_if_unpaid", WEBHOOK[catch_at:])
+        self.assertIn("paid_now", WEBHOOK[catch_at:])
+        self.assertIn("release_claim( $claim, $claim_value )",
+                      WEBHOOK[catch_at:])
         self.assertIn("get_date_paid()", WEBHOOK)
 
     def test_date_paid_in_both_guards(self):
@@ -334,7 +338,8 @@ class TestStory160(unittest.TestCase):
                       "SELECT GET_LOCK(%s, %d)", "SELECT RELEASE_LOCK(%s)",
                       "chilly_sweeproute_cas_order_on_hold",
                       "wc_orders o", "wc_order_operational_data",
-                      "wc_orders_meta", "date_paid_gmt IS NULL",
+                      "wc_orders_meta", "NOT EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od",
+                      "od.date_paid_gmt IS NOT NULL",
                       "o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')",
                       "o.payment_method = 'chilly_sweeproute'",
                       "o.currency = 'USD'", "CAST(o.total_amount AS DECIMAL(26,8))",
@@ -385,7 +390,7 @@ class TestStory160(unittest.TestCase):
                         WEBHOOK.index("chilly_sweeproute_cas_order_on_hold"))
         self.assertLess(WEBHOOK.index("chilly_sweeproute_cas_order_on_hold"),
                         WEBHOOK.index("$order->payment_complete"))
-        release = WEBHOOK[WEBHOOK.index("function release_claim_if_unpaid"):]
+        release = WEBHOOK[WEBHOOK.index("function paid_now"):]
         self.assertIn("chilly_sweeproute_fresh_order", release)
         self.assertNotIn("$order->save()", WEBHOOK)
 
@@ -447,6 +452,74 @@ class TestStory160(unittest.TestCase):
                      "invoice swept exact accepted",
                      "webhook guard failed refused no resurrection"]:
             self.assertIn(name, FIXTURES)
+
+
+    # --- Repair: duplicate-meta CAS, secret lock name, note isolation ---
+    def test_cas_duplicate_meta_fails_closed(self):
+        # No LEFT JOIN equality anywhere: one matching duplicate
+        # row must never satisfy the gate.
+        self.assertNotIn("LEFT JOIN {$", MAIN)
+        self.assertNotIn(" JOIN {$", MAIN)
+        # Exactly one row per bound meta key, exact binary value,
+        # on both HPOS orders meta and legacy postmeta.
+        self.assertIn("chilly_sweeproute_cas_exact_meta", MAIN)
+        self.assertIn("1 = (SELECT COUNT(*) FROM {$table} cm", MAIN)
+        self.assertIn("BINARY cm.meta_value = BINARY %s", MAIN)
+        self.assertIn('"{$prefix}wc_orders_meta"', MAIN)
+        self.assertGreaterEqual(
+            MAIN.count("chilly_sweeproute_cas_exact_meta("), 3)
+        for key in ["_chilly_sweeproute_invoice_id",
+                    "_chilly_sweeproute_expected_units",
+                    "_chilly_sweeproute_chain_id",
+                    "_payment_method", "_order_currency",
+                    "_order_total"]:
+            self.assertIn(key, MAIN)
+        # date_paid: NOT EXISTS any non-empty row, both stores, so
+        # an empty duplicate cannot hide a paid row.
+        self.assertIn("NOT EXISTS (SELECT 1 FROM {$prefix}wc_order_operational_data od", MAIN)
+        self.assertIn("od.date_paid_gmt <> '0000-00-00 00:00:00'", MAIN)
+        self.assertIn("NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} mp", MAIN)
+        self.assertIn("mp.meta_key = '_date_paid'", MAIN)
+        self.assertIn("BINARY mp.meta_value <> BINARY ''", MAIN)
+        self.assertIn("BINARY mp.meta_value <> BINARY '0'", MAIN)
+
+    def test_lock_name_site_secret_hmac(self):
+        # Global MySQL lock name is not predictable from order id.
+        self.assertNotIn("'chilly_sr_order_' . $order_id", MAIN)
+        self.assertIn("chilly_sweeproute_order_lock_name", MAIN)
+        self.assertIn("hash_hmac( 'sha256', $material, wp_salt() )", MAIN)
+        self.assertIn("get_current_blog_id()", MAIN)
+        # Bounded under the 64-char MySQL lock-name limit, and the
+        # same derived name is used to lock and to unlock.
+        self.assertIn("substr( hash_hmac(", MAIN)
+        self.assertIn(", 0, 48 )", MAIN)
+        self.assertEqual(
+            MAIN.count("chilly_sweeproute_order_lock_name( $order_id )"), 2)
+
+    def test_note_failure_after_completion_stays_ok(self):
+        handle = WEBHOOK[WEBHOOK.index("function handle"):
+                         WEBHOOK.index("function paid_now")]
+        complete = handle.index("$order->payment_complete")
+        note = handle.index("verified once")
+        # Completion try/catch ends before the note; the note has
+        # its own try/catch after the failure branch, then ok.
+        self.assertLess(complete, handle.index("if ( ! $completed )"))
+        self.assertLess(handle.index("if ( ! $completed )"), note)
+        self.assertGreaterEqual(handle.count("catch ( \\Throwable"), 2)
+        self.assertLess(note, handle.index("'status' => 'ok'"))
+        self.assertNotIn("completion_failed", handle[note:])
+        # Paid despite a completion throw/failure is duplicate
+        # (200, claim kept), never 500; unpaid releases the claim.
+        segment = handle[complete:note]
+        self.assertGreaterEqual(segment.count("duplicate_response()"), 2)
+        self.assertGreaterEqual(segment.count("paid_now("), 2)
+        self.assertIn("release_claim( $claim, $claim_value )", segment)
+        # Same isolation for the gateway reconciliation note.
+        reconcile = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):]
+        self.assertLess(reconcile.index("payment_complete"),
+                        reconcile.index("reconciled as paid once"))
+        self.assertIn("catch ( \\Throwable",
+                      reconcile[reconcile.index("reconciled as paid once"):])
 
 
 if __name__ == "__main__":
