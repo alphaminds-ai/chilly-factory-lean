@@ -52,3 +52,14 @@ Clause-first failing test, then implementation; independent
 reviewer + security verdicts on exact head; green CI exact head;
 no blind merge; test2 deploy only with rollback (deactivate +
 remove constants + tunnel ingress removal). Unknown is not a pass.
+
+## Ask Check Decide Save Pick
+Gates: policy/gates.json, all 12 gates apply to Story 161.
+Story ask: does Story 161 make test2 talk only to the self-hosted
+operator node, never directly to the cloud backend, fail-closed
+on every bad payment signal, without live or real money?
+- ASK: each gate names the question, who is asked, Story 161 and the exact head.
+- CHECK: continuous integration, reviewer and security evidence at the exact head, stale or unknown evidence never passes.
+- DECIDE: PASS only on green evidence, otherwise FAIL-repair, PARK-decision or DISCARD-rewrite by policy/gates.json.
+- SAVE: verdicts, run identifiers and proof values in the record, with no secret values anywhere.
+- PICK: the owner merges and deploys test2 only after green checks and fresh verdicts, else repair, park or discard next.
