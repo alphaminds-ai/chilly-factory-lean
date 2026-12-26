@@ -61,9 +61,13 @@ final class SweepRouteCore {
 			&& '0x0000000000000000000000000000000000000000' !== strtolower( $value );
 	}
 
-	/** True only for the exact test2 host (never request-host input). */
+	/**
+	 * True only for the exact test2 host string: no case folding, no
+	 * trailing-dot or whitespace tolerance, never request-host input.
+	 * Anything else fails closed.
+	 */
 	public static function is_test2_host( string $host ): bool {
-		return self::TEST2_HOST === strtolower( rtrim( trim( $host ), '.' ) );
+		return 'test2.blackbyte.net' === $host;
 	}
 
 	/**
@@ -424,5 +428,71 @@ final class SweepRouteCore {
 		}
 		$age = $now - (int) $parts[1];
 		return $age >= self::CLAIM_TTL_SECONDS || $age <= -self::CLAIM_TTL_SECONDS;
+	}
+
+	/**
+	 * Post-remote reload binding: the invoice meta found on the fresh
+	 * order must be exactly what was there before the remote call, or
+	 * (first attempt, nothing stored before) exactly the invoice the
+	 * remote call just returned. Meta deleted or swapped during the
+	 * remote call fails closed instead of silently rebinding.
+	 */
+	public static function reload_binding_verdict(
+		string $pre_invoice_id,
+		string $pre_expected_units,
+		string $pre_deposit,
+		string $pre_recipient,
+		string $fresh_invoice_id,
+		string $fresh_expected_units,
+		string $fresh_deposit,
+		string $fresh_recipient,
+		string $new_invoice_id,
+		string $new_expected_units,
+		string $new_deposit,
+		string $new_recipient
+	): string {
+		if ( '' === $pre_invoice_id && '' === $pre_expected_units
+			&& '' === $pre_deposit && '' === $pre_recipient
+		) {
+			// First attempt: fresh meta is either still empty or the
+			// exact invoice a concurrent identical attempt stored.
+			$fresh_empty = '' === $fresh_invoice_id && '' === $fresh_expected_units
+				&& '' === $fresh_deposit && '' === $fresh_recipient;
+			$fresh_is_new = hash_equals( $new_invoice_id, $fresh_invoice_id )
+				&& hash_equals( $new_expected_units, $fresh_expected_units )
+				&& 0 === strcasecmp( $new_deposit, $fresh_deposit )
+				&& 0 === strcasecmp( $new_recipient, $fresh_recipient );
+			return ( $fresh_empty || $fresh_is_new ) ? 'ok' : 'invoice_binding_mismatch';
+		}
+		// Retry: fresh meta must be byte-identical to pre-remote meta
+		// (deposit/recipient case-insensitive, as addresses are), and
+		// that stored invoice must still be the returned invoice.
+		if ( ! hash_equals( $pre_invoice_id, $fresh_invoice_id )
+			|| ! hash_equals( $pre_expected_units, $fresh_expected_units )
+			|| 0 !== strcasecmp( $pre_deposit, $fresh_deposit )
+			|| 0 !== strcasecmp( $pre_recipient, $fresh_recipient )
+		) {
+			return 'invoice_binding_mismatch';
+		}
+		return self::retry_binding_verdict(
+			$fresh_invoice_id,
+			$fresh_expected_units,
+			$fresh_deposit,
+			$fresh_recipient,
+			$new_invoice_id,
+			$new_expected_units,
+			$new_deposit,
+			$new_recipient
+		);
+	}
+
+	/**
+	 * Claim ownership: the raw option value currently in the database
+	 * must be byte-identical to this attempt's claim value. A stale
+	 * holder resuming after a takeover, a missing row, or a corrupted
+	 * non-string (serialized) stored value is never the owner.
+	 */
+	public static function claim_is_owned( string $stored_raw, string $claim_value ): bool {
+		return '' !== $claim_value && hash_equals( $claim_value, $stored_raw );
 	}
 }

@@ -102,11 +102,16 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( ! chilly_sweeproute_on_test2() ) {
 			return $this->fail( __( 'This payment gateway runs on the test2 test merchant only. No payment was taken.', 'chilly-sweeproute' ) );
 		}
+		// Enabled state and order state re-read from the database,
+		// never from object cache, before any remote call.
+		chilly_sweeproute_bust_settings_cache();
+		$this->init_settings();
+		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
 		if ( 'yes' !== $this->enabled ) {
 			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
 		}
-		$order = wc_get_order( (int) $order_id );
-		if ( ! $order instanceof \WC_Order ) {
+		$order = chilly_sweeproute_fresh_order( (int) $order_id );
+		if ( null === $order ) {
 			return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
 		}
 		// Order-state guard before any remote call or meta write: only
@@ -134,17 +139,25 @@ class Gateway extends \WC_Payment_Gateway {
 		$endpoint  = trim( (string) $this->get_option( 'endpoint_url', '' ) );
 		$recipient = trim( (string) $this->get_option( 'recipient', '' ) );
 		$operator  = trim( (string) $this->get_option( 'operator_collector', '' ) );
+		// Invoice meta as stored before the remote call. The
+		// post-remote reload must find exactly this (or, on a first
+		// attempt, exactly the returned invoice): meta deleted or
+		// swapped during the remote call fails closed, never rebinds.
+		$pre_invoice   = (string) $order->get_meta( '_chilly_sweeproute_invoice_id' );
+		$pre_expected  = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
+		$pre_deposit   = (string) $order->get_meta( '_chilly_sweeproute_deposit_address' );
+		$pre_recipient = (string) $order->get_meta( '_chilly_sweeproute_recipient' );
 		// Retry binding, before any remote call: a stored expected
 		// amount or recipient that no longer matches this order or
 		// the configured recipient fails closed, never rebinds.
 		$binding = SweepRouteCore::retry_binding_verdict(
-			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' ),
-			(string) $order->get_meta( '_chilly_sweeproute_expected_units' ),
-			(string) $order->get_meta( '_chilly_sweeproute_deposit_address' ),
-			(string) $order->get_meta( '_chilly_sweeproute_recipient' ),
-			(string) $order->get_meta( '_chilly_sweeproute_invoice_id' ),
+			$pre_invoice,
+			$pre_expected,
+			$pre_deposit,
+			$pre_recipient,
+			$pre_invoice,
 			$amount_units,
-			(string) $order->get_meta( '_chilly_sweeproute_deposit_address' ),
+			$pre_deposit,
 			$recipient
 		);
 		if ( 'ok' !== $binding ) {
@@ -166,7 +179,7 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( null === $payload ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
 		}
-		$response = wp_remote_post(
+		$response = wp_safe_remote_post(
 			$endpoint,
 			array(
 				'timeout'     => 15,
@@ -193,65 +206,117 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 		// Race guard: the remote call above can take seconds, during
 		// which the signed webhook may complete the order or the
-		// order may be cancelled. Reload and re-run every guard on
-		// the fresh order before any meta or status write, so a paid
-		// or cancelled order is never forced back to on-hold.
-		$this->init_settings();
-		$this->enabled = (string) $this->get_option( 'enabled', 'no' );
-		if ( 'yes' !== $this->enabled ) {
-			return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
+		// order may be cancelled. Serialise against our webhook with
+		// the per-order advisory lock, bust every order/settings
+		// cache, re-run every guard on the database-fresh order, then
+		// move to on-hold with one atomic database compare-and-swap
+		// conditioned on unpaid/payable. Status is never written
+		// back from a stale order object, so a paid or cancelled
+		// order can never be forced back to on-hold.
+		if ( ! chilly_sweeproute_lock_order( $order->get_id() ) ) {
+			return $this->fail( __( 'This order is being updated. Check the order status before paying.', 'chilly-sweeproute' ) );
 		}
-		$fresh = wc_get_order( $order->get_id() );
-		if ( ! $fresh instanceof \WC_Order ) {
-			return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
+		try {
+			if ( ! chilly_sweeproute_on_test2() ) {
+				return $this->fail( __( 'This payment gateway runs on the test2 test merchant only. No payment was taken.', 'chilly-sweeproute' ) );
+			}
+			chilly_sweeproute_bust_settings_cache();
+			$this->init_settings();
+			$this->enabled = (string) $this->get_option( 'enabled', 'no' );
+			if ( 'yes' !== $this->enabled ) {
+				return $this->fail( __( 'This payment gateway is disabled. No payment was taken.', 'chilly-sweeproute' ) );
+			}
+			$fresh = chilly_sweeproute_fresh_order( $order->get_id() );
+			if ( null === $fresh ) {
+				return $this->fail( __( 'Order not found.', 'chilly-sweeproute' ) );
+			}
+			$fresh_state = SweepRouteCore::process_payment_verdict(
+				$fresh->needs_payment(),
+				$fresh->is_paid(),
+				null !== $fresh->get_date_paid(),
+				$fresh->get_status(),
+				$fresh->get_payment_method(),
+				(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' )
+			);
+			$fresh_units   = SweepRouteCore::to_smallest_units( $fresh->get_total() );
+			$fresh_binding = SweepRouteCore::retry_binding_verdict(
+				(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_expected_units' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_deposit_address' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_recipient' ),
+				(string) $body['id'],
+				$amount_units,
+				$deposit,
+				$recipient
+			);
+			$reload_binding = SweepRouteCore::reload_binding_verdict(
+				$pre_invoice,
+				$pre_expected,
+				$pre_deposit,
+				$pre_recipient,
+				(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_expected_units' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_deposit_address' ),
+				(string) $fresh->get_meta( '_chilly_sweeproute_recipient' ),
+				(string) $body['id'],
+				$amount_units,
+				$deposit,
+				$recipient
+			);
+			if ( 'ok' !== $fresh_state
+				|| SweepRouteCore::GATEWAY_ID !== $fresh->get_payment_method()
+				|| 'USD' !== $fresh->get_currency()
+				|| null === $fresh_units
+				|| ! hash_equals( $amount_units, $fresh_units )
+				|| 'ok' !== $fresh_binding
+				|| 'ok' !== $reload_binding
+			) {
+				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
+			}
+			$cas = chilly_sweeproute_cas_order_on_hold(
+				$fresh->get_id(),
+				$fresh->get_total(),
+				$pre_invoice,
+				$pre_expected,
+				'' !== $pre_invoice ? (string) SweepRouteCore::CHAIN_ID : ''
+			);
+			if ( ! $cas ) {
+				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
+			}
+			// Reload after the CAS and write meta only (save_meta_data
+			// never writes status), so nothing here can overwrite a
+			// status another actor set after the CAS.
+			$bound = chilly_sweeproute_fresh_order( $fresh->get_id() );
+			if ( null === $bound
+				|| 'on-hold' !== $bound->get_status()
+				|| $bound->is_paid()
+				|| null !== $bound->get_date_paid()
+				|| SweepRouteCore::GATEWAY_ID !== $bound->get_payment_method()
+			) {
+				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
+			}
+			$bound->update_meta_data( '_chilly_sweeproute_invoice_id', (string) $body['id'] );
+			$bound->update_meta_data( '_chilly_sweeproute_deposit_address', $deposit );
+			$bound->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
+			$bound->update_meta_data( '_chilly_sweeproute_recipient', $recipient );
+			$bound->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
+			$fee_terms = SweepRouteCore::fee_terms( $body );
+			if ( null !== $fee_terms ) {
+				$bound->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
+			}
+			$bound->save_meta_data();
+			$bound->add_order_note( __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
+			$woo = WC();
+			if ( null !== $woo && null !== $woo->cart ) {
+				$woo->cart->empty_cart();
+			}
+			return array(
+				'result'   => 'success',
+				'redirect' => $this->get_return_url( $bound ),
+			);
+		} finally {
+			chilly_sweeproute_unlock_order( $order->get_id() );
 		}
-		$fresh_state = SweepRouteCore::process_payment_verdict(
-			$fresh->needs_payment(),
-			$fresh->is_paid(),
-			null !== $fresh->get_date_paid(),
-			$fresh->get_status(),
-			$fresh->get_payment_method(),
-			(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' )
-		);
-		$fresh_units = SweepRouteCore::to_smallest_units( $fresh->get_total() );
-		$fresh_binding = SweepRouteCore::retry_binding_verdict(
-			(string) $fresh->get_meta( '_chilly_sweeproute_invoice_id' ),
-			(string) $fresh->get_meta( '_chilly_sweeproute_expected_units' ),
-			(string) $fresh->get_meta( '_chilly_sweeproute_deposit_address' ),
-			(string) $fresh->get_meta( '_chilly_sweeproute_recipient' ),
-			(string) $body['id'],
-			$amount_units,
-			$deposit,
-			$recipient
-		);
-		if ( 'ok' !== $fresh_state
-			|| SweepRouteCore::GATEWAY_ID !== $fresh->get_payment_method()
-			|| 'USD' !== $fresh->get_currency()
-			|| null === $fresh_units
-			|| ! hash_equals( $amount_units, $fresh_units )
-			|| 'ok' !== $fresh_binding
-		) {
-			return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
-		}
-		$fresh->update_meta_data( '_chilly_sweeproute_invoice_id', (string) $body['id'] );
-		$fresh->update_meta_data( '_chilly_sweeproute_deposit_address', $deposit );
-		$fresh->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
-		$fresh->update_meta_data( '_chilly_sweeproute_recipient', $recipient );
-		$fresh->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
-		$fee_terms = SweepRouteCore::fee_terms( $body );
-		if ( null !== $fee_terms ) {
-			$fresh->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
-		}
-		$fresh->update_status( 'on-hold', __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
-		$fresh->save();
-		$woo = WC();
-		if ( null !== $woo && null !== $woo->cart ) {
-			$woo->cart->empty_cart();
-		}
-		return array(
-			'result'   => 'success',
-			'redirect' => $this->get_return_url( $fresh ),
-		);
 	}
 
 	/**
@@ -263,8 +328,11 @@ class Gateway extends \WC_Payment_Gateway {
 	 * @param int $order_id WooCommerce order id.
 	 */
 	public function payment_instructions( $order_id ): void {
-		$order = wc_get_order( (int) $order_id );
-		if ( ! $order instanceof \WC_Order || $order->is_paid()
+		if ( ! chilly_sweeproute_on_test2() ) {
+			return;
+		}
+		$order = chilly_sweeproute_fresh_order( (int) $order_id );
+		if ( null === $order || $order->is_paid()
 			|| null !== $order->get_date_paid()
 			|| SweepRouteCore::GATEWAY_ID !== $order->get_payment_method()
 			|| ! in_array( $order->get_status(), SweepRouteCore::PAYABLE_STATUSES, true )

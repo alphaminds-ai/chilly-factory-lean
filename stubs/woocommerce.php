@@ -46,6 +46,7 @@ class WC_Order {
 	public function update_status( string $status, string $note = '' ): bool { return true; }
 	public function get_checkout_payment_url( bool $on_checkout = false ): string { return ''; }
 	public function save(): int { return 0; }
+	public function save_meta_data(): void {}
 }
 function wc_get_order( int $id ): WC_Order|false { return false; }
 

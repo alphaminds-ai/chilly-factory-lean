@@ -28,9 +28,166 @@ function chilly_sweeproute_constant( string $name ): string {
 	return is_string( $value ) ? trim( $value ) : '';
 }
 
-/** True only on test2 (home_url host, never request host). */
+/**
+ * True only on test2: the home_url host must be exactly
+ * 'test2.blackbyte.net' (strict comparison, never request host,
+ * no case/trailing-dot tolerance). Every registration and money
+ * path fails closed unless this holds.
+ */
 function chilly_sweeproute_on_test2(): bool {
-	return SweepRouteCore::is_test2_host( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+	return 'test2.blackbyte.net' === wp_parse_url( home_url(), PHP_URL_HOST );
+}
+
+/** Drop every cache layer that can serve a stale order row/meta. */
+function chilly_sweeproute_bust_order_cache( int $order_id ): void {
+	clean_post_cache( $order_id );
+	wp_cache_delete( $order_id, 'posts' );
+	wp_cache_delete( $order_id, 'post_meta' );
+	wp_cache_delete( $order_id, 'orders' );
+	wp_cache_delete( $order_id, 'order_meta' );
+	wp_cache_delete( $order_id, 'wc_orders' );
+}
+
+/** Drop option caches so gateway settings re-read from the database. */
+function chilly_sweeproute_bust_settings_cache(): void {
+	wp_cache_delete( 'woocommerce_chilly_sweeproute_settings', 'options' );
+	wp_cache_delete( 'alloptions', 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
+}
+
+/** Reload an order from the database, never from object cache. */
+function chilly_sweeproute_fresh_order( int $order_id ): ?WC_Order {
+	chilly_sweeproute_bust_order_cache( $order_id );
+	$order = wc_get_order( $order_id );
+	return $order instanceof WC_Order ? $order : null;
+}
+
+/**
+ * Per-order MySQL advisory lock serialising our own process_payment
+ * and webhook completion paths for one order. Fail closed on
+ * timeout; the caller must always unlock (try/finally).
+ */
+function chilly_sweeproute_lock_order( int $order_id ): bool {
+	global $wpdb;
+	$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', 'chilly_sr_order_' . $order_id, 10 ) );
+	return '1' === (string) $got;
+}
+
+/** Release the per-order advisory lock. */
+function chilly_sweeproute_unlock_order( int $order_id ): void {
+	global $wpdb;
+	$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', 'chilly_sr_order_' . $order_id ) );
+}
+
+/** HPOS authoritative? Read the option row directly, never cache. */
+function chilly_sweeproute_hpos_enabled(): bool {
+	global $wpdb;
+	$value = $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+			'woocommerce_custom_orders_table_enabled'
+		)
+	);
+	if ( 'yes' === $value ) {
+		return true;
+	}
+	if ( 'no' === $value ) {
+		return false;
+	}
+	return class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
+		&& \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+}
+
+/**
+ * Atomic compare-and-swap status gate: move the order to on-hold in
+ * one UPDATE conditioned on the order still being unpaid and
+ * payable in the database right now (status pending/on-hold/failed,
+ * our payment method, USD, exact total, no date_paid, and any
+ * invoice meta given). HPOS (wc_orders + operational data + orders
+ * meta) and legacy (posts + postmeta) are both handled. A paid,
+ * cancelled, refunded, foreign-method or total-changed order
+ * matches zero rows and is never forced back to on-hold. Callers
+ * must not overwrite status afterwards with a stale order object;
+ * meta is written with save_meta_data() only. An empty meta
+ * argument means that meta is not required to match.
+ */
+function chilly_sweeproute_cas_order_on_hold(
+	int $order_id,
+	string $total,
+	string $meta_invoice_id,
+	string $meta_expected_units,
+	string $meta_chain_id
+): bool {
+	global $wpdb;
+	$prefix = $wpdb->prefix;
+	if ( chilly_sweeproute_hpos_enabled() ) {
+		$from   = "{$prefix}wc_orders o"
+			. " LEFT JOIN {$prefix}wc_order_operational_data od ON od.order_id = o.id"
+			. " LEFT JOIN {$prefix}wc_orders_meta mi ON mi.order_id = o.id AND mi.meta_key = '_chilly_sweeproute_invoice_id'"
+			. " LEFT JOIN {$prefix}wc_orders_meta me ON me.order_id = o.id AND me.meta_key = '_chilly_sweeproute_expected_units'"
+			. " LEFT JOIN {$prefix}wc_orders_meta mc ON mc.order_id = o.id AND mc.meta_key = '_chilly_sweeproute_chain_id'";
+		$where  = "o.id = %d AND o.type = 'shop_order'"
+			. " AND o.status IN ('wc-pending', 'wc-on-hold', 'wc-failed')"
+			. " AND o.payment_method = 'chilly_sweeproute' AND o.currency = 'USD'"
+			. ' AND CAST(o.total_amount AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8))'
+			. " AND (od.date_paid_gmt IS NULL OR od.date_paid_gmt = '0000-00-00 00:00:00')"
+			. " AND (%s = '' OR mi.meta_value = %s)"
+			. " AND (%s = '' OR me.meta_value = %s)"
+			. " AND (%s = '' OR mc.meta_value = %s)";
+		$params = array(
+			$order_id,
+			$total,
+			$meta_invoice_id,
+			$meta_invoice_id,
+			$meta_expected_units,
+			$meta_expected_units,
+			$meta_chain_id,
+			$meta_chain_id,
+		);
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb->prefix, all values prepared.
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
+		if ( false !== $updated && $updated >= 1 ) {
+			return true;
+		}
+		// Already on-hold in the same second: UPDATE changed nothing.
+		// Succeed only if the row still matches every condition in
+		// the database at this moment.
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb->prefix, all values prepared.
+		$found = $wpdb->get_var( $wpdb->prepare( "SELECT o.id FROM {$from} WHERE {$where} AND o.status = 'wc-on-hold' LIMIT 1", ...$params ) );
+		return null !== $found;
+	}
+	$from   = "{$wpdb->posts} p"
+		. " JOIN {$wpdb->postmeta} mm ON mm.post_id = p.ID AND mm.meta_key = '_payment_method' AND mm.meta_value = 'chilly_sweeproute'"
+		. " JOIN {$wpdb->postmeta} mcur ON mcur.post_id = p.ID AND mcur.meta_key = '_order_currency' AND mcur.meta_value = 'USD'"
+		. " JOIN {$wpdb->postmeta} mt ON mt.post_id = p.ID AND mt.meta_key = '_order_total' AND CAST(mt.meta_value AS DECIMAL(26,8)) = CAST(%s AS DECIMAL(26,8))"
+		. " LEFT JOIN {$wpdb->postmeta} mp ON mp.post_id = p.ID AND mp.meta_key = '_date_paid'"
+		. " LEFT JOIN {$wpdb->postmeta} mi ON mi.post_id = p.ID AND mi.meta_key = '_chilly_sweeproute_invoice_id'"
+		. " LEFT JOIN {$wpdb->postmeta} me ON me.post_id = p.ID AND me.meta_key = '_chilly_sweeproute_expected_units'"
+		. " LEFT JOIN {$wpdb->postmeta} mc ON mc.post_id = p.ID AND mc.meta_key = '_chilly_sweeproute_chain_id'";
+	$where  = "p.ID = %d AND p.post_type = 'shop_order'"
+		. " AND p.post_status IN ('wc-pending', 'wc-on-hold', 'wc-failed')"
+		. " AND (mp.meta_value IS NULL OR mp.meta_value = '' OR mp.meta_value = '0')"
+		. " AND (%s = '' OR mi.meta_value = %s)"
+		. " AND (%s = '' OR me.meta_value = %s)"
+		. " AND (%s = '' OR mc.meta_value = %s)";
+	$params = array(
+		$total,
+		$order_id,
+		$meta_invoice_id,
+		$meta_invoice_id,
+		$meta_expected_units,
+		$meta_expected_units,
+		$meta_chain_id,
+		$meta_chain_id,
+	);
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb, all values prepared.
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = UTC_TIMESTAMP(), p.post_modified_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
+	if ( false !== $updated && $updated >= 1 ) {
+		return true;
+	}
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names from $wpdb, all values prepared.
+	$found = $wpdb->get_var( $wpdb->prepare( "SELECT p.ID FROM {$from} WHERE {$where} AND p.post_status = 'wc-on-hold' LIMIT 1", ...$params ) );
+	return null !== $found;
 }
 
 /** @return array<int,string> Exact endpoint host allowlist. */
@@ -42,6 +199,9 @@ function chilly_sweeproute_allowed_hosts(): array {
 add_action(
 	'before_woocommerce_init',
 	static function (): void {
+		if ( ! chilly_sweeproute_on_test2() ) {
+			return; // Test2 only: declare/register nothing elsewhere.
+		}
 		if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
 			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
 			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
