@@ -26,38 +26,57 @@ declare(strict_types=1);
 
 define( 'ABSPATH', __DIR__ . '/' );
 
-/** WordPress stubs: only what the plugin main file calls at load. */
-function add_action( string $hook, mixed $callback ): void {
-	unset( $hook, $callback );
-}
-function add_filter( string $hook, mixed $callback ): void {
-	unset( $hook, $callback );
-}
-function home_url(): string {
-	return 'https://test2.blackbyte.net';
-}
-function wp_parse_url( string $url, int $component = -1 ): mixed {
-	return parse_url( $url, $component );
-}
-function clean_post_cache( int $post_id ): void {
-	unset( $post_id );
-}
-function wp_cache_delete( mixed $key, string $group = '' ): bool {
-	unset( $key, $group );
+/**
+ * WordPress stubs: only what the plugin main file calls at load.
+ * Signatures match WordPress and each stub records a call, so
+ * PHPStan analysis of the rest of wp-content is not polluted by
+ * narrower or side-effect-free redefinitions.
+ */
+function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): true {
+	unset( $hook_name, $callback, $priority, $accepted_args );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return true;
 }
-function wc_get_order( int $order_id ): bool {
+function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): true {
+	unset( $hook_name, $callback, $priority, $accepted_args );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+	return true;
+}
+function home_url( string $path = '', ?string $scheme = null ): string {
+	unset( $scheme );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+	return 'https://test2.blackbyte.net' . $path;
+}
+function wp_parse_url( string $url, int $component = -1 ): mixed {
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+	return parse_url( $url, $component );
+}
+function clean_post_cache( int $post ): void {
+	unset( $post );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+}
+function wp_cache_delete( int|string $key, string $group = '', bool $force = false ): bool {
+	unset( $key, $group, $force );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+	return true;
+}
+function wc_get_order( int $order_id ): WC_Order|false {
 	unset( $order_id );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return false;
 }
 function get_current_blog_id(): int {
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return 1;
 }
-function wp_salt(): string {
+function wp_salt( string $scheme = 'auth' ): string {
+	unset( $scheme );
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
 	return 'cas-fixture-salt';
 }
-function maybe_serialize( mixed $value ): mixed {
-	return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value;
+function maybe_serialize( mixed $data ): mixed {
+	$GLOBALS['cas_fixture_calls'] = ( $GLOBALS['cas_fixture_calls'] ?? 0 ) + 1;
+	return is_array( $data ) || is_object( $data ) ? serialize( $data ) : $data;
 }
 
 /**
