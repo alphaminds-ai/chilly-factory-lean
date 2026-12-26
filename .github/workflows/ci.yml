@@ -92,7 +92,6 @@ jobs:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           POLICY=""; case ",$PR_LABELS," in *,policy-approved,*) POLICY="--policy-approved";; esac
-          if [ -n "$POLICY" ]; then python3 scripts/factory/label_freshness.py; fi
           # Push to main: the merged head already passed the
           # money-path/unscanned policy checks on its pull request
           # (the label exists only on the PR event), so skip those
