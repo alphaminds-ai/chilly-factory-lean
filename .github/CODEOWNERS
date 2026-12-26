@@ -1,10 +1,24 @@
 # Governance ownership for the files that control checks, policy and dependencies.
 # This is an ownership signal. With one collaborator, it cannot by itself
 # provide an independent self-review gate.
-/.github/workflows/ @sohail-adnan
+/.github/ @sohail-adnan
 /.github/CODEOWNERS @sohail-adnan
+/CODEOWNERS @sohail-adnan
+/docs/CODEOWNERS @sohail-adnan
 /scripts/factory/ @sohail-adnan
 /policy/ @sohail-adnan
 /scripts/local_ci.sh @sohail-adnan
+/scripts/preview_screenshots.mjs @sohail-adnan
+/scripts/staging_smoke.mjs @sohail-adnan
+/qa-uiux/run.mjs @sohail-adnan
+/tests/run.py @sohail-adnan
+/.gitleaks.toml @sohail-adnan
+/phpstan.neon.dist @sohail-adnan
+/phpunit.xml.dist @sohail-adnan
+/requirements.txt @sohail-adnan
 /composer.json @sohail-adnan
+/composer.lock @sohail-adnan
 /package.json @sohail-adnan
+/package-lock.json @sohail-adnan
+/AGENTS.md @sohail-adnan
+/stubs/woocommerce.php @sohail-adnan
