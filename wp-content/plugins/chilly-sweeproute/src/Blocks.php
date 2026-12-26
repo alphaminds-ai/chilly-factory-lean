@@ -1,0 +1,51 @@
+<?php
+/**
+ * Story 160 WooCommerce Blocks checkout integration.
+ *
+ * @package ChillySweepRoute
+ */
+
+declare(strict_types=1);
+
+namespace ChillySweepRoute;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/** Blocks payment method: same server gateway, no browser amount. */
+class Blocks extends \Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType {
+
+	/** @var string */
+	protected $name = 'chilly_sweeproute';
+
+	public function initialize(): void {
+		$this->settings = get_option( 'woocommerce_chilly_sweeproute_settings', array() );
+	}
+
+	/** @return bool */
+	public function is_active(): bool {
+		return 'yes' === ( $this->settings['enabled'] ?? 'no' ) && 'USD' === get_woocommerce_currency();
+	}
+
+	/** @return array<int,string> */
+	public function get_payment_method_script_handles(): array {
+		wp_register_script(
+			'chilly-sweeproute-blocks',
+			plugins_url( '../assets/js/blocks.js', __FILE__ ),
+			array( 'wc-blocks-registry', 'wp-element', 'wp-html-entities' ),
+			'0.2.0',
+			true
+		);
+		return array( 'chilly-sweeproute-blocks' );
+	}
+
+	/** @return array<string,mixed> */
+	public function get_payment_method_data(): array {
+		return array(
+			'title'       => (string) ( $this->settings['title'] ?? 'USDC (Base Sepolia testnet)' ),
+			'description' => (string) ( $this->settings['description'] ?? 'Pay the exact USDC amount to the deposit address shown after checkout. Testnet only.' ),
+			'supports'    => array( 'products' ),
+		);
+	}
+}

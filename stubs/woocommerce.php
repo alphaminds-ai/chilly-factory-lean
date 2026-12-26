@@ -1,6 +1,6 @@
 <?php
 /** PHPStan stubs for WooCommerce API used by catalogue sync. */
-class WooCommerce {}
+class WooCommerce { public ?WC_Cart $cart = null; }
 class WC_Product {
 	public function get_meta( string $key ): mixed { return ''; }
 	public function get_id(): int { return 0; }
@@ -38,6 +38,34 @@ class WC_Order {
 	public function payment_complete( string $transaction_id = '' ): bool { return false; }
 	public function is_paid(): bool { return false; }
 	public function get_total(): string { return '0.00'; }
+	public function get_currency(): string { return 'USD'; }
+	public function update_status( string $status, string $note = '' ): bool { return true; }
+	public function get_checkout_payment_url( bool $on_checkout = false ): string { return ''; }
 	public function save(): int { return 0; }
 }
 function wc_get_order( int $id ): WC_Order|false { return false; }
+
+/** Story 160: SweepRoute gateway API surface. */
+class WC_Payment_Gateway {
+	public string $id = '';
+	public string $method_title = '';
+	public string $method_description = '';
+	public bool $has_fields = false;
+	/** @var array<int,string> */
+	public array $supports = array();
+	/** @var array<string,mixed> */
+	public array $form_fields = array();
+	public string $enabled = 'no';
+	public string $title = '';
+	public string $description = '';
+	public function init_settings(): void {}
+	public function process_admin_options(): bool { return true; }
+	public function get_option( string $key, mixed $default = null ): mixed { return $default; }
+	public function get_return_url( ?WC_Order $order = null ): string { return ''; }
+}
+class WC_Cart { public function empty_cart(): void {} }
+class WC_Session {}
+function WC(): WooCommerce { return new WooCommerce(); }
+/** @param array<string,mixed> $args @return array<int,WC_Order> */
+function wc_get_orders( array $args ): array { return array(); }
+function wc_add_notice( string $message, string $type = 'success' ): void {}
