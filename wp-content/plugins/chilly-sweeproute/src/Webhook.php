@@ -75,15 +75,21 @@ final class Webhook {
 		// takeover compare-and-swap below can always match and
 		// replace it instead of sticking forever.
 		$held_raw = self::claim_raw( $claim );
-		// A paid order with a claim is a true duplicate: stop retries.
-		if ( null !== $held_raw && ( $order->is_paid() || null !== $order->get_date_paid() ) ) {
-			return new \WP_REST_Response(
-				array(
-					'status' => 'duplicate',
-					'error'  => 'duplicate_event',
-				),
-				200
-			);
+		// Duplicate semantics, regardless of any claim: only an
+		// order paid with this invoice as its transaction id is a
+		// duplicate (200, stop retries). Paid by another route is
+		// manual review (400), never duplicate: answering duplicate
+		// would hide a second payment for the same order. This
+		// runs before the expiry guard, so a retry arriving after
+		// the payment window still reads duplicate for an order
+		// this invoice actually paid.
+		$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+		if ( 'paid_invoice' === $paid_state ) {
+			return self::duplicate_response();
+		}
+		if ( 'paid_other' === $paid_state ) {
+			self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+			return self::reject( 'paid_other_route_manual_review', 400 );
 		}
 		// Bind to the order's current state BEFORE claiming: our
 		// method, USD, payable status, unpaid (no date_paid), chain
@@ -146,16 +152,15 @@ final class Webhook {
 				: 'unknown_invoice';
 			$guard    = 'ok' === $verdict ? self::order_guard( $order, $expected ) : $verdict;
 			if ( 'ok' !== $guard ) {
-				if ( $order->is_paid() || null !== $order->get_date_paid() ) {
-					return new \WP_REST_Response(
-						array(
-							'status' => 'duplicate',
-							'error'  => 'duplicate_event',
-						),
-						200
-					);
+				$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+				if ( 'paid_invoice' === $paid_state ) {
+					return self::duplicate_response(); // Claim kept.
 				}
 				self::release_claim( $claim, $claim_value );
+				if ( 'paid_other' === $paid_state ) {
+					self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+					return self::reject( 'paid_other_route_manual_review', 400 );
+				}
 				self::note_rejection_once( $order, $guard );
 				return self::reject( $guard, 400 );
 			}
@@ -173,25 +178,27 @@ final class Webhook {
 			// method, USD, exact total and the exact invoice meta.
 			// A paid/cancelled/total-changed order matches zero rows
 			// and is never completed from a stale object.
+			// Bind every written meta key by its read-back value:
+			// exactly one row each for invoice, deposit, expected,
+			// recipient, chain, fee terms, split, creation and
+			// expiry. Any duplicate row fails the gate here,
+			// before completion, instead of hiding behind the
+			// one matching row get_meta returned.
 			$cas = chilly_sweeproute_cas_order_on_hold(
 				$order->get_id(),
 				$order->get_total(),
-				$data['invoiceId'],
-				$expected,
-				(string) SweepRouteCore::CHAIN_ID
+				chilly_sweeproute_order_bound_meta( $order )
 			);
 			if ( ! $cas ) {
-				$reloaded = chilly_sweeproute_fresh_order( $order->get_id() );
-				if ( null !== $reloaded && ( $reloaded->is_paid() || null !== $reloaded->get_date_paid() ) ) {
-					return new \WP_REST_Response(
-						array(
-							'status' => 'duplicate',
-							'error'  => 'duplicate_event',
-						),
-						200
-					);
+				$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+				if ( 'paid_invoice' === $paid_state ) {
+					return self::duplicate_response(); // Claim kept.
 				}
 				self::release_claim( $claim, $claim_value );
+				if ( 'paid_other' === $paid_state ) {
+					self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+					return self::reject( 'paid_other_route_manual_review', 400 );
+				}
 				self::note_rejection_once( $order, 'order_not_payable' );
 				return self::reject( 'order_not_payable', 400 );
 			}
@@ -203,16 +210,15 @@ final class Webhook {
 				|| SweepRouteCore::GATEWAY_ID !== $bound->get_payment_method()
 				|| ! hash_equals( (string) $bound->get_meta( '_chilly_sweeproute_invoice_id' ), $data['invoiceId'] )
 			) {
-				if ( null !== $bound && ( $bound->is_paid() || null !== $bound->get_date_paid() ) ) {
-					return new \WP_REST_Response(
-						array(
-							'status' => 'duplicate',
-							'error'  => 'duplicate_event',
-						),
-						200
-					);
+				$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+				if ( 'paid_invoice' === $paid_state ) {
+					return self::duplicate_response(); // Claim kept.
 				}
 				self::release_claim( $claim, $claim_value );
+				if ( 'paid_other' === $paid_state ) {
+					self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+					return self::reject( 'paid_other_route_manual_review', 400 );
+				}
 				self::note_rejection_once( $order, 'completion_failed' );
 				return self::reject( 'completion_failed', 500 );
 			}
@@ -223,26 +229,35 @@ final class Webhook {
 			if ( null === $raw_now || ! SweepRouteCore::claim_is_owned( $raw_now, $claim_value ) ) {
 				return self::reject( 'duplicate_in_progress', 503 );
 			}
-			$completed = false;
 			try {
 				$completed = $order->payment_complete( $data['invoiceId'] );
 			} catch ( \Throwable ) {
-				// Completion may still have landed before the throw:
-				// a database-fresh paid order is a duplicate (200,
-				// claim kept), never a 500 the sender retries into a
-				// second completion attempt. Still unpaid: release
-				// the claim so a sender retry can reprocess.
-				if ( self::paid_now( $order->get_id() ) ) {
+				$completed = false; // Verified from the database below.
+			}
+			// Completion is proven from a database-fresh order,
+			// never from the return value alone. A throw or false
+			// after the completion landed reads duplicate (200,
+			// claim kept), never a 500 inviting a second
+			// completion. A reported success is verified paid
+			// with this invoice as transaction id before ok, claim
+			// kept; still unpaid releases only our exact claim so
+			// a sender retry can reprocess. Paid by another route
+			// is manual review, never ok and never duplicate.
+			$paid_state = self::paid_state( $order->get_id(), $data['invoiceId'] );
+			if ( 'paid_other' === $paid_state ) {
+				self::release_claim( $claim, $claim_value );
+				self::note_rejection_once( $order, 'paid_other_route_manual_review' );
+				return self::reject( 'paid_other_route_manual_review', 400 );
+			}
+			if ( ! $completed ) {
+				if ( self::paid_now( $order->get_id() ) && 'paid_invoice' === $paid_state ) {
 					return self::duplicate_response();
 				}
 				self::release_claim( $claim, $claim_value );
 				self::note_rejection_once( $order, 'completion_failed' );
 				return self::reject( 'completion_failed', 500 );
 			}
-			if ( ! $completed ) {
-				if ( self::paid_now( $order->get_id() ) ) {
-					return self::duplicate_response();
-				}
+			if ( ! self::paid_now( $order->get_id() ) || 'paid_invoice' !== $paid_state ) {
 				self::release_claim( $claim, $claim_value );
 				self::note_rejection_once( $order, 'completion_failed' );
 				return self::reject( 'completion_failed', 500 );
@@ -251,26 +266,42 @@ final class Webhook {
 			// must not turn a paid, exactly-once completion into a
 			// 500. The claim stays held, this delivery returns ok,
 			// and any sender retry reads as duplicate above.
-			try {
-				$order->add_order_note(
-					sprintf(
-						'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
-						$data['invoiceId'],
-						$expected,
-						(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
-						(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
-						(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
-						(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
-					)
-				);
-			} catch ( \Throwable $note_error ) {
-				// Note only: completion and claim already stand.
-				unset( $note_error );
-			}
+			chilly_sweeproute_add_order_note_quietly(
+				$order,
+				sprintf(
+					'SweepRoute payment.confirmed verified once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532, fee terms %s). Provisioning stays dry-run.',
+					$data['invoiceId'],
+					$expected,
+					(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
+					(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
+					(string) $order->get_meta( '_chilly_sweeproute_split_platform_units' ),
+					(string) wp_json_encode( $order->get_meta( '_chilly_sweeproute_fee_terms' ) )
+				)
+			);
 			return new \WP_REST_Response( array( 'status' => 'ok' ), 200 );
 		} finally {
 			chilly_sweeproute_unlock_order( $order->get_id() );
 		}
+	}
+
+	/**
+	 * Database-fresh paid state for one invoice: 'paid_invoice'
+	 * only when paid with this invoice as transaction id,
+	 * 'paid_other' when paid any other way, else 'unpaid'.
+	 * Duplicate answers require 'paid_invoice', regardless of
+	 * whether a claim row exists.
+	 */
+	private static function paid_state( int $order_id, string $invoice_id ): string {
+		if ( ! self::paid_now( $order_id ) ) {
+			return 'unpaid';
+		}
+		$fresh = chilly_sweeproute_fresh_order( $order_id );
+		if ( null === $fresh ) {
+			return 'unpaid';
+		}
+		return hash_equals( $invoice_id, $fresh->get_transaction_id() )
+			? 'paid_invoice'
+			: 'paid_other';
 	}
 
 	/** True when a database-fresh load shows the order paid. */
@@ -299,6 +330,24 @@ final class Webhook {
 		if ( 'ok' !== $expiry ) {
 			return $expiry; // Late/missing-time: manual review, no resurrection.
 		}
+		// Every written key must be present in the read-back, and
+		// expiry must be exactly creation plus the window: the CAS
+		// below binds these read-backs exactly-one, so an empty or
+		// inconsistent value must fail here as manual review, not
+		// bind an empty row at completion time.
+		$bound_meta = chilly_sweeproute_order_bound_meta( $order );
+		foreach ( $bound_meta as $bound_value ) {
+			if ( '' === $bound_value ) {
+				return 'bound_meta_missing';
+			}
+		}
+		$created_meta = $bound_meta['_chilly_sweeproute_invoice_created_at'];
+		if ( ! hash_equals(
+			(string) ( (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ),
+			$bound_meta['_chilly_sweeproute_invoice_expires_at']
+		) ) {
+			return 'bound_meta_missing';
+		}
 		if ( ! SweepRouteCore::split_sum_matches(
 			(string) $order->get_meta( '_chilly_sweeproute_split_merchant_units' ),
 			(string) $order->get_meta( '_chilly_sweeproute_split_operator_units' ),
@@ -319,80 +368,31 @@ final class Webhook {
 		);
 	}
 
-	/** Raw claim option value from the database, null when absent. */
-	private static function claim_raw( string $claim ): ?string {
-		global $wpdb;
-		$value = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
-				$claim
-			)
-		);
-		return is_string( $value ) ? $value : null;
+	/** Raw claim option value from the database, null when absent.
+	 * Shared with the gateway reconciliation path so both use
+	 * exactly the same claim semantics. */
+	public static function claim_raw( string $claim ): ?string {
+		return chilly_sweeproute_claim_raw( $claim );
 	}
 
 	/** True only while the database claim row is exactly ours. */
-	private static function claim_owned_now( string $claim, string $claim_value ): bool {
-		$raw = self::claim_raw( $claim );
-		return null !== $raw && SweepRouteCore::claim_is_owned( $raw, $claim_value );
+	public static function claim_owned_now( string $claim, string $claim_value ): bool {
+		return chilly_sweeproute_claim_owned_now( $claim, $claim_value );
 	}
 
 	/** Atomically insert the claim row; false when it already exists. */
-	private static function acquire_claim( string $claim, string $claim_value ): bool {
-		global $wpdb;
-		$inserted = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-				$claim,
-				$claim_value
-			)
-		);
-		self::bust_option_cache( $claim );
-		return 1 === (int) $inserted;
+	public static function acquire_claim( string $claim, string $claim_value ): bool {
+		return chilly_sweeproute_acquire_claim( $claim, $claim_value );
 	}
 
-	/**
-	 * Compare-and-swap a stale claim to this attempt. The UPDATE only
-	 * matches the exact raw old value, so exactly one takeover wins
-	 * and a corrupted non-string claim can always be replaced.
-	 */
-	private static function takeover_claim( string $claim, string $old_value, string $new_value ): bool {
-		global $wpdb;
-		$updated = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
-				$new_value,
-				$claim,
-				$old_value
-			)
-		);
-		if ( 1 !== (int) $updated ) {
-			return false;
-		}
-		self::bust_option_cache( $claim );
-		return true;
+	/** Compare-and-swap a stale claim to this attempt, exact old value. */
+	public static function takeover_claim( string $claim, string $old_value, string $new_value ): bool {
+		return chilly_sweeproute_takeover_claim( $claim, $old_value, $new_value );
 	}
 
 	/** Release a claim only when it still holds the exact value given. */
-	private static function release_claim( string $claim, string $value ): void {
-		global $wpdb;
-		$deleted = $wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-				$claim,
-				$value
-			)
-		);
-		if ( 1 === (int) $deleted ) {
-			self::bust_option_cache( $claim );
-		}
-	}
-
-	/** Drop option caches after direct claim-row writes. */
-	private static function bust_option_cache( string $claim ): void {
-		wp_cache_delete( $claim, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+	public static function release_claim( string $claim, string $value ): void {
+		chilly_sweeproute_release_claim( $claim, $value );
 	}
 
 	/**
@@ -401,30 +401,47 @@ final class Webhook {
 	 * and the invoice is already bound to this order.
 	 */
 	private static function note_rejection_once( \WC_Order $order, string $reason ): void {
-		global $wpdb;
-		$key      = 'chilly_sr_rej_' . hash( 'sha256', $order->get_id() . '|' . $reason );
-		$inserted = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-				$key,
-				(string) $order->get_id()
-			)
-		);
-		if ( 1 === (int) $inserted ) {
-			self::bust_option_cache( $key );
-			$order->add_order_note( 'SweepRoute webhook rejected (manual review, order not completed): ' . $reason );
+		// Audit only, end to end: the marker row is inserted before
+		// the note, so a note failure after that insert must never
+		// replace the rejection response with a 500. The marker
+		// also means a sender retry will not re-attempt the note;
+		// the rejection itself is still returned every time.
+		try {
+			global $wpdb;
+			$key      = 'chilly_sr_rej_' . hash( 'sha256', $order->get_id() . '|' . $reason );
+			$inserted = $wpdb->query(
+				$wpdb->prepare(
+					"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+					$key,
+					(string) $order->get_id()
+				)
+			);
+			if ( 1 === (int) $inserted ) {
+				chilly_sweeproute_bust_option_cache( $key );
+				chilly_sweeproute_add_order_note_quietly(
+					$order,
+					'SweepRoute webhook rejected (manual review, order not completed): ' . $reason
+				);
+			}
+		} catch ( \Throwable $note_error ) {
+			unset( $note_error ); // Note only: rejection still returns.
 		}
 	}
 
 	private static function find_order( string $invoice_id ): ?\WC_Order {
+		// Fetch two: the same invoice meta on two orders is a
+		// duplicate binding and must fail closed as unknown, never
+		// complete whichever order a limit-1 query happened to
+		// return first. Duplicate rows on one order are caught by
+		// the exactly-one CAS before completion.
 		$orders = wc_get_orders(
 			array(
-				'limit'      => 1,
+				'limit'      => 2,
 				'meta_key'   => '_chilly_sweeproute_invoice_id',
 				'meta_value' => $invoice_id,
 			)
 		);
-		if ( ! isset( $orders[0] ) || ! $orders[0] instanceof \WC_Order ) {
+		if ( 1 !== count( $orders ) || ! isset( $orders[0] ) || ! $orders[0] instanceof \WC_Order ) {
 			return null;
 		}
 		$stored = (string) $orders[0]->get_meta( '_chilly_sweeproute_invoice_id' );

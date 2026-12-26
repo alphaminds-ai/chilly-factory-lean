@@ -187,7 +187,15 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( null === $payload ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
 		}
-		$response = wp_safe_remote_post(
+		// Attempt time recorded before the remote invoice call: the
+		// expiry window starts here, no later than invoice creation,
+		// and a retry never extends a stored window.
+		$attempt_at = time();
+		// Attempt time is taken before the remote call, so the
+		// stored creation time (first bind) is never later than
+		// invoice creation and the expiry window never extends.
+		$attempt_time = (string) time();
+		$response   = wp_safe_remote_post(
 			$endpoint,
 			array(
 				'timeout'     => 15,
@@ -278,12 +286,66 @@ class Gateway extends \WC_Payment_Gateway {
 			) {
 				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
 			}
+			// Fee terms and split are settled before the CAS, so
+			// every meta key written below can be bound by it.
+			$fee_terms = SweepRouteCore::fee_terms( $body );
+			$split     = SweepRouteCore::split_quote( $body, $amount_units );
+			if ( null === $fee_terms || null === $split ) {
+				return $this->fail( __( 'SweepRoute fee terms did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
+			}
+			$payment_verdict = SweepRouteCore::invoice_payment_verdict(
+				(string) ( $body['status'] ?? '' ),
+				(string) ( $body['receivedAmount'] ?? '' ),
+				$amount_units
+			);
+			if ( 'manual_review' === $payment_verdict ) {
+				chilly_sweeproute_add_order_note_quietly( $fresh, 'SweepRoute invoice state inconsistent with received amount; manual review required, do not pay again.' );
+				return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+			}
+			// Bind every written meta key in the CAS. First bind
+			// (no stored invoice): zero rows for every key, so a
+			// pre-existing duplicate invoice/expected/chain/
+			// deposit/recipient/created/split row can never be
+			// bound over and then fail the webhook CAS after the
+			// customer paid. Retry or concurrent identical bind:
+			// exactly one row per key, holding the read-back
+			// value, and each read-back must equal this invoice.
+			$fresh_meta = chilly_sweeproute_order_bound_meta( $fresh );
+			if ( '' === $fresh_meta['_chilly_sweeproute_invoice_id'] ) {
+				// An invoice already holding funds with no stored
+				// creation time was created in an earlier unbound
+				// attempt at an unknown time: never start a fresh
+				// window now, and store no creation time.
+				if ( 'manual_no_creation_time' === SweepRouteCore::creation_time_verdict(
+					'',
+					(string) ( $body['receivedAmount'] ?? '' )
+				) ) {
+					chilly_sweeproute_add_order_note_quietly( $fresh, 'SweepRoute invoice already holds funds with no stored creation time; manual review required, do not pay again.' );
+					return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+				}
+				$cas_bound = array_fill_keys( chilly_sweeproute_bound_meta_keys(), null );
+			} else {
+				$created_stored = $fresh_meta['_chilly_sweeproute_invoice_created_at'];
+				if ( ! hash_equals( (string) $body['id'], $fresh_meta['_chilly_sweeproute_invoice_id'] )
+					|| 0 !== strcasecmp( $deposit, $fresh_meta['_chilly_sweeproute_deposit_address'] )
+					|| ! hash_equals( $amount_units, $fresh_meta['_chilly_sweeproute_expected_units'] )
+					|| 0 !== strcasecmp( $recipient, $fresh_meta['_chilly_sweeproute_recipient'] )
+					|| ! hash_equals( (string) SweepRouteCore::CHAIN_ID, $fresh_meta['_chilly_sweeproute_chain_id'] )
+					|| ! hash_equals( (string) maybe_serialize( $fee_terms ), $fresh_meta['_chilly_sweeproute_fee_terms'] )
+					|| ! hash_equals( $split['merchant'], $fresh_meta['_chilly_sweeproute_split_merchant_units'] )
+					|| ! hash_equals( $split['operator'], $fresh_meta['_chilly_sweeproute_split_operator_units'] )
+					|| ! hash_equals( $split['platform'], $fresh_meta['_chilly_sweeproute_split_platform_units'] )
+					|| 1 !== preg_match( '/^[1-9]\d*$/', $created_stored )
+					|| ! hash_equals( (string) ( (int) $created_stored + SweepRouteCore::EXPIRY_SECONDS ), $fresh_meta['_chilly_sweeproute_invoice_expires_at'] )
+				) {
+					return $this->fail( __( 'This order is already bound to a different SweepRoute invoice. No payment was taken.', 'chilly-sweeproute' ) );
+				}
+				$cas_bound = $fresh_meta;
+			}
 			$cas = chilly_sweeproute_cas_order_on_hold(
 				$fresh->get_id(),
 				$fresh->get_total(),
-				$pre_invoice,
-				$pre_expected,
-				'' !== $pre_invoice ? (string) SweepRouteCore::CHAIN_ID : ''
+				$cas_bound
 			);
 			if ( ! $cas ) {
 				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
@@ -300,43 +362,75 @@ class Gateway extends \WC_Payment_Gateway {
 			) {
 				return $this->fail( __( 'This order changed while the invoice was created, so nothing was changed. Check the order status before paying.', 'chilly-sweeproute' ) );
 			}
+			// Creation time is set once, on first binding; a retry
+			// returning the same invoice never extends the window.
+			$created_meta = '' === $fresh_meta['_chilly_sweeproute_invoice_id']
+				? $attempt_time
+				: $fresh_meta['_chilly_sweeproute_invoice_created_at'];
+			$expires_meta = (string) ( (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS );
 			$bound->update_meta_data( '_chilly_sweeproute_invoice_id', (string) $body['id'] );
 			$bound->update_meta_data( '_chilly_sweeproute_deposit_address', $deposit );
 			$bound->update_meta_data( '_chilly_sweeproute_expected_units', $amount_units );
 			$bound->update_meta_data( '_chilly_sweeproute_recipient', $recipient );
 			$bound->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
-			$fee_terms = SweepRouteCore::fee_terms( $body );
-			if ( null !== $fee_terms ) {
-				$bound->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
-			}
-			$split = SweepRouteCore::split_quote( $body, $amount_units );
-			if ( null === $split ) {
-				return $this->fail( __( 'SweepRoute fee terms did not match this order. No payment was taken.', 'chilly-sweeproute' ) );
-			}
+			$bound->update_meta_data( '_chilly_sweeproute_fee_terms', $fee_terms );
 			$bound->update_meta_data( '_chilly_sweeproute_split_merchant_units', $split['merchant'] );
 			$bound->update_meta_data( '_chilly_sweeproute_split_operator_units', $split['operator'] );
 			$bound->update_meta_data( '_chilly_sweeproute_split_platform_units', $split['platform'] );
-			// Creation time is set once, on first binding; a retry
-			// returning the same invoice never extends the window.
-			$created_meta = (string) $bound->get_meta( '_chilly_sweeproute_invoice_created_at' );
-			if ( '' === $created_meta ) {
-				$created_meta = (string) time();
-				$bound->update_meta_data( '_chilly_sweeproute_invoice_created_at', $created_meta );
-				$bound->update_meta_data( '_chilly_sweeproute_invoice_expires_at', (string) ( (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ) );
-			}
+			$bound->update_meta_data( '_chilly_sweeproute_invoice_created_at', $created_meta );
+			$bound->update_meta_data( '_chilly_sweeproute_invoice_expires_at', $expires_meta );
 			$bound->save_meta_data();
-			$invoice_status = (string) ( $body['status'] ?? '' );
-			if ( in_array( $invoice_status, array( 'confirmed', 'swept' ), true ) ) {
+			// Post-save proof, still under the lock: exactly one
+			// row per written key holding exactly the written
+			// value. A duplicate inserted around the save fails
+			// here, before any redirect tells the customer to pay
+			// or reconciliation completes the order.
+			$written_meta = array(
+				'_chilly_sweeproute_invoice_id'             => (string) $body['id'],
+				'_chilly_sweeproute_deposit_address'        => $deposit,
+				'_chilly_sweeproute_expected_units'         => $amount_units,
+				'_chilly_sweeproute_recipient'              => $recipient,
+				'_chilly_sweeproute_chain_id'               => (string) SweepRouteCore::CHAIN_ID,
+				'_chilly_sweeproute_fee_terms'              => (string) maybe_serialize( $fee_terms ),
+				'_chilly_sweeproute_split_merchant_units'   => $split['merchant'],
+				'_chilly_sweeproute_split_operator_units'   => $split['operator'],
+				'_chilly_sweeproute_split_platform_units'   => $split['platform'],
+				'_chilly_sweeproute_invoice_created_at'     => $created_meta,
+				'_chilly_sweeproute_invoice_expires_at'     => $expires_meta,
+			);
+			if ( ! chilly_sweeproute_cas_order_on_hold( $bound->get_id(), $bound->get_total(), $written_meta ) ) {
+				return $this->fail( __( 'This order changed while the invoice was created. Do not pay this invoice; contact support for manual review.', 'chilly-sweeproute' ) );
+			}
+			if ( 'paid_exact' === $payment_verdict ) {
 				// Reconciliation: the authenticated invoice response
 				// already proves exact receipt (validated above),
 				// e.g. the webhook was missed. Complete through the
 				// same exactly-once claim the webhook uses.
 				return $this->reconcile_paid_invoice( $bound, (string) $body['id'], $amount_units, $split, $created_meta );
 			}
+			if ( 'awaiting' !== $payment_verdict ) {
+				// Confirming (partial, exact or over): funds are
+				// already received, so never re-show the full
+				// amount or tell the customer to pay again.
+				chilly_sweeproute_add_order_note_quietly(
+					$bound,
+					sprintf(
+						'SweepRoute invoice confirming (%s, received %s of %s smallest units); customer told not to pay again.',
+						$payment_verdict,
+						(string) ( $body['receivedAmount'] ?? '' ),
+						$amount_units
+					)
+				);
+				return $this->fail( __( 'Payment received and confirming. Do not pay again; the order completes once SweepRoute confirms.', 'chilly-sweeproute' ) );
+			}
 			if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
 				return $this->fail( __( 'The payment window for this order has expired. Do not pay this invoice; place a new order or contact support for manual review.', 'chilly-sweeproute' ) );
 			}
-			$bound->add_order_note(
+			// Audit note only, after save and post-save proof: its
+			// failure must not strand a bound order behind a 500
+			// instead of the redirect to payment instructions.
+			chilly_sweeproute_add_order_note_quietly(
+				$bound,
 				sprintf(
 					'Awaiting SweepRoute test USDC payment (invoice %s, %s smallest units, expected split merchant %s / operator %s / platform %s, expires %s UTC).',
 					(string) $body['id'],
@@ -370,35 +464,108 @@ class Gateway extends \WC_Payment_Gateway {
 	 * @return array<string,string>
 	 */
 	private function reconcile_paid_invoice( \WC_Order $order, string $invoice_id, string $amount_units, array $split, string $created_meta ): array {
-		if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
-			$order->add_order_note( 'SweepRoute invoice reported paid after the payment window; manual review required, order not auto-completed.' );
+		// Duplicate semantics first, regardless of any claim: only
+		// an order paid with this invoice as its transaction id is
+		// a duplicate success. Paid by another route is manual
+		// review, never a success redirect hiding a second payment.
+		$paid_state = $this->reconcile_paid_state( $order->get_id(), $invoice_id );
+		if ( 'paid_invoice' === $paid_state ) {
+			return $this->reconcile_success( $order );
+		}
+		if ( 'paid_other' === $paid_state ) {
+			chilly_sweeproute_add_order_note_quietly( $order, 'SweepRoute invoice reported paid but the order was paid by another route; manual review required, order not auto-completed.' );
 			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
 		}
+		if ( 'ok' !== SweepRouteCore::expiry_verdict( $created_meta, time() ) ) {
+			// Expiry note is audit only: its failure must not turn
+			// this manual-review refusal into a 500.
+			chilly_sweeproute_add_order_note_quietly( $order, 'SweepRoute invoice reported paid after the payment window; manual review required, order not auto-completed.' );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		$fresh = chilly_sweeproute_fresh_order( $order->get_id() );
+		if ( null === $fresh || ! $this->reconcile_guard( $fresh, $invoice_id, $amount_units, $split, $created_meta ) ) {
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		// Exactly-once claim by raw database CAS, the same helpers
+		// the webhook uses: never cache-based add/get/delete_option.
+		// The webhook claim key carries its event id, which this
+		// path cannot know, so the per-order lock held by the
+		// caller plus the paid/transaction-id re-checks below are
+		// what serialise reconciliation against the webhook.
 		$claim       = 'chilly_sr_evt_' . hash( 'sha256', SweepRouteCore::EVENT_CONFIRMED . ':' . $invoice_id );
 		$claim_value = SweepRouteCore::claim_value( $order->get_id(), time(), bin2hex( random_bytes( 16 ) ) );
-		if ( ! add_option( $claim, $claim_value, '', false ) ) {
-			return $order->is_paid() || null !== $order->get_date_paid()
-				? array(
-					'result'   => 'success',
-					'redirect' => $this->get_return_url( $order ),
-				)
-				: $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
-		}
-		try {
-			$completed = $order->payment_complete( $invoice_id );
-		} catch ( \Throwable ) {
-			$completed = false;
-		}
-		if ( ! $completed || ( ! $order->is_paid() && null === $order->get_date_paid() ) ) {
-			if ( (string) get_option( $claim, '' ) === $claim_value ) {
-				delete_option( $claim ); // Release only our claim; retryable.
+		$held_raw    = chilly_sweeproute_claim_raw( $claim );
+		if ( null === $held_raw ) {
+			if ( ! chilly_sweeproute_acquire_claim( $claim, $claim_value ) ) {
+				return 'paid_invoice' === $this->reconcile_paid_state( $order->get_id(), $invoice_id )
+					? $this->reconcile_success( $order )
+					: $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
 			}
-			return $this->fail( __( 'Payment confirmation failed. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
+		} elseif ( SweepRouteCore::claim_is_stale( $held_raw, time() ) ) {
+			if ( ! chilly_sweeproute_takeover_claim( $claim, $held_raw, $claim_value ) ) {
+				return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
+			}
+		} else {
+			return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
 		}
-		// Audit note only: its failure must not fail a completion
-		// that already landed exactly once under the claim.
+		// Ownership re-verified from the raw row, then the full
+		// fresh guard and paid check re-run before completion: a
+		// takeover or another-route payment since claiming must
+		// never be completed over.
+		if ( ! chilly_sweeproute_claim_owned_now( $claim, $claim_value ) ) {
+			return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
+		}
+		$paid_state = $this->reconcile_paid_state( $order->get_id(), $invoice_id );
+		if ( 'paid_invoice' === $paid_state ) {
+			return $this->reconcile_success( $order ); // Claim kept.
+		}
+		if ( 'paid_other' === $paid_state ) {
+			chilly_sweeproute_release_claim( $claim, $claim_value );
+			chilly_sweeproute_add_order_note_quietly( $order, 'SweepRoute invoice reported paid but the order was paid by another route; manual review required, order not auto-completed.' );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		$fresh = chilly_sweeproute_fresh_order( $order->get_id() );
+		if ( null === $fresh
+			|| ! $this->reconcile_guard( $fresh, $invoice_id, $amount_units, $split, $created_meta )
+			|| ! chilly_sweeproute_cas_order_on_hold( $fresh->get_id(), $fresh->get_total(), chilly_sweeproute_order_bound_meta( $fresh ) )
+		) {
+			if ( 'paid_invoice' === $this->reconcile_paid_state( $order->get_id(), $invoice_id ) ) {
+				return $this->reconcile_success( $order ); // Claim kept.
+			}
+			chilly_sweeproute_release_claim( $claim, $claim_value );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		$bound = chilly_sweeproute_fresh_order( $order->get_id() );
+		if ( null === $bound || 'on-hold' !== $bound->get_status()
+			|| $bound->is_paid() || null !== $bound->get_date_paid()
+		) {
+			if ( 'paid_invoice' === $this->reconcile_paid_state( $order->get_id(), $invoice_id ) ) {
+				return $this->reconcile_success( $order ); // Claim kept.
+			}
+			chilly_sweeproute_release_claim( $claim, $claim_value );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		// Ownership re-verified immediately before completion; if
+		// a takeover replaced our claim we must not complete and
+		// must not release the new holder's claim.
+		if ( ! chilly_sweeproute_claim_owned_now( $claim, $claim_value ) ) {
+			return $this->fail( __( 'Payment confirmation is already in progress. Do not pay again.', 'chilly-sweeproute' ) );
+		}
 		try {
-			$order->add_order_note(
+			$completed = $bound->payment_complete( $invoice_id );
+		} catch ( \Throwable ) {
+			$completed = false; // Verified from the database below.
+		}
+		unset( $completed );
+		// Success is proven from a database-fresh order, never the
+		// return value alone: paid with this invoice as the
+		// transaction id keeps the claim; still unpaid releases
+		// only our exact claim so a retry can reprocess; paid by
+		// another route is manual review, not success.
+		$paid_state = $this->reconcile_paid_state( $order->get_id(), $invoice_id );
+		if ( 'paid_invoice' === $paid_state ) {
+			chilly_sweeproute_add_order_note_quietly(
+				$bound,
 				sprintf(
 					'SweepRoute invoice reconciled as paid once (invoice %s, %s USDC smallest units, split merchant %s / operator %s / platform %s, Base Sepolia 84532). Provisioning stays dry-run.',
 					$invoice_id,
@@ -408,10 +575,62 @@ class Gateway extends \WC_Payment_Gateway {
 					$split['platform']
 				)
 			);
-		} catch ( \Throwable $note_error ) {
-			// Note only: completion and claim already stand.
-			unset( $note_error );
+			return $this->reconcile_success( $bound );
 		}
+		chilly_sweeproute_release_claim( $claim, $claim_value );
+		if ( 'paid_other' === $paid_state ) {
+			chilly_sweeproute_add_order_note_quietly( $bound, 'SweepRoute invoice reported paid but the order was paid by another route; manual review required, order not auto-completed.' );
+			return $this->fail( __( 'Payment needs manual review. Do not pay again; contact support.', 'chilly-sweeproute' ) );
+		}
+		return $this->fail( __( 'Payment confirmation failed. Do not pay again; contact support for manual review.', 'chilly-sweeproute' ) );
+	}
+
+	/**
+	 * Database-fresh paid state for one invoice: 'paid_invoice'
+	 * only when paid with this invoice as transaction id,
+	 * 'paid_other' when paid any other way, else 'unpaid'.
+	 */
+	private function reconcile_paid_state( int $order_id, string $invoice_id ): string {
+		$fresh = chilly_sweeproute_fresh_order( $order_id );
+		if ( null === $fresh || ( ! $fresh->is_paid() && null === $fresh->get_date_paid() ) ) {
+			return 'unpaid';
+		}
+		return hash_equals( $invoice_id, $fresh->get_transaction_id() )
+			? 'paid_invoice'
+			: 'paid_other';
+	}
+
+	/**
+	 * Full fresh-state guard for reconciliation.
+	 *
+	 * @param array{merchant:string,operator:string,platform:string} $split Expected split units.
+	 */
+	private function reconcile_guard( \WC_Order $order, string $invoice_id, string $amount_units, array $split, string $created_meta ): bool {
+		$meta  = chilly_sweeproute_order_bound_meta( $order );
+		$units = SweepRouteCore::to_smallest_units( $order->get_total() );
+		return 'on-hold' === $order->get_status()
+			&& ! $order->is_paid()
+			&& null === $order->get_date_paid()
+			&& SweepRouteCore::GATEWAY_ID === $order->get_payment_method()
+			&& 'USD' === $order->get_currency()
+			&& null !== $units
+			&& hash_equals( $amount_units, $units )
+			&& hash_equals( $invoice_id, $meta['_chilly_sweeproute_invoice_id'] )
+			&& '' !== $meta['_chilly_sweeproute_deposit_address']
+			&& hash_equals( $amount_units, $meta['_chilly_sweeproute_expected_units'] )
+			&& '' !== $meta['_chilly_sweeproute_recipient']
+			&& hash_equals( (string) SweepRouteCore::CHAIN_ID, $meta['_chilly_sweeproute_chain_id'] )
+			&& '' !== $meta['_chilly_sweeproute_fee_terms']
+			&& hash_equals( $split['merchant'], $meta['_chilly_sweeproute_split_merchant_units'] )
+			&& hash_equals( $split['operator'], $meta['_chilly_sweeproute_split_operator_units'] )
+			&& hash_equals( $split['platform'], $meta['_chilly_sweeproute_split_platform_units'] )
+			&& hash_equals( $created_meta, $meta['_chilly_sweeproute_invoice_created_at'] )
+			&& hash_equals( (string) ( (int) $created_meta + SweepRouteCore::EXPIRY_SECONDS ), $meta['_chilly_sweeproute_invoice_expires_at'] )
+			&& 'ok' === SweepRouteCore::expiry_verdict( $created_meta, time() );
+	}
+
+	/** @return array<string,string> */
+	private function reconcile_success( \WC_Order $order ): array {
 		$woo = WC();
 		if ( null !== $woo && null !== $woo->cart ) {
 			$woo->cart->empty_cart();

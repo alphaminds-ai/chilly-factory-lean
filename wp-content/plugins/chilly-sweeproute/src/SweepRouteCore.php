@@ -322,6 +322,67 @@ final class SweepRouteCore {
 		return $now <= $created + self::EXPIRY_SECONDS ? 'ok' : 'invoice_expired';
 	}
 
+	/**
+	 * Payment state of an authenticated invoice response, branched
+	 * on receivedAmount against the exact expected units. In the
+	 * cloud contract confirming means received > 0 (partial, exact
+	 * awaiting confirmations, or overpaid): every confirming state
+	 * must stop the customer paying again, never re-show the full
+	 * amount. Inconsistent states (pending with funds received,
+	 * confirming with none, confirmed/swept not exact, malformed
+	 * amounts) fail closed as manual_review.
+	 */
+	public static function invoice_payment_verdict( string $status, string $received_units, string $expected_units ): string {
+		if ( 1 !== preg_match( '/^\d+$/', $received_units )
+			|| 1 !== preg_match( '/^[1-9]\d*$/', $expected_units )
+		) {
+			return 'manual_review';
+		}
+		$received = ltrim( $received_units, '0' );
+		$received = '' === $received ? '0' : $received;
+		$compare  = self::compare_units( $received, $expected_units );
+		if ( 'pending' === $status ) {
+			return '0' === $received ? 'awaiting' : 'manual_review';
+		}
+		if ( 'confirming' === $status ) {
+			if ( '0' === $received ) {
+				return 'manual_review';
+			}
+			if ( $compare < 0 ) {
+				return 'confirming_partial';
+			}
+			return 0 === $compare ? 'confirming_exact' : 'confirming_over';
+		}
+		if ( 'confirmed' === $status || 'swept' === $status ) {
+			return 0 === $compare ? 'paid_exact' : 'manual_review';
+		}
+		return 'manual_review';
+	}
+
+	/**
+	 * Whether the stored invoice creation time may be set from this
+	 * attempt. The attempt time is recorded before the remote
+	 * invoice call, so the expiry window starts no later than
+	 * invoice creation. A stored time is never extended. But an
+	 * invoice that already holds funds (received > 0) with no
+	 * stored creation time was created in an earlier attempt that
+	 * never bound, at an unknown time: setting a fresh window now
+	 * would let it auto-complete arbitrarily late, so it goes to
+	 * manual review and no creation time is stored, on this or
+	 * any later retry.
+	 */
+	public static function creation_time_verdict( string $stored_created, string $received_units ): string {
+		if ( '' !== $stored_created ) {
+			return 'keep_stored';
+		}
+		if ( 1 !== preg_match( '/^\d+$/', $received_units )
+			|| '' !== trim( $received_units, '0' )
+		) {
+			return 'manual_no_creation_time';
+		}
+		return 'set_attempt_time';
+	}
+
 	private static function ceil_bps_fee( string $amount_units, int $bps ): string {
 		if ( 0 === $bps || '0' === $amount_units ) {
 			return '0';

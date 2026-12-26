@@ -101,9 +101,44 @@ closed for manual review and never resurrects the order.
   passed, never automatic. Blocks canMakePayment requires USD
   in both settings and cart totals; the server re-checks.
 
+- Bound-meta and duplicate hardening: the CAS binds every meta
+  key the gateway writes (invoice, deposit, expected, recipient,
+  chain, fee terms, split merchant/operator/platform, creation,
+  expiry). First bind requires zero rows for every key, so a
+  pre-existing duplicate can never be bound over and then fail
+  the webhook CAS after the customer paid; retry and webhook
+  require exactly one row per key holding the read-back value,
+  and the gateway re-proves exactly-one after save, before any
+  redirect or reconciliation. The same invoice meta on two
+  orders fails closed (fetch two, never limit one). Duplicate
+  means paid with this invoice as transaction id, regardless of
+  any claim; paid by another route is manual review, never
+  duplicate or ok. Completion success is verified from a
+  database-fresh paid order before ok (claim kept); still unpaid
+  releases only the exact claim for a retry. Reconciliation uses
+  the same raw database claim compare-and-swap as the webhook
+  (never cache-based option calls), with ownership and the full
+  fresh guard re-verified before completion. Every audit note
+  (awaiting, expiry, rejection marker, reconciliation, success)
+  is isolated so a note failure never replaces the real result.
+  Confirming invoices (partial/exact/over) never re-show the
+  full amount; an invoice already holding funds with no stored
+  creation time goes to manual review with no fresh window.
+  CAS SQL execution proof: tests/run-cas-db-fixtures.php runs
+  the real CAS against a real database in CI (SQLite via PDO,
+  documented dialect shims) for HPOS and legacy duplicates,
+  first-bind zero rows and exactly-one. Exact MySQL execution
+  needs a MariaDB service in the workflow, which the sabotage
+  gate forbids without policy approval, so the fixture accepts
+  a MySQL DSN from the environment and runs the exact SQL with
+  no shim when a coordinator adds that service under approval;
+  until then MySQL dialect execution remains unproven, not a
+  pass.
+
 ## Evidence
 - Unit: tests/test_story160_sweeproute.py (contract mirror +
-  static checks) and plugin tests/run-fixtures.php for php runs.
+  static checks), plugin tests/run-fixtures.php and
+  tests/run-cas-db-fixtures.php executed in CI php runs.
 - CI green on the exact head, independent reviewer and security
   verdicts on the exact head (money/REST = high routing).
   Money stories are never auto-approved: merge, test2 deploy,

@@ -111,6 +111,149 @@ function chilly_sweeproute_hpos_enabled(): bool {
 }
 
 /**
+ * Every meta key this plugin writes when binding an invoice.
+ * The CAS gate requires the caller to bind all of them: a key
+ * left out would let duplicate or foreign rows for that key
+ * survive the first bind and then fail (or worse, hide behind
+ * a matching row) at webhook time, with the customer already
+ * paid. Adding a written key here without binding it in both
+ * callers fails the CAS closed.
+ *
+ * @return array<int,string>
+ */
+function chilly_sweeproute_bound_meta_keys(): array {
+	return array(
+		'_chilly_sweeproute_invoice_id',
+		'_chilly_sweeproute_deposit_address',
+		'_chilly_sweeproute_expected_units',
+		'_chilly_sweeproute_recipient',
+		'_chilly_sweeproute_chain_id',
+		'_chilly_sweeproute_fee_terms',
+		'_chilly_sweeproute_split_merchant_units',
+		'_chilly_sweeproute_split_operator_units',
+		'_chilly_sweeproute_split_platform_units',
+		'_chilly_sweeproute_invoice_created_at',
+		'_chilly_sweeproute_invoice_expires_at',
+	);
+}
+
+/**
+ * Bound meta as stored strings, read back from one order.
+ * Array meta (fee terms) is serialized exactly as WordPress
+ * stores it, so the CAS can bind the database row byte for
+ * byte. Missing meta reads as ''.
+ *
+ * @return array<string,string>
+ */
+function chilly_sweeproute_order_bound_meta( WC_Order $order ): array {
+	$bound = array();
+	foreach ( chilly_sweeproute_bound_meta_keys() as $meta_key ) {
+		$value              = $order->get_meta( $meta_key );
+		$bound[ $meta_key ] = is_array( $value )
+			? (string) maybe_serialize( $value )
+			: (string) $value;
+	}
+	return $bound;
+}
+
+/**
+ * Audit note that can never break the money path around it.
+ * Notes are evidence only: if note storage throws after meta
+ * is saved, after completion, or after a rejection marker is
+ * inserted, the caller still returns its real result (redirect,
+ * ok, duplicate or rejection) instead of a 500 that invites a
+ * retry into a second completion.
+ */
+function chilly_sweeproute_add_order_note_quietly( WC_Order $order, string $note ): void {
+	try {
+		$order->add_order_note( $note );
+	} catch ( Throwable $note_error ) {
+		unset( $note_error ); // Note only: the money result stands.
+	}
+}
+
+/** Raw claim option value from the database, null when absent. */
+function chilly_sweeproute_claim_raw( string $claim ): ?string {
+	global $wpdb;
+	$value = $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+			$claim
+		)
+	);
+	return is_string( $value ) ? $value : null;
+}
+
+/** Drop option caches after direct claim-row writes. */
+function chilly_sweeproute_bust_option_cache( string $claim ): void {
+	wp_cache_delete( $claim, 'options' );
+	wp_cache_delete( 'alloptions', 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
+}
+
+/**
+ * Atomically insert the claim row; false when it already exists.
+ * Raw INSERT IGNORE on the unique option_name, never the
+ * cache-based add_option, so concurrent holders cannot both win
+ * and a stale cache can never resurrect a released claim.
+ */
+function chilly_sweeproute_acquire_claim( string $claim, string $claim_value ): bool {
+	global $wpdb;
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+			$claim,
+			$claim_value
+		)
+	);
+	chilly_sweeproute_bust_option_cache( $claim );
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Compare-and-swap a stale claim to this attempt. The UPDATE only
+ * matches the exact raw old value, so exactly one takeover wins
+ * and a corrupted non-string claim can always be replaced.
+ */
+function chilly_sweeproute_takeover_claim( string $claim, string $old_value, string $new_value ): bool {
+	global $wpdb;
+	$updated = $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			$new_value,
+			$claim,
+			$old_value
+		)
+	);
+	if ( 1 !== (int) $updated ) {
+		return false;
+	}
+	chilly_sweeproute_bust_option_cache( $claim );
+	return true;
+}
+
+/** Release a claim only when it still holds the exact value given. */
+function chilly_sweeproute_release_claim( string $claim, string $value ): void {
+	global $wpdb;
+	$deleted = $wpdb->query(
+		$wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+			$claim,
+			$value
+		)
+	);
+	if ( 1 === (int) $deleted ) {
+		chilly_sweeproute_bust_option_cache( $claim );
+	}
+}
+
+/** True only while the database claim row is exactly ours. */
+function chilly_sweeproute_claim_owned_now( string $claim, string $claim_value ): bool {
+	$raw = chilly_sweeproute_claim_raw( $claim );
+	return null !== $raw && SweepRouteCore::claim_is_owned( $raw, $claim_value );
+}
+
+/**
  * SQL fragment requiring exactly one meta row for a key, holding
  * exactly the bound value. A LEFT JOIN plus equality would pass
  * when duplicate rows exist and any one of them matches, so a
@@ -139,6 +282,22 @@ function chilly_sweeproute_cas_exact_meta(
 }
 
 /**
+ * SQL fragment requiring zero meta rows for a key (first bind).
+ * Any pre-existing row, even one holding the value about to be
+ * written, fails closed: binding over it could leave a duplicate
+ * the webhook CAS would later reject after the customer paid.
+ */
+function chilly_sweeproute_cas_absent_meta(
+	string $table,
+	string $id_column,
+	string $owner_expr,
+	string $meta_key
+): string {
+	return " AND 0 = (SELECT COUNT(*) FROM {$table} cm"
+		. " WHERE cm.{$id_column} = {$owner_expr} AND cm.meta_key = '{$meta_key}')";
+}
+
+/**
  * Atomic compare-and-swap status gate: move the order to on-hold in
  * one UPDATE conditioned on the order still being unpaid and
  * payable in the database right now (status pending/on-hold/failed,
@@ -152,23 +311,37 @@ function chilly_sweeproute_cas_exact_meta(
  * refunded, foreign-method or total-changed order matches zero
  * rows and is never forced back to on-hold. Callers must not
  * overwrite status afterwards with a stale order object; meta is
- * written with save_meta_data() only. An empty meta argument means
- * that meta is not bound yet and is not required to match.
+ * written with save_meta_data() only.
+ *
+ * $bound_meta must name every key in
+ * chilly_sweeproute_bound_meta_keys(), no more and no fewer:
+ * a null value requires zero rows for that key (first bind, so
+ * no pre-existing or duplicate row can be bound over and then
+ * fail the webhook CAS after the customer paid), and a string
+ * value requires exactly one row holding exactly that value
+ * (retry and webhook, binding the read-back deposit, recipient,
+ * chain, fee terms, split, creation and expiry rows too).
+ * An incomplete or unknown key set fails closed before any SQL.
+ *
+ * @param array<string,string|null> $bound_meta Every written key.
  */
 function chilly_sweeproute_cas_order_on_hold(
 	int $order_id,
 	string $total,
-	string $meta_invoice_id,
-	string $meta_expected_units,
-	string $meta_chain_id
+	array $bound_meta
 ): bool {
 	global $wpdb;
 	$prefix = $wpdb->prefix;
-	$bound  = array(
-		'_chilly_sweeproute_invoice_id'     => $meta_invoice_id,
-		'_chilly_sweeproute_expected_units' => $meta_expected_units,
-		'_chilly_sweeproute_chain_id'       => $meta_chain_id,
-	);
+	$bound  = array();
+	foreach ( chilly_sweeproute_bound_meta_keys() as $meta_key ) {
+		if ( ! array_key_exists( $meta_key, $bound_meta ) ) {
+			return false; // Unbound written key: fail closed.
+		}
+		$bound[ $meta_key ] = $bound_meta[ $meta_key ];
+	}
+	if ( count( $bound_meta ) !== count( $bound ) ) {
+		return false; // Unknown key: fail closed.
+	}
 	if ( chilly_sweeproute_hpos_enabled() ) {
 		$from   = "{$prefix}wc_orders o";
 		$where  = "o.id = %d AND o.type = 'shop_order'"
@@ -180,16 +353,9 @@ function chilly_sweeproute_cas_order_on_hold(
 			. " AND od.date_paid_gmt <> '0000-00-00 00:00:00')";
 		$params = array( $order_id, $total );
 		foreach ( $bound as $meta_key => $meta_value ) {
-			if ( '' !== $meta_value ) {
-				$where .= chilly_sweeproute_cas_exact_meta(
-					"{$prefix}wc_orders_meta",
-					'order_id',
-					'o.id',
-					$meta_key,
-					$meta_value,
-					$params
-				);
-			}
+			$where .= null === $meta_value
+				? chilly_sweeproute_cas_absent_meta( "{$prefix}wc_orders_meta", 'order_id', 'o.id', $meta_key )
+				: chilly_sweeproute_cas_exact_meta( "{$prefix}wc_orders_meta", 'order_id', 'o.id', $meta_key, $meta_value, $params );
 		}
 		// Table names come from $wpdb; every value is prepared.
 		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET o.status = 'wc-on-hold', o.date_updated_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );
@@ -223,9 +389,9 @@ function chilly_sweeproute_cas_order_on_hold(
 		. " AND mp.meta_value IS NOT NULL AND BINARY mp.meta_value <> BINARY ''"
 		. " AND BINARY mp.meta_value <> BINARY '0')";
 	foreach ( $bound as $meta_key => $meta_value ) {
-		if ( '' !== $meta_value ) {
-			$where .= chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key, $meta_value, $params );
-		}
+		$where .= null === $meta_value
+			? chilly_sweeproute_cas_absent_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key )
+			: chilly_sweeproute_cas_exact_meta( $wpdb->postmeta, 'post_id', 'p.ID', $meta_key, $meta_value, $params );
 	}
 	// Table names come from $wpdb; every value is prepared.
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$from} SET p.post_status = 'wc-on-hold', p.post_modified = UTC_TIMESTAMP(), p.post_modified_gmt = UTC_TIMESTAMP() WHERE {$where}", ...$params ) );

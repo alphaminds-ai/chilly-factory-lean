@@ -273,4 +273,18 @@ $confirmed['status'] = 'confirmed';
 $confirmed['receivedAmount'] = '0';
 $check( 'invoice confirmed unpaid refused', null === SweepRouteCore::validate_invoice_response( $confirmed, 42, '10000000', $recipient, $operator ) );
 
+// Repair: invoice payment state and creation-time verdicts.
+$check( 'invoice pending zero awaiting', 'awaiting' === SweepRouteCore::invoice_payment_verdict( 'pending', '0', '10000000' ) );
+$check( 'invoice pending funded manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'pending', '1', '10000000' ) );
+$check( 'invoice confirming partial', 'confirming_partial' === SweepRouteCore::invoice_payment_verdict( 'confirming', '5000000', '10000000' ) );
+$check( 'invoice confirming exact', 'confirming_exact' === SweepRouteCore::invoice_payment_verdict( 'confirming', '10000000', '10000000' ) );
+$check( 'invoice confirming over', 'confirming_over' === SweepRouteCore::invoice_payment_verdict( 'confirming', '10000001', '10000000' ) );
+$check( 'invoice confirming zero manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'confirming', '0', '10000000' ) );
+$check( 'invoice confirmed exact paid', 'paid_exact' === SweepRouteCore::invoice_payment_verdict( 'confirmed', '10000000', '10000000' ) );
+$check( 'invoice swept short manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'swept', '9999999', '10000000' ) );
+$check( 'invoice unknown status manual', 'manual_review' === SweepRouteCore::invoice_payment_verdict( 'expired', '0', '10000000' ) );
+$check( 'creation stored kept', 'keep_stored' === SweepRouteCore::creation_time_verdict( '1800000000', '10000000' ) );
+$check( 'creation first attempt zero set', 'set_attempt_time' === SweepRouteCore::creation_time_verdict( '', '0' ) );
+$check( 'creation funded unbound manual', 'manual_no_creation_time' === SweepRouteCore::creation_time_verdict( '', '1' ) );
+
 exit( $fail > 0 ? 1 : 0 );

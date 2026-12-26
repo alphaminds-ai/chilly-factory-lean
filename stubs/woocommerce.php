@@ -43,6 +43,7 @@ class WC_Order {
 	public function get_payment_method(): string { return ''; }
 	public function get_total(): string { return '0.00'; }
 	public function get_currency(): string { return 'USD'; }
+	public function get_transaction_id(): string { return ''; }
 	public function update_status( string $status, string $note = '' ): bool { return true; }
 	public function get_checkout_payment_url( bool $on_checkout = false ): string { return ''; }
 	public function save(): int { return 0; }

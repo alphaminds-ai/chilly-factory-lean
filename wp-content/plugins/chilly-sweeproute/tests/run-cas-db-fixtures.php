@@ -1,0 +1,369 @@
+<?php
+/**
+ * Story 160 CAS database fixture: executes the real
+ * chilly_sweeproute_cas_order_on_hold() SQL against a real
+ * database engine, HPOS and legacy, duplicate meta included.
+ *
+ * Default engine is in-memory SQLite via PDO (present in the CI
+ * php 8.3 setup), with three documented dialect shims that do
+ * not change the logic under test: BINARY prefixes are dropped
+ * (SQLite text equality is already case-sensitive), UTC_TIMESTAMP()
+ * becomes CURRENT_TIMESTAMP, and qualified SET targets are
+ * unqualified (SQLite grammar). When the environment provides
+ * CHILLY_SR_CAS_MYSQL_DSN plus _USER and _PASS (names only here,
+ * values never committed), the exact production SQL runs against
+ * that MySQL/MariaDB server with no shim at all. Adding a MariaDB
+ * service to CI needs a workflow change, which the sabotage gate
+ * forbids without policy approval, so CI runs the SQLite proof
+ * and the MySQL path stays ready for that approved change.
+ *
+ * Usage: php run-cas-db-fixtures.php ; exit 0 only if all pass.
+ *
+ * @package ChillySweepRoute
+ */
+
+declare(strict_types=1);
+
+define( 'ABSPATH', __DIR__ . '/' );
+
+/** WordPress stubs: only what the plugin main file calls at load. */
+function add_action( string $hook, mixed $callback ): void {
+	unset( $hook, $callback );
+}
+function add_filter( string $hook, mixed $callback ): void {
+	unset( $hook, $callback );
+}
+function home_url(): string {
+	return 'https://test2.blackbyte.net';
+}
+function wp_parse_url( string $url, int $component = -1 ): mixed {
+	return parse_url( $url, $component );
+}
+function clean_post_cache( int $post_id ): void {
+	unset( $post_id );
+}
+function wp_cache_delete( mixed $key, string $group = '' ): bool {
+	unset( $key, $group );
+	return true;
+}
+function wc_get_order( int $order_id ): bool {
+	unset( $order_id );
+	return false;
+}
+function get_current_blog_id(): int {
+	return 1;
+}
+function wp_salt(): string {
+	return 'cas-fixture-salt';
+}
+function maybe_serialize( mixed $value ): mixed {
+	return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value;
+}
+
+/**
+ * Fake wpdb over PDO: prepare() inlines quoted values exactly as
+ * the call sites expect, query()/get_var() execute for real.
+ */
+class CasFixtureWpdb {
+	public string $prefix   = 'wp_';
+	public string $posts    = 'wp_posts';
+	public string $postmeta = 'wp_postmeta';
+	public string $options = 'wp_options';
+	private PDO $pdo;
+	private bool $mysql;
+
+	public function __construct( PDO $pdo, bool $mysql ) {
+		$this->pdo   = $pdo;
+		$this->mysql = $mysql;
+	}
+
+	public function prepare( string $query, mixed ...$args ): string {
+		$index = 0;
+		$out   = preg_replace_callback(
+			'/%[sd%]/',
+			function ( array $match ) use ( $args, &$index ): string {
+				if ( '%%' === $match[0] ) {
+					return '%';
+				}
+				$value = $args[ $index++ ];
+				return '%d' === $match[0]
+					? (string) (int) $value
+					: (string) $this->pdo->quote( (string) $value );
+			},
+			$query
+		);
+		return (string) $out;
+	}
+
+	private function dialect( string $sql ): string {
+		if ( $this->mysql ) {
+			return $sql; // Exact production SQL, no shim.
+		}
+		$sql = str_replace( 'BINARY ', '', $sql );
+		$sql = str_replace( 'UTC_TIMESTAMP()', 'CURRENT_TIMESTAMP', $sql );
+		$sql = str_replace(
+			array(
+				'SET o.status',
+				'o.date_updated_gmt =',
+				'SET p.post_status',
+				'p.post_modified_gmt =',
+				'p.post_modified =',
+			),
+			array(
+				'SET status',
+				'date_updated_gmt =',
+				'SET post_status',
+				'post_modified_gmt =',
+				'post_modified =',
+			),
+			$sql
+		);
+		return $sql;
+	}
+
+	public function query( string $sql ): int|false {
+		$result = $this->pdo->exec( $this->dialect( $sql ) );
+		return false === $result ? false : $result;
+	}
+
+	public function get_var( string $sql ): mixed {
+		$stmt = $this->pdo->query( $this->dialect( $sql ) );
+		if ( false === $stmt ) {
+			return null;
+		}
+		$value = $stmt->fetchColumn();
+		return false === $value ? null : $value;
+	}
+
+	public function raw( string $sql ): void {
+		$this->pdo->exec( $sql );
+	}
+}
+
+$mysql_dsn = getenv( 'CHILLY_SR_CAS_MYSQL_DSN' );
+$mysql     = is_string( $mysql_dsn ) && '' !== $mysql_dsn;
+if ( $mysql ) {
+	$pdo = new PDO(
+		$mysql_dsn,
+		(string) getenv( 'CHILLY_SR_CAS_MYSQL_USER' ),
+		(string) getenv( 'CHILLY_SR_CAS_MYSQL_PASS' )
+	);
+} else {
+	$pdo = new PDO( 'sqlite::memory:' );
+}
+$pdo->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
+
+$wpdb            = new CasFixtureWpdb( $pdo, $mysql );
+$GLOBALS['wpdb'] = $wpdb;
+
+require_once __DIR__ . '/../chilly-sweeproute.php';
+
+$fail  = 0;
+$check = static function ( string $name, bool $ok ) use ( &$fail ): void {
+	echo ( $ok ? 'PASS ' : 'FAIL ' ) . $name . PHP_EOL;
+	if ( ! $ok ) {
+		++$fail;
+	}
+};
+echo 'cas db engine ' . ( $mysql ? 'mysql exact sql' : 'sqlite dialect shim' ) . PHP_EOL;
+
+$bound_values = array(
+	'_chilly_sweeproute_invoice_id'           => '0x' . str_repeat( 'a', 64 ),
+	'_chilly_sweeproute_deposit_address'      => '0x327B543CfecbBB9D9735f802AC8F9E4318033936',
+	'_chilly_sweeproute_expected_units'       => '10000000',
+	'_chilly_sweeproute_recipient'            => '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+	'_chilly_sweeproute_chain_id'             => '84532',
+	'_chilly_sweeproute_fee_terms'            => serialize( array( 'flatFeeUsdMicros' => 1000000 ) ),
+	'_chilly_sweeproute_split_merchant_units' => '8800000',
+	'_chilly_sweeproute_split_operator_units' => '100000',
+	'_chilly_sweeproute_split_platform_units' => '1100000',
+	'_chilly_sweeproute_invoice_created_at'   => '1800000000',
+	'_chilly_sweeproute_invoice_expires_at'   => '1800003600',
+);
+
+$reset = static function ( bool $hpos, string $status ) use ( $wpdb ): void {
+	foreach ( array( 'wp_options', 'wp_wc_orders', 'wp_wc_order_operational_data', 'wp_wc_orders_meta', 'wp_posts', 'wp_postmeta' ) as $table ) {
+		$wpdb->raw( "DROP TABLE IF EXISTS {$table}" );
+	}
+	$wpdb->raw( 'CREATE TABLE wp_options (option_name VARCHAR(191), option_value TEXT, autoload VARCHAR(20))' );
+	$wpdb->raw( 'CREATE TABLE wp_wc_orders (id INT, type VARCHAR(50), status VARCHAR(50), payment_method VARCHAR(100), currency VARCHAR(10), total_amount VARCHAR(50), date_updated_gmt VARCHAR(50))' );
+	$wpdb->raw( 'CREATE TABLE wp_wc_order_operational_data (order_id INT, date_paid_gmt VARCHAR(50))' );
+	$wpdb->raw( 'CREATE TABLE wp_wc_orders_meta (order_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
+	$wpdb->raw( 'CREATE TABLE wp_posts (ID INT, post_type VARCHAR(50), post_status VARCHAR(50), post_modified VARCHAR(50), post_modified_gmt VARCHAR(50))' );
+	$wpdb->raw( 'CREATE TABLE wp_postmeta (post_id INT, meta_key VARCHAR(255), meta_value TEXT)' );
+	$wpdb->raw(
+		"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('woocommerce_custom_orders_table_enabled', '"
+		. ( $hpos ? 'yes' : 'no' ) . "', 'no')"
+	);
+	$wpdb->raw(
+		"INSERT INTO wp_wc_orders (id, type, status, payment_method, currency, total_amount, date_updated_gmt) "
+		. "VALUES (42, 'shop_order', '{$status}', 'chilly_sweeproute', 'USD', '10.00', '2026-01-01 00:00:00')"
+	);
+	$wpdb->raw(
+		"INSERT INTO wp_posts (ID, post_type, post_status, post_modified, post_modified_gmt) "
+		. "VALUES (42, 'shop_order', '{$status}', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+	);
+};
+
+$seed_meta = static function ( bool $hpos, array $rows ) use ( $wpdb, $pdo ): void {
+	$table  = $hpos ? 'wp_wc_orders_meta' : 'wp_postmeta';
+	$column = $hpos ? 'order_id' : 'post_id';
+	foreach ( $rows as $row ) {
+		$wpdb->raw(
+			"INSERT INTO {$table} ({$column}, meta_key, meta_value) VALUES (42, "
+			. $pdo->quote( $row[0] ) . ', ' . $pdo->quote( $row[1] ) . ')'
+		);
+	}
+};
+
+$seed_legacy_core = static function () use ( $seed_meta ): void {
+	$seed_meta(
+		false,
+		array(
+			array( '_payment_method', 'chilly_sweeproute' ),
+			array( '_order_currency', 'USD' ),
+			array( '_order_total', '10.00' ),
+		)
+	);
+};
+
+$seed_bound = static function ( bool $hpos ) use ( $seed_meta, $bound_values ): void {
+	$rows = array();
+	foreach ( $bound_values as $key => $value ) {
+		$rows[] = array( $key, $value );
+	}
+	$seed_meta( $hpos, $rows );
+};
+
+$absent = array_fill_keys( chilly_sweeproute_bound_meta_keys(), null );
+
+// HPOS exactly-one clean bind passes and moves to on-hold.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$check( 'cas hpos exactly one all keys ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// HPOS duplicate identical invoice row fails closed.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$seed_meta( true, array( array( '_chilly_sweeproute_invoice_id', $bound_values['_chilly_sweeproute_invoice_id'] ) ) );
+$check( 'cas hpos duplicate invoice identical refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// HPOS duplicate differing split row cannot hide behind matching row.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$seed_meta( true, array( array( '_chilly_sweeproute_split_merchant_units', '1' ) ) );
+$check( 'cas hpos duplicate split differing refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// HPOS duplicate deposit and created rows fail closed.
+foreach ( array( '_chilly_sweeproute_deposit_address', '_chilly_sweeproute_invoice_created_at', '_chilly_sweeproute_recipient', '_chilly_sweeproute_expected_units', '_chilly_sweeproute_chain_id' ) as $dup_key ) {
+	$reset( true, 'wc-pending' );
+	$seed_bound( true );
+	$seed_meta( true, array( array( $dup_key, $bound_values[ $dup_key ] ) ) );
+	$check( 'cas hpos duplicate ' . $dup_key . ' refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+}
+
+// HPOS missing created row fails exactly-one.
+$reset( true, 'wc-pending' );
+$partial = $bound_values;
+unset( $partial['_chilly_sweeproute_invoice_created_at'] );
+$rows = array();
+foreach ( $partial as $key => $value ) {
+	$rows[] = array( $key, $value );
+}
+$seed_meta( true, $rows );
+$check( 'cas hpos missing created refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// HPOS first bind with zero rows for every key passes.
+$reset( true, 'wc-pending' );
+$check( 'cas hpos first bind zero rows ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $absent ) );
+
+// HPOS first bind over one pre-existing split row fails closed.
+$reset( true, 'wc-pending' );
+$seed_meta( true, array( array( '_chilly_sweeproute_split_platform_units', '1100000' ) ) );
+$check( 'cas hpos first bind preexisting split refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $absent ) );
+
+// HPOS first bind over duplicate expected rows fails closed.
+$reset( true, 'wc-pending' );
+$seed_meta(
+	true,
+	array(
+		array( '_chilly_sweeproute_expected_units', '10000000' ),
+		array( '_chilly_sweeproute_expected_units', '10000000' ),
+	)
+);
+$check( 'cas hpos first bind duplicate expected refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $absent ) );
+
+// HPOS wrong recipient value fails; paid operational row fails.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$wrong = $bound_values;
+$wrong['_chilly_sweeproute_recipient'] = '0x0000000000000000000000000000000000000001';
+$check( 'cas hpos wrong recipient refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $wrong ) );
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$wpdb->raw( "INSERT INTO wp_wc_order_operational_data (order_id, date_paid_gmt) VALUES (42, '2026-01-01 01:00:00')" );
+$check( 'cas hpos date paid refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Incomplete or unknown bound key set fails before SQL.
+$reset( true, 'wc-pending' );
+$seed_bound( true );
+$incomplete = $bound_values;
+unset( $incomplete['_chilly_sweeproute_deposit_address'] );
+$check( 'cas unbound written key refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $incomplete ) );
+$unknown = $bound_values + array( '_chilly_sweeproute_unknown' => 'x' );
+$check( 'cas unknown bound key refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $unknown ) );
+
+// Legacy exactly-one clean bind passes.
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_bound( false );
+$check( 'cas legacy exactly one all keys ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Legacy duplicate chain row fails closed.
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_chilly_sweeproute_chain_id', '84532' ) ) );
+$check( 'cas legacy duplicate chain refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Legacy first bind zero rows passes; pre-existing recipient fails.
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$check( 'cas legacy first bind zero rows ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $absent ) );
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_meta( false, array( array( '_chilly_sweeproute_recipient', $bound_values['_chilly_sweeproute_recipient'] ) ) );
+$check( 'cas legacy first bind preexisting recipient refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $absent ) );
+
+// Legacy duplicate payment method and total rows fail closed.
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_payment_method', 'chilly_sweeproute' ) ) );
+$check( 'cas legacy duplicate payment method refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta( false, array( array( '_order_total', '10.00' ) ) );
+$check( 'cas legacy duplicate total refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Legacy empty date_paid duplicate cannot hide a paid row.
+$reset( false, 'wc-pending' );
+$seed_legacy_core();
+$seed_bound( false );
+$seed_meta(
+	false,
+	array(
+		array( '_date_paid', '' ),
+		array( '_date_paid', '1800000000' ),
+	)
+);
+$check( 'cas legacy date paid duplicate refused', ! chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+// Already on-hold clean order still passes the re-check select.
+$reset( true, 'wc-on-hold' );
+$seed_bound( true );
+$check( 'cas hpos already on hold ok', chilly_sweeproute_cas_order_on_hold( 42, '10.00', $bound_values ) );
+
+echo 0 === $fail ? 'CAS DB FIXTURES PASS' . PHP_EOL : "CAS DB FIXTURES FAIL {$fail}" . PHP_EOL;
+exit( 0 === $fail ? 0 : 1 );

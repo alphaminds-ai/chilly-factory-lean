@@ -24,6 +24,7 @@ WEBHOOK = read(PLUGIN / "src/Webhook.php")
 BLOCKS = read(PLUGIN / "src/Blocks.php")
 MAIN = read(PLUGIN / "chilly-sweeproute.php")
 FIXTURES = read(PLUGIN / "tests/run-fixtures.php")
+CAS_FIXTURES = read(PLUGIN / "tests/run-cas-db-fixtures.php")
 STORY = read(R / "stories/STORY-160-sweeproute-gateway.md")
 
 
@@ -231,7 +232,7 @@ class TestStory160(unittest.TestCase):
                       "random_bytes( 16 )", "takeover_claim",
                       "paid_now", "duplicate_response", "catch ( \\Throwable",
                       "option_value = %s"]:
-            self.assertIn(token, CORE + WEBHOOK)
+            self.assertIn(token, CORE + WEBHOOK + MAIN)
         # Guard before claim makes terminal rejection reachable even
         # with a held claim; stale terminal claim is released.
         self.assertLess(WEBHOOK.index("order_guard( $order"),
@@ -378,7 +379,7 @@ class TestStory160(unittest.TestCase):
                       "chilly_sweeproute_cas_order_on_hold",
                       "chilly_sweeproute_fresh_order",
                       "chilly_sweeproute_unlock_order"]:
-            self.assertIn(token, WEBHOOK + CORE)
+            self.assertIn(token, WEBHOOK + CORE + MAIN)
         handle = WEBHOOK[WEBHOOK.index("function handle"):
                          WEBHOOK.index("function order_guard")]
         self.assertGreaterEqual(
@@ -505,21 +506,166 @@ class TestStory160(unittest.TestCase):
         # its own try/catch after the failure branch, then ok.
         self.assertLess(complete, handle.index("if ( ! $completed )"))
         self.assertLess(handle.index("if ( ! $completed )"), note)
-        self.assertGreaterEqual(handle.count("catch ( \\Throwable"), 2)
+        self.assertGreaterEqual(handle.count("catch ( \\Throwable") + MAIN.count("catch ( Throwable"), 2)
         self.assertLess(note, handle.index("'status' => 'ok'"))
         self.assertNotIn("completion_failed", handle[note:])
         # Paid despite a completion throw/failure is duplicate
         # (200, claim kept), never 500; unpaid releases the claim.
         segment = handle[complete:note]
-        self.assertGreaterEqual(segment.count("duplicate_response()"), 2)
+        self.assertGreaterEqual(segment.count("duplicate_response()"), 1)
+        self.assertIn("'paid_invoice' !== $paid_state", segment)
         self.assertGreaterEqual(segment.count("paid_now("), 2)
         self.assertIn("release_claim( $claim, $claim_value )", segment)
         # Same isolation for the gateway reconciliation note.
         reconcile = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):]
         self.assertLess(reconcile.index("payment_complete"),
                         reconcile.index("reconciled as paid once"))
-        self.assertIn("catch ( \\Throwable",
-                      reconcile[reconcile.index("reconciled as paid once"):])
+        self.assertIn("chilly_sweeproute_add_order_note_quietly",
+                      reconcile[:reconcile.index("reconciled as paid once")])
+        self.assertIn("catch ( Throwable", MAIN)
+
+    # --- Repair: bound-meta CAS, duplicate semantics, raw claims ---
+    def test_cas_binds_every_written_meta_key(self):
+        keys = ["_chilly_sweeproute_invoice_id",
+                "_chilly_sweeproute_deposit_address",
+                "_chilly_sweeproute_expected_units",
+                "_chilly_sweeproute_recipient",
+                "_chilly_sweeproute_chain_id",
+                "_chilly_sweeproute_fee_terms",
+                "_chilly_sweeproute_split_merchant_units",
+                "_chilly_sweeproute_split_operator_units",
+                "_chilly_sweeproute_split_platform_units",
+                "_chilly_sweeproute_invoice_created_at",
+                "_chilly_sweeproute_invoice_expires_at"]
+        # Every key the gateway writes is in the bound-key list.
+        for key in keys:
+            self.assertIn(key, MAIN)
+            self.assertIn("update_meta_data( '" + key + "'", GATEWAY)
+        # First bind requires zero rows; retry/webhook exactly one.
+        self.assertIn("chilly_sweeproute_cas_absent_meta", MAIN)
+        self.assertIn("0 = (SELECT COUNT(*) FROM {$table} cm", MAIN)
+        self.assertIn("array_fill_keys( chilly_sweeproute_bound_meta_keys(), null )",
+                      GATEWAY)
+        self.assertIn("chilly_sweeproute_order_bound_meta( $order )", WEBHOOK)
+        self.assertIn("chilly_sweeproute_order_bound_meta( $fresh )", GATEWAY)
+        # Incomplete/unknown bound set fails closed in the CAS.
+        self.assertIn("array_key_exists( $meta_key, $bound_meta )", MAIN)
+        # Post-save exactly-one proof before redirect/reconcile.
+        save = GATEWAY.index("$bound->save_meta_data()")
+        proof = GATEWAY.index("$written_meta", save)
+        self.assertLess(save, proof)
+        self.assertLess(proof, GATEWAY.index("reconcile_paid_invoice( $bound"))
+        self.assertLess(proof, GATEWAY.index("Awaiting SweepRoute"))
+
+    def test_find_order_duplicate_invoice_across_orders(self):
+        find = WEBHOOK[WEBHOOK.index("function find_order"):]
+        self.assertIn("'limit'      => 2", find)
+        self.assertIn("1 !== count( $orders )", find)
+        self.assertNotIn("'limit'      => 1", find)
+
+    def test_reconcile_raw_claim_and_fresh_guard(self):
+        reconcile = GATEWAY[GATEWAY.index("function reconcile_paid_invoice"):
+                            GATEWAY.index("function payment_instructions")]
+        for token in ["chilly_sweeproute_claim_raw",
+                      "chilly_sweeproute_acquire_claim",
+                      "chilly_sweeproute_takeover_claim",
+                      "chilly_sweeproute_release_claim",
+                      "chilly_sweeproute_claim_owned_now",
+                      "reconcile_guard", "reconcile_paid_state",
+                      "chilly_sweeproute_cas_order_on_hold"]:
+            self.assertIn(token, reconcile)
+        # No cache-based claim handling anywhere in the gateway.
+        self.assertNotIn("add_option( $claim", GATEWAY)
+        self.assertNotIn("get_option( $claim", GATEWAY)
+        self.assertNotIn("delete_option( $claim", GATEWAY)
+        # Ownership re-verified after claiming and immediately
+        # before payment_complete; paid state checked in between.
+        claim_at = reconcile.index("chilly_sweeproute_acquire_claim")
+        complete = reconcile.index("payment_complete")
+        self.assertGreaterEqual(
+            reconcile[claim_at:complete].count(
+                "chilly_sweeproute_claim_owned_now"), 2)
+        self.assertIn("reconcile_paid_state", reconcile[claim_at:complete])
+
+    def test_duplicate_only_paid_by_this_invoice(self):
+        for text in [WEBHOOK, GATEWAY]:
+            self.assertIn("get_transaction_id()", text)
+            self.assertIn("paid_other_route_manual_review", text) \
+                if text is WEBHOOK else self.assertIn("paid_other", text)
+            self.assertIn("paid_invoice", text)
+        # Webhook: duplicate check before claim and expiry guard,
+        # regardless of a held claim.
+        handle = WEBHOOK[WEBHOOK.index("function handle"):
+                         WEBHOOK.index("function paid_state")]
+        self.assertLess(handle.index("paid_state( $order->get_id()"),
+                        handle.index("acquire_claim( $claim"))
+        self.assertLess(handle.index("paid_state( $order->get_id()"),
+                        handle.index("order_guard( $order"))
+        # Completion success verified paid before ok; unpaid
+        # releases the exact claim for a retry.
+        complete = handle.index("$order->payment_complete")
+        segment = handle[complete:]
+        self.assertLess(segment.index("paid_now( $order->get_id() )"),
+                        segment.index("'status' => 'ok'"))
+        self.assertIn("release_claim( $claim, $claim_value )", segment)
+
+    def test_note_isolation_everywhere(self):
+        # The only direct add_order_note call is inside the quiet
+        # helper; awaiting, expiry, rejection, reconciliation and
+        # success notes all go through it.
+        self.assertEqual(MAIN.count("->add_order_note("), 1)
+        self.assertNotIn("->add_order_note(", GATEWAY)
+        self.assertNotIn("->add_order_note(", WEBHOOK)
+        self.assertIn("Awaiting SweepRoute", GATEWAY)
+        awaiting = GATEWAY[GATEWAY.index("Awaiting SweepRoute") - 400:
+                           GATEWAY.index("Awaiting SweepRoute")]
+        self.assertIn("chilly_sweeproute_add_order_note_quietly", awaiting)
+        self.assertIn("paid after the payment window", GATEWAY)
+        rejection = WEBHOOK[WEBHOOK.index("function note_rejection_once"):]
+        self.assertIn("try {", rejection)
+        self.assertIn("catch ( \\Throwable", rejection)
+        self.assertIn("chilly_sweeproute_add_order_note_quietly", rejection)
+
+    def test_invoice_state_verdicts_wired(self):
+        for token in ["invoice_payment_verdict", "creation_time_verdict",
+                      "confirming_partial", "manual_no_creation_time",
+                      "$attempt_time"]:
+            self.assertIn(token, CORE + GATEWAY)
+        for name in ["invoice confirming partial",
+                     "invoice pending funded manual",
+                     "creation funded unbound manual"]:
+            self.assertIn(name, FIXTURES)
+        # Confirming never reaches the awaiting redirect.
+        self.assertLess(GATEWAY.index("'awaiting' !== $payment_verdict"),
+                        GATEWAY.index("Awaiting SweepRoute"))
+
+    def test_cas_db_fixture_executed(self):
+        self.assertTrue(CAS_FIXTURES)
+        for name in ["cas hpos exactly one all keys ok",
+                     "cas hpos duplicate invoice identical refused",
+                     "cas hpos duplicate split differing refused",
+                     "cas hpos first bind zero rows ok",
+                     "cas hpos first bind preexisting split refused",
+                     "cas legacy exactly one all keys ok",
+                     "cas legacy duplicate chain refused",
+                     "cas legacy first bind zero rows ok",
+                     "cas legacy date paid duplicate refused",
+                     "CHILLY_SR_CAS_MYSQL_DSN"]:
+            self.assertIn(name, CAS_FIXTURES)
+        # Executed in CI (php 8.3 installed there), like the other
+        # fixtures; a lane without php ran the static matrix only.
+        import os, shutil, subprocess
+        php = shutil.which("php")
+        if php is None:
+            self.assertNotIn("CI", os.environ)
+            return
+        proc = subprocess.run(
+            [php, str(PLUGIN / "tests/run-cas-db-fixtures.php")],
+            capture_output=True, text=True)
+        print(proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("FAIL ", proc.stdout)
+        self.assertIn("CAS DB FIXTURES PASS", proc.stdout)
 
 
 if __name__ == "__main__":
