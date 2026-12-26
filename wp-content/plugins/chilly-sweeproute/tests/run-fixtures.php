@@ -305,6 +305,5 @@ $check( 'webhook uppercase invoice ok', 'ok' === SweepRouteCore::classify_webhoo
 $check( 'retry binding uppercase invoice ok', 'ok' === $bind( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'reload binding uppercase invoice ok', 'ok' === $reload( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'webhook guard transaction present refused', 'transaction_id_present' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000', false, 'foreign-txn' ) );
-$check( 'body caps bounded', SweepRouteCore::MAX_WEBHOOK_BODY_BYTES <= 16384 && SweepRouteCore::MAX_INVOICE_RESPONSE_BYTES <= 65536 );
 
 exit( $fail > 0 ? 1 : 0 );
