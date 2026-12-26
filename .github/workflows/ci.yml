@@ -92,6 +92,14 @@ jobs:
         run: python3 tests/run.py
       - name: PHPStan
         run: composer install --no-interaction --prefer-dist && composer run phpstan
+      - name: laneD temporary lockfile artifact
+        run: npm install --package-lock-only --ignore-scripts && ls -l composer.lock package-lock.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: laneD-lockfiles
+          path: |
+            composer.lock
+            package-lock.json
 
   preview-screenshots:
     name: preview-screenshots
