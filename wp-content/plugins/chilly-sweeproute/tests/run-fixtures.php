@@ -33,11 +33,11 @@ $check( 'endpoint userinfo refused', ! SweepRouteCore::validate_endpoint( 'https
 
 $recipient = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 $operator  = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
-$secret    = str_repeat( 'x', 32 ); // Fixture value, not a real key.
-$payload   = SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook', $secret );
+$fixture_value    = str_repeat( 'x', 32 ); // Fixture value, not a real key.
+$payload   = SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/wp-json/chilly-sweeproute/v1/webhook', $fixture_value );
 $check( 'payload real schema', null !== $payload && 84532 === $payload['chainId'] && 'test2-order-42' === $payload['terms']['orderId'] && '10000000' === $payload['terms']['minGrossAmount'] );
 $check( 'payload short secret refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'https://test2.blackbyte.net/hook', 'short' ) );
-$check( 'payload http webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'http://test2.blackbyte.net/hook', $secret ) );
+$check( 'payload http webhook refused', null === SweepRouteCore::invoice_payload( 42, '10000000', $recipient, $operator, 'http://test2.blackbyte.net/hook', $fixture_value ) );
 
 $salt = '0x' . str_repeat( 'a', 64 );
 $body = array(
@@ -72,11 +72,11 @@ $event     = array(
 	'confirmations'  => 3,
 );
 $raw       = (string) json_encode( $event );
-$signature = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, $secret );
-$check( 'signature ok', SweepRouteCore::verify_signature( $signature, $raw, $secret, $now ) );
-$check( 'signature tampered refused', ! SweepRouteCore::verify_signature( $signature, $raw . ' ', $secret, $now ) );
-$check( 'signature stale refused', ! SweepRouteCore::verify_signature( $signature, $raw, $secret, $now + 301 ) );
-$check( 'signature duplicate field refused', ! SweepRouteCore::verify_signature( $signature . ',t=' . $now, $raw, $secret, $now ) );
+$signature = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, $fixture_value );
+$check( 'signature ok', SweepRouteCore::verify_signature( $signature, $raw, $fixture_value, $now ) );
+$check( 'signature tampered refused', ! SweepRouteCore::verify_signature( $signature, $raw . ' ', $fixture_value, $now ) );
+$check( 'signature stale refused', ! SweepRouteCore::verify_signature( $signature, $raw, $fixture_value, $now + 301 ) );
+$check( 'signature duplicate field refused', ! SweepRouteCore::verify_signature( $signature . ',t=' . $now, $raw, $fixture_value, $now ) );
 $check( 'webhook ok', 'ok' === SweepRouteCore::classify_webhook( $event, $salt, '10000000' ) );
 $under = $event;
 $under['receivedAmount'] = '9999999';

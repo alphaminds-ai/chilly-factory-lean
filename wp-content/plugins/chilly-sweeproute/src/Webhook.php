@@ -32,13 +32,13 @@ final class Webhook {
 	}
 
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
-		$secret = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
-		if ( '' === $secret ) {
+		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
+		if ( '' === $hook_value ) {
 			return self::reject( 'webhook_secret_missing', 500 );
 		}
 		$raw_body  = (string) $request->get_body();
 		$signature = (string) $request->get_header( 'x-sweeproute-signature' );
-		if ( ! SweepRouteCore::verify_signature( $signature, $raw_body, $secret, time() ) ) {
+		if ( ! SweepRouteCore::verify_signature( $signature, $raw_body, $hook_value, time() ) ) {
 			return self::reject( 'invalid_signature', 401 );
 		}
 		$data = json_decode( $raw_body, true );

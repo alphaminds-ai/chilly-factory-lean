@@ -102,9 +102,9 @@ class Gateway extends \WC_Payment_Gateway {
 		$endpoint  = trim( (string) $this->get_option( 'endpoint_url', '' ) );
 		$recipient = trim( (string) $this->get_option( 'recipient', '' ) );
 		$operator  = trim( (string) $this->get_option( 'operator_collector', '' ) );
-		$api_token = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
-		$secret    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
-		if ( '' === $api_token || ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
+		$bearer_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
+		$hook_value    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
+		if ( '' === $bearer_value || ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
 		}
 		$payload = SweepRouteCore::invoice_payload(
@@ -113,7 +113,7 @@ class Gateway extends \WC_Payment_Gateway {
 			$recipient,
 			$operator,
 			rest_url( Webhook::ROUTE_NAMESPACE . Webhook::ROUTE_PATH ),
-			$secret
+			$hook_value
 		);
 		if ( null === $payload ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );
@@ -125,7 +125,7 @@ class Gateway extends \WC_Payment_Gateway {
 				'redirection' => 0,
 				'headers'     => array(
 					'Content-Type'    => 'application/json',
-					'Authorization'   => 'Bearer ' . $api_token,
+					'Authorization'   => 'Bearer ' . $bearer_value,
 					'Idempotency-Key' => 'chilly-sweeproute-order-' . $order->get_id(),
 				),
 				'body'        => wp_json_encode( $payload ),
