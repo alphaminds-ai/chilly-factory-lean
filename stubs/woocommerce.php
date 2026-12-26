@@ -65,7 +65,7 @@ class WC_Payment_Gateway {
 }
 class WC_Cart { public function empty_cart(): void {} }
 class WC_Session {}
-function WC(): WooCommerce { return new WooCommerce(); }
+function WC(): ?WooCommerce { return null; }
 /** @param array<string,mixed> $args @return array<int,WC_Order> */
 function wc_get_orders( array $args ): array { return array(); }
 function wc_add_notice( string $message, string $type = 'success' ): void {}

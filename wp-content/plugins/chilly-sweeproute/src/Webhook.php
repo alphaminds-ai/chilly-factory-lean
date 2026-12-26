@@ -58,7 +58,7 @@ final class Webhook {
 		// Atomic exactly-once claim: option_name is unique in the DB, so
 		// concurrent duplicate deliveries cannot both win.
 		$claim = 'chilly_sr_evt_' . hash( 'sha256', (string) $data['eventId'] );
-		if ( ! add_option( $claim, (string) $order->get_id(), '', 'no' ) ) {
+		if ( ! add_option( $claim, (string) $order->get_id(), '', false ) ) {
 			return new \WP_REST_Response(
 				array(
 					'status' => 'duplicate',
@@ -89,7 +89,7 @@ final class Webhook {
 				'meta_value' => $invoice_id,
 			)
 		);
-		if ( ! is_array( $orders ) || ! isset( $orders[0] ) || ! $orders[0] instanceof \WC_Order ) {
+		if ( ! isset( $orders[0] ) || ! $orders[0] instanceof \WC_Order ) {
 			return null;
 		}
 		$stored = (string) $orders[0]->get_meta( '_chilly_sweeproute_invoice_id' );

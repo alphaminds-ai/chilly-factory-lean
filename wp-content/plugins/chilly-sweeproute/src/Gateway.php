@@ -27,7 +27,12 @@ class Gateway extends \WC_Payment_Gateway {
 		$this->enabled     = (string) $this->get_option( 'enabled', 'no' );
 		$this->title       = (string) $this->get_option( 'title', __( 'USDC (Base Sepolia testnet)', 'chilly-sweeproute' ) );
 		$this->description = (string) $this->get_option( 'description', __( 'Pay the exact USDC amount to the deposit address shown after checkout. Testnet only, no real money.', 'chilly-sweeproute' ) );
-		add_action( 'woocommerce_update_options_payment_gateways_' . $this->id, array( $this, 'process_admin_options' ) );
+		add_action(
+			'woocommerce_update_options_payment_gateways_' . $this->id,
+			function (): void {
+				$this->process_admin_options();
+			}
+		);
 		add_action( 'woocommerce_receipt_' . $this->id, array( $this, 'payment_instructions' ) );
 		add_action( 'woocommerce_thankyou_' . $this->id, array( $this, 'payment_instructions' ) );
 	}
@@ -149,8 +154,9 @@ class Gateway extends \WC_Payment_Gateway {
 		$order->update_meta_data( '_chilly_sweeproute_chain_id', (string) SweepRouteCore::CHAIN_ID );
 		$order->update_status( 'on-hold', __( 'Awaiting SweepRoute test USDC payment.', 'chilly-sweeproute' ) );
 		$order->save();
-		if ( null !== WC()->cart ) {
-			WC()->cart->empty_cart();
+		$woo = WC();
+		if ( null !== $woo && null !== $woo->cart ) {
+			$woo->cart->empty_cart();
 		}
 		return array(
 			'result'   => 'success',
