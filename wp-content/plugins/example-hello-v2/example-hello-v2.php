@@ -2195,6 +2195,23 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 	if ( ! \ChillyLean\ProvisioningWorker::transitionAllowed( 'claimed', $final_state ) ) {
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'invalid_transition' );
 	}
+	return chilly_provisioning_worker_complete( $booking_id, $wallet_user_id, $actor_id, $attempt_id, $generation, $final_state, $reason, $reference, $key );
+}
+
+
+/**
+ * Complete one claimed attempt, fenced by the attempt
+ * count. A stale worker whose lease was recovered returns
+ * the recovery result as duplicate instead of overwriting
+ * it. Failure leaves the attempt claimed for lease
+ * recovery; nothing is provisioned twice.
+ *
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_complete( int $booking_id, int $wallet_user_id, int $actor_id, int $attempt_id, int $generation, string $final_state, string $reason, string $reference, string $key ): array {
+	global $wpdb;
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	unset( $audit_table );
 	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
 		// Attempt stays claimed; lease recovery resolves it.
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
