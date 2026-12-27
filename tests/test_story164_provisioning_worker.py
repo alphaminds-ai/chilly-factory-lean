@@ -157,7 +157,7 @@ class T(unittest.TestCase):
         run = PLUGIN.split("function chilly_provisioning_worker_run(")[1].split(
             "function chilly_provisioning_worker_run_current_user")[0]
         self.assertIn("chilly_catalogue_host_ok()", run)
-        self.assertIn("START TRANSACTION", run)
+        self.assertIn("chilly_provisioning_worker_tx( 'START TRANSACTION' )", run)
         # Booking locked before attempt, claim before fixture call.
         self.assertLess(run.index("FROM $bookings WHERE id = %d FOR UPDATE"),
                         run.index("FROM $attempts WHERE booking_id = %d FOR UPDATE"))

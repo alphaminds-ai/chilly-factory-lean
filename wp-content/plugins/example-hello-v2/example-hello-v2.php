@@ -2012,6 +2012,16 @@ function chilly_provisioning_worker_duplicate( int $booking_id, int $wallet_user
 }
 
 /**
+ * Run one transaction control statement. Zero affected
+ * rows is success for START TRANSACTION and COMMIT, so
+ * only an exact false from wpdb is failure.
+ */
+function chilly_provisioning_worker_tx( string $sql ): bool {
+	global $wpdb;
+	return false !== $wpdb->query( $sql );
+}
+
+/**
  * Run the dry-run provisioning worker once, internal code
  * only. Request keys: booking_id, wallet_user_id, scenario
  * (fixture allowlist). Actor keys: id, roles, can_manage.
@@ -2054,16 +2064,16 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 	unset( $audit_table );
 	$key  = \ChillyLean\ProvisioningWorker::idempotencyKey( $booking_id );
 	$hash = \ChillyLean\ProvisioningWorker::payloadHash( $booking_id, $wallet_user_id );
-	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
 		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
 	}
 	$booking = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, state FROM $bookings WHERE id = %d FOR UPDATE", $booking_id ) );
 	if ( null === $booking ) {
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'invalid', $booking_id, $wallet_user_id, $actor_id, 'booking_not_found' );
 	}
 	if ( $wallet_user_id !== (int) $booking->wallet_user_id ) {
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'forbidden', $booking_id, $wallet_user_id, $actor_id, 'wrong_owner' );
 	}
 	$attempt = $wpdb->get_row(
@@ -2079,31 +2089,31 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 		&& ( $wallet_user_id !== (int) $attempt->wallet_user_id
 			|| $key !== (string) $attempt->idempotency_key
 			|| ! hash_equals( (string) $attempt->payload_hash, $hash ) ) ) {
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'mismatch', $booking_id, $wallet_user_id, $actor_id, 'attempt_mismatch' );
 	}
 	if ( null !== $attempt && \ChillyLean\ProvisioningWorker::isTerminal( $attempt_state ) ) {
 		$reference = (string) $attempt->reference;
 		$reason    = (string) $attempt->reason;
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_duplicate( $booking_id, $wallet_user_id, $actor_id, $attempt_id, $attempt_state, $attempt_count, $reference, $reason );
 	}
 	$recovered = false;
 	if ( null !== $attempt && 'claimed' === $attempt_state ) {
 		$claimed_ts = null === $attempt->claimed_ts ? 0 : (int) $attempt->claimed_ts;
 		if ( ! \ChillyLean\ProvisioningWorker::leaseExpired( $claimed_ts, (int) $attempt->now_ts ) ) {
-			$wpdb->query( 'ROLLBACK' );
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
 			return chilly_provisioning_worker_duplicate( $booking_id, $wallet_user_id, $actor_id, $attempt_id, 'claimed', $attempt_count, '', 'claim_in_progress' );
 		}
 		$recovered = true;
 	}
 	if ( ! \ChillyLean\ProvisioningWorker::bookingEligible( (string) $booking->state ) ) {
 		$reason = \ChillyLean\ProvisioningWorker::bookingRefusalReason( (string) $booking->state );
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'refused', $booking_id, $wallet_user_id, $actor_id, $reason );
 	}
 	if ( ! \ChillyLean\ProvisioningWorker::transitionAllowed( $attempt_state, 'claimed' ) ) {
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'invalid_transition' );
 	}
 	if ( $attempt_count >= \ChillyLean\ProvisioningWorker::MAX_ATTEMPTS ) {
@@ -2123,8 +2133,8 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 				'idempotency_key' => $key,
 			)
 		);
-		if ( ! $audited || false === $wpdb->query( 'COMMIT' ) ) {
-			$wpdb->query( 'ROLLBACK' );
+		if ( ! $audited || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
 			return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
 		}
 		return chilly_provisioning_worker_result( 'dead-letter', 'dead-letter', $booking_id, $attempt_id, $attempt_count, '', 'retry_bound_exhausted' );
@@ -2140,7 +2150,7 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 			)
 		);
 		if ( 1 !== (int) $inserted ) {
-			$wpdb->query( 'ROLLBACK' );
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
 			return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
 		}
 		$attempt_id = (int) $wpdb->insert_id;
@@ -2169,8 +2179,8 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 			'idempotency_key' => $key,
 		)
 	);
-	if ( ! $audited || false === $wpdb->query( 'COMMIT' ) ) {
-		$wpdb->query( 'ROLLBACK' );
+	if ( ! $audited || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
 	}
 	// Claim is durable before the fixture call. A crash here
@@ -2185,7 +2195,7 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 	if ( ! \ChillyLean\ProvisioningWorker::transitionAllowed( 'claimed', $final_state ) ) {
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'invalid_transition' );
 	}
-	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
 		// Attempt stays claimed; lease recovery resolves it.
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
 	}
@@ -2216,7 +2226,7 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 		)
 	);
 	if ( ! $audited ) {
-		$wpdb->query( 'ROLLBACK' );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		if ( null !== $current && ! ( 'claimed' === (string) $current->state && $generation === (int) $current->attempt_count ) ) {
 			// A recovery already finished this booking; this
 			// stale worker returns that first result instead.
@@ -2224,7 +2234,7 @@ function chilly_provisioning_worker_run( array $request, array $actor ): array {
 		}
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
 	}
-	if ( false === $wpdb->query( 'COMMIT' ) ) {
+	if ( ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
 		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
 	}
 	return chilly_provisioning_worker_result( $final_state, $final_state, $booking_id, $attempt_id, $generation, $reference, $reason );
