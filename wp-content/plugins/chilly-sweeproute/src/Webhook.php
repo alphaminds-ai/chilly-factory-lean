@@ -57,8 +57,9 @@ final class Webhook {
 		) {
 			return self::reject( 'wrong_host', 404 ); // Test2 only.
 		}
-		$hook_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
-		if ( strlen( $hook_value ) < 16 ) {
+		$hook_value    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
+		$api_key_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
+		if ( ! SweepRouteCore::is_valid_secret_pair( $api_key_value, $hook_value ) ) {
 			return self::reject( 'webhook_secret_missing', 500 );
 		}
 		$content_length = $request->get_header( 'content-length' );

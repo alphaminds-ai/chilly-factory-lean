@@ -177,6 +177,23 @@ final class SweepRouteCore {
 		return '' !== $canonical_a && hash_equals( $canonical_a, $canonical_b );
 	}
 
+	/**
+	 * SR-PAY-08: API token and webhook secret are separate secrets.
+	 * Both must be present and long enough, and the same value in
+	 * both constants fails closed, so key separation cannot be
+	 * silently lost by configuration. Webhook bound matches
+	 * verify_signature (16 to 256 chars).
+	 */
+	public static function is_valid_secret_pair( string $api_token, string $webhook_secret ): bool {
+		if ( strlen( $api_token ) < 16
+			|| strlen( $webhook_secret ) < 16
+			|| strlen( $webhook_secret ) > 256
+		) {
+			return false;
+		}
+		return ! hash_equals( $api_token, $webhook_secret );
+	}
+
 	/** Canonical deposit/recipient address: lowercase, '' if invalid. */
 	public static function canonical_address( string $value ): string {
 		return self::is_address( $value ) ? strtolower( $value ) : '';
