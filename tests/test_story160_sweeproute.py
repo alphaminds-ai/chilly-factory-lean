@@ -137,7 +137,12 @@ class TestStory160(unittest.TestCase):
         self.assertIn("bad_confirmations", CORE)
         self.assertIn("is_int( $data['confirmations']", CORE)
         self.assertIn("strlen( $secret ) < 16", CORE)
-        self.assertIn("strlen( $hook_value ) < 16", WEBHOOK)
+        # SR-PAY-08: webhook fails closed on a bad secret pair
+        # (short/shared), stronger than the old hook-only check.
+        self.assertIn("is_valid_secret_pair( $api_key_value, $hook_value )", WEBHOOK)
+        self.assertIn("strlen( $api_token ) < 16", CORE)
+        self.assertIn("strlen( $webhook_secret ) > 256", CORE)
+        self.assertIn("hash_equals( $api_token, $webhook_secret )", CORE)
         # Rejected-webhook note dedupe (atomic, bounded key).
         self.assertIn("note_rejection_once", WEBHOOK)
         self.assertIn("chilly_sr_rej_", WEBHOOK)

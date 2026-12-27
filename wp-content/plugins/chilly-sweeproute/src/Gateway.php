@@ -192,7 +192,9 @@ class Gateway extends \WC_Payment_Gateway {
 			return $this->fail( __( 'This order is already bound to a different SweepRoute invoice. No payment was taken.', 'chilly-sweeproute' ) );
 		}
 		$api_key_value = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_API_TOKEN' );
-		if ( '' === $api_key_value || ! SweepRouteCore::is_address( $recipient )
+		$hook_value    = chilly_sweeproute_constant( 'CHILLY_SWEEPROUTE_WEBHOOK_SECRET' );
+		if ( ! SweepRouteCore::is_valid_secret_pair( $api_key_value, $hook_value )
+			|| ! SweepRouteCore::is_address( $recipient )
 			|| ! SweepRouteCore::is_address( $operator )
 			|| ! SweepRouteCore::validate_endpoint( $endpoint, chilly_sweeproute_allowed_hosts() ) ) {
 			return $this->fail( __( 'Payment gateway is not configured safely.', 'chilly-sweeproute' ) );

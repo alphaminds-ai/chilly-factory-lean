@@ -369,4 +369,11 @@ $check( 'modules string flag refused', $all_off === $mods( array( 'operator_clie
 $check( 'modules unknown module off', ! SweepRouteCore::module_enabled( $all_on, 'nope' ) && ! SweepRouteCore::module_enabled( array(), 'gateway' ) );
 $check( 'modules unknown flag key ignored', $all_off === $mods( array( 'everything' => true ) ) );
 
+// SR-PAY-08: API token and webhook secret are separate secrets.
+$check( 'secret pair api token short refused', ! SweepRouteCore::is_valid_secret_pair( 'short', str_repeat( 'x', 16 ) ) );
+$check( 'secret pair api token empty refused', ! SweepRouteCore::is_valid_secret_pair( '', str_repeat( 'x', 16 ) ) );
+$check( 'secret pair webhook secret short refused', ! SweepRouteCore::is_valid_secret_pair( str_repeat( 'y', 32 ), 'short' ) );
+$check( 'secret pair same value refused', ! SweepRouteCore::is_valid_secret_pair( str_repeat( 'x', 16 ), str_repeat( 'x', 16 ) ) );
+$check( 'secret pair distinct long accepted', SweepRouteCore::is_valid_secret_pair( str_repeat( 'y', 32 ), str_repeat( 'x', 16 ) ) );
+
 exit( $fail > 0 ? 1 : 0 );
