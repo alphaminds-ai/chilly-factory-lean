@@ -95,6 +95,20 @@ $check( 'signature tampered refused', ! SweepRouteCore::verify_signature( $signa
 $check( 'signature stale refused', ! SweepRouteCore::verify_signature( $signature, $raw, $fixture_value, $now + 301 ) );
 $check( 'signature duplicate field refused', ! SweepRouteCore::verify_signature( $signature . ',t=' . $now, $raw, $fixture_value, $now ) );
 $check( 'webhook ok', 'ok' === SweepRouteCore::classify_webhook( $event, $salt, '10000000', $event['eventId'] ) );
+// Non-completion node events: signed sweep/expired notices carry no
+// paymentId (sweep) and must ack 200 ignored, never 400, never complete.
+foreach ( array( 'sweep.submitted', 'sweep.confirmed', 'sweep.failed', 'payment.expired' ) as $ack_event ) {
+	$ack = array( 'eventId' => $event['eventId'], 'event' => $ack_event, 'batchId' => $salt );
+	$check( 'webhook ack ' . $ack_event, 'ack' === SweepRouteCore::classify_ack_event( $ack, $event['eventId'] ) );
+}
+$ack = array( 'eventId' => $event['eventId'], 'event' => 'sweep.unknown' );
+$check( 'webhook unknown event refused', 'unsupported_event' === SweepRouteCore::classify_ack_event( $ack, $event['eventId'] ) );
+$ack = array( 'eventId' => $event['eventId'], 'event' => 'payment.complete' );
+$check( 'webhook complete is not ack', 'unsupported_event' === SweepRouteCore::classify_ack_event( $ack, $event['eventId'] ) );
+$ack = array( 'eventId' => $event['eventId'], 'event' => 'sweep.confirmed' );
+$check( 'webhook ack header mismatch refused', 'bad_event_id' === SweepRouteCore::classify_ack_event( $ack, 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' ) );
+$ack = array( 'event' => 'sweep.confirmed' );
+$check( 'webhook ack missing event id refused', 'bad_event_id' === SweepRouteCore::classify_ack_event( $ack, $event['eventId'] ) );
 $under = $event;
 $under['receivedAmount'] = '9999999';
 $check( 'webhook underpaid', 'underpaid' === SweepRouteCore::classify_webhook( $under, $salt, '10000000', $under['eventId'] ) );

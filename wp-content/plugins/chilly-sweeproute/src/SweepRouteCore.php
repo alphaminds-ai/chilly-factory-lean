@@ -30,6 +30,19 @@ final class SweepRouteCore {
 	public const USDC_CONTRACT   = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 	public const USDC_DECIMALS  = 6;
 	public const EVENT_COMPLETE  = 'payment.complete';
+	/**
+	 * Node events that only inform, never complete an order. The
+	 * operator node sends these to the same webhook route; sweep
+	 * payloads carry batchId, not paymentId. A signed one is acked
+	 * 200 ignored so the node stops retrying. Anything not listed
+	 * here and not payment.complete stays refused 400.
+	 */
+	public const ACK_EVENTS = array(
+		'sweep.submitted',
+		'sweep.confirmed',
+		'sweep.failed',
+		'payment.expired',
+	);
 	public const SIG_TOLERANCE   = 300; // Seconds, matches sweeproute-core.
 	public const DEFAULT_HOST    = 'operator-testnet.blackbyte.net';
 	public const GATEWAY_ID      = 'chilly_sweeproute';
@@ -556,6 +569,31 @@ final class SweepRouteCore {
 	 *
 	 * @param array<string,mixed> $data Decoded payload.
 	 */
+	/**
+	 * Classify a non-completion webhook. Returns 'ack' only for a
+	 * known inform-only event whose eventId matches the delivery
+	 * header; the caller must already have verified the signature.
+	 * Ack never touches an order. Unknown events and payment.complete
+	 * return 'unsupported_event' here (complete has its own path).
+	 *
+	 * @param array<string,mixed> $data Decoded payload.
+	 */
+	public static function classify_ack_event( array $data, string $header_event_id ): string {
+		if ( ! is_string( $data['event'] ?? null )
+			|| ! in_array( $data['event'], self::ACK_EVENTS, true )
+		) {
+			return 'unsupported_event';
+		}
+		$event_id = $data['eventId'] ?? null;
+		if ( ! is_string( $event_id )
+			|| '' === self::canonical_invoice_id( $event_id )
+			|| ! hash_equals( self::canonical_invoice_id( $event_id ), self::canonical_invoice_id( $header_event_id ) )
+		) {
+			return 'bad_event_id';
+		}
+		return 'ack';
+	}
+
 	public static function classify_webhook( array $data, string $invoice_id, string $expected_units, string $header_event_id ): string {
 		if ( self::EVENT_COMPLETE !== ( $data['event'] ?? null ) ) {
 			return 'unsupported_event';

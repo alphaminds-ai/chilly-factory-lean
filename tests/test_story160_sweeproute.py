@@ -91,6 +91,24 @@ class TestStory160(unittest.TestCase):
                      "endpoint ip refused", "invoice mainnet refused"]:
             self.assertIn(name, FIXTURES)
 
+    def test_webhook_ack_events_never_complete(self):
+        # Sweep/expired notices share the route, carry no paymentId,
+        # and must ack 200 ignored after signature verification,
+        # before any order lookup or completion. Unknown stays 400.
+        for name in ["sweep.submitted", "sweep.confirmed",
+                     "sweep.failed", "payment.expired"]:
+            self.assertIn(name, CORE)
+        self.assertIn("classify_ack_event", CORE + WEBHOOK)
+        self.assertIn("'ignored'", WEBHOOK)
+        self.assertLess(WEBHOOK.index("verify_signature"),
+                        WEBHOOK.index("classify_ack_event"))
+        self.assertLess(WEBHOOK.index("classify_ack_event"),
+                        WEBHOOK.index("find_order( $invoice_id )"))
+        for name in ["'webhook ack ' . $ack_event",
+                     "webhook unknown event refused",
+                     "webhook ack header mismatch refused"]:
+            self.assertIn(name, FIXTURES)
+
     # --- Security repair: webhook must bind to current order state ---
     def test_webhook_order_guard_before_claim(self):
         for token in ["webhook_order_verdict", "get_payment_method()",
