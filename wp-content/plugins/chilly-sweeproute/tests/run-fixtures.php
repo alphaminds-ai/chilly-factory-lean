@@ -85,6 +85,8 @@ $event     = array(
 	'chainId'        => 84532,
 	'receivedAmount' => '10000000',
 	'confirmations'  => 3,
+	'tokenAddress'   => SweepRouteCore::USDC_CONTRACT,
+	'tokenDecimals'  => 6,
 );
 $raw       = (string) json_encode( $event );
 $signature = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, $fixture_value );
@@ -92,27 +94,38 @@ $check( 'signature ok', SweepRouteCore::verify_signature( $signature, $raw, $fix
 $check( 'signature tampered refused', ! SweepRouteCore::verify_signature( $signature, $raw . ' ', $fixture_value, $now ) );
 $check( 'signature stale refused', ! SweepRouteCore::verify_signature( $signature, $raw, $fixture_value, $now + 301 ) );
 $check( 'signature duplicate field refused', ! SweepRouteCore::verify_signature( $signature . ',t=' . $now, $raw, $fixture_value, $now ) );
-$check( 'webhook ok', 'ok' === SweepRouteCore::classify_webhook( $event, $salt, '10000000' ) );
+$check( 'webhook ok', 'ok' === SweepRouteCore::classify_webhook( $event, $salt, '10000000', $event['eventId'] ) );
 $under = $event;
 $under['receivedAmount'] = '9999999';
-$check( 'webhook underpaid', 'underpaid' === SweepRouteCore::classify_webhook( $under, $salt, '10000000' ) );
+$check( 'webhook underpaid', 'underpaid' === SweepRouteCore::classify_webhook( $under, $salt, '10000000', $under['eventId'] ) );
 $over = $event;
 $over['receivedAmount'] = '10000001';
-$check( 'webhook overpaid', 'overpaid' === SweepRouteCore::classify_webhook( $over, $salt, '10000000' ) );
+$check( 'webhook overpaid', 'overpaid' === SweepRouteCore::classify_webhook( $over, $salt, '10000000', $over['eventId'] ) );
 $wrong = $event;
 $wrong['chainId'] = 8453;
-$check( 'webhook wrong chain', 'wrong_chain' === SweepRouteCore::classify_webhook( $wrong, $salt, '10000000' ) );
+$coin = $event;
+$coin['tokenAddress'] = '0x000000000000000000000000000000000000dEaD';
+$check( 'webhook wrong coin refused', 'wrong_token' === SweepRouteCore::classify_webhook( $coin, $salt, '10000000', $coin['eventId'] ) );
+$coin = $event;
+unset( $coin['tokenAddress'] );
+$check( 'webhook missing coin refused', 'wrong_token' === SweepRouteCore::classify_webhook( $coin, $salt, '10000000', $coin['eventId'] ) );
+$coin = $event;
+$coin['tokenDecimals'] = 18;
+$check( 'webhook wrong token decimals refused', 'wrong_token' === SweepRouteCore::classify_webhook( $coin, $salt, '10000000', $coin['eventId'] ) );
+$check( 'webhook header event id mismatch refused', 'bad_event_id' === SweepRouteCore::classify_webhook( $event, $salt, '10000000', 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' ) );
+$check( 'webhook header event id missing refused', 'bad_event_id' === SweepRouteCore::classify_webhook( $event, $salt, '10000000', '' ) );
+$check( 'webhook wrong chain', 'wrong_chain' === SweepRouteCore::classify_webhook( $wrong, $salt, '10000000', $wrong['eventId'] ) );
 
 // Security repair: confirmations int >= 1, secret >= 16 on verify.
 $conf = $event;
 $conf['confirmations'] = 0;
-$check( 'webhook confirmations zero refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$check( 'webhook confirmations zero refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000', $conf['eventId'] ) );
 $conf = $event;
 unset( $conf['confirmations'] );
-$check( 'webhook confirmations missing refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$check( 'webhook confirmations missing refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000', $conf['eventId'] ) );
 $conf = $event;
 $conf['confirmations'] = '3';
-$check( 'webhook confirmations string refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000' ) );
+$check( 'webhook confirmations string refused', 'bad_confirmations' === SweepRouteCore::classify_webhook( $conf, $salt, '10000000', $conf['eventId'] ) );
 $short_sig = 't=' . $now . ',v1=' . hash_hmac( 'sha256', $now . '.' . $raw, 'short' );
 $check( 'signature short secret refused', ! SweepRouteCore::verify_signature( $short_sig, $raw, 'short', $now ) );
 
@@ -307,7 +320,7 @@ $upper_body['payment']['id'] = $upper_salt;
 $check( 'invoice response uppercase id ok', null !== SweepRouteCore::validate_invoice_response( $upper_body, 42, '10000000' ) );
 $upper_event = $event;
 $upper_event['paymentId'] = $upper_salt;
-$check( 'webhook uppercase invoice ok', 'ok' === SweepRouteCore::classify_webhook( $upper_event, $salt, '10000000' ) );
+$check( 'webhook uppercase invoice ok', 'ok' === SweepRouteCore::classify_webhook( $upper_event, $salt, '10000000', $upper_event['eventId'] ) );
 $check( 'retry binding uppercase invoice ok', 'ok' === $bind( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'reload binding uppercase invoice ok', 'ok' === $reload( $upper_salt, '10000000', $deposit_addr, $recipient, $salt, '10000000', $deposit_addr, $recipient ) );
 $check( 'webhook guard transaction present refused', 'transaction_id_present' === $guard( 'chilly_sweeproute', 'USD', 'on-hold', false, '84532', '10000000', '10000000', false, 'foreign-txn' ) );

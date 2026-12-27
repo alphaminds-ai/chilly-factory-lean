@@ -13,8 +13,8 @@
  * feePayerMode, status, confirmations}, checkoutUrl}. Webhook:
  * header X-SweepRoute-Signature "t=<ts>,v1=<hex>", HMAC-SHA256
  * over "<ts>.<raw body>", event "payment.complete", payload
- * {eventId, event, paymentId, chainId, receivedAmount (string),
- * confirmations}. Testnet only: Base Sepolia 84532, USDC 6 decimals.
+ * {eventId, event, paymentId, chainId, tokenAddress,
+ * tokenDecimals, receivedAmount (string), confirmations}. Testnet only: Base Sepolia 84532, USDC 6 decimals.
  *
  * @package ChillySweepRoute
  */
@@ -539,7 +539,7 @@ final class SweepRouteCore {
 	 *
 	 * @param array<string,mixed> $data Decoded payload.
 	 */
-	public static function classify_webhook( array $data, string $invoice_id, string $expected_units ): string {
+	public static function classify_webhook( array $data, string $invoice_id, string $expected_units, string $header_event_id ): string {
 		if ( self::EVENT_COMPLETE !== ( $data['event'] ?? null ) ) {
 			return 'unsupported_event';
 		}
@@ -557,8 +557,17 @@ final class SweepRouteCore {
 		$event_id = $data['eventId'] ?? null;
 		if ( ! is_string( $event_id )
 			|| '' === self::canonical_invoice_id( $event_id )
+			|| ! hash_equals( self::canonical_invoice_id( $event_id ), self::canonical_invoice_id( $header_event_id ) )
 		) {
 			return 'bad_event_id';
+		}
+		// Coin check (SR-PAY-05): exact token contract and decimals,
+		// so an amount in another coin can never complete the order.
+		if ( ! is_string( $data['tokenAddress'] ?? null )
+			|| 0 !== strcasecmp( $data['tokenAddress'], self::USDC_CONTRACT )
+			|| self::USDC_DECIMALS !== ( $data['tokenDecimals'] ?? null )
+		) {
+			return 'wrong_token';
 		}
 		$received = $data['receivedAmount'] ?? null;
 		if ( ! is_string( $received ) || 1 !== preg_match( '/^\d+$/', $received ) ) {
