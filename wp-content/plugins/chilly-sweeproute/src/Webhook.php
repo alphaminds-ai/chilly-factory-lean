@@ -109,7 +109,7 @@ final class Webhook {
 			return self::reject( 'invoice_reservation_mismatch', 400 );
 		}
 		$expected = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
-		$verdict  = SweepRouteCore::classify_webhook( $data, $invoice_id, $expected );
+		$verdict  = SweepRouteCore::classify_webhook( $data, $invoice_id, $expected, (string) $request->get_header( 'x-sweeproute-event-id' ) );
 		if ( 'ok' !== $verdict ) {
 			self::note_rejection_once( $order, $verdict );
 			return self::reject( $verdict, 400 );
@@ -193,7 +193,7 @@ final class Webhook {
 			$order    = $fresh;
 			$expected = (string) $order->get_meta( '_chilly_sweeproute_expected_units' );
 			$verdict  = SweepRouteCore::invoice_id_equals( (string) $order->get_meta( '_chilly_sweeproute_invoice_id' ), $invoice_id )
-				? SweepRouteCore::classify_webhook( $data, $invoice_id, $expected )
+				? SweepRouteCore::classify_webhook( $data, $invoice_id, $expected, (string) $request->get_header( 'x-sweeproute-event-id' ) )
 				: 'unknown_invoice';
 			$guard    = 'ok' === $verdict ? self::order_guard( $order, $expected ) : $verdict;
 			if ( 'ok' !== $guard ) {
