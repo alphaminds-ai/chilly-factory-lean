@@ -78,7 +78,31 @@ final class Webhook {
 			return self::reject( 'invalid_signature', 401 );
 		}
 		$data = json_decode( $raw_body, true );
-		if ( ! is_array( $data ) || ! is_string( $data['paymentId'] ?? null ) ) {
+		if ( ! is_array( $data ) ) {
+			return self::reject( 'invalid_json', 400 );
+		}
+		// Inform-only node events (sweep.*, payment.expired) share
+		// this route and carry no paymentId. Signature is already
+		// verified above; ack a known one 200 ignored so the node
+		// stops retrying. It never looks up or completes an order.
+		// Unknown events stay refused 400, fail closed.
+		if ( SweepRouteCore::EVENT_COMPLETE !== ( $data['event'] ?? null ) ) {
+			$ack = SweepRouteCore::classify_ack_event(
+				$data,
+				(string) $request->get_header( 'x-sweeproute-event-id' )
+			);
+			if ( 'ack' !== $ack ) {
+				return self::reject( $ack, 400 );
+			}
+			return new \WP_REST_Response(
+				array(
+					'status' => 'ignored',
+					'event'  => $data['event'],
+				),
+				200
+			);
+		}
+		if ( ! is_string( $data['paymentId'] ?? null ) ) {
 			return self::reject( 'invalid_json', 400 );
 		}
 		// Canonical lowercase invoice id everywhere below: lookup,
