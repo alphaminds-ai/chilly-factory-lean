@@ -74,7 +74,24 @@ function chilly_sweeproute_on_test2(): bool {
 	return 'test2.blackbyte.net' === wp_parse_url( home_url(), PHP_URL_HOST );
 }
 
-/** Drop every cache layer that can serve a stale order row/meta. */
+/**
+ * Drop every cache layer that can serve a stale order row/meta.
+ *
+ * WooCommerce does not cache the order object under the bare id:
+ * OrderCache stores it under a prefixed key (wc_cache_<prefix>_<id>)
+ * in the 'orders' group, or 'order_objects' when HPOS datastore
+ * caching is on, and HPOS raw order data/meta live under prefixed
+ * keys in 'orders_data'/'orders_meta'. Deleting only the bare id
+ * therefore left a stale pending order in cache after the direct
+ * CAS update to on-hold (test2 order 3325): the bound reload still
+ * saw pending, failed closed, and no invoice meta was saved.
+ * Remove through Woo's own OrderCache and data-store clear first,
+ * then delete bare and prefixed keys for every known group, so a
+ * fresh reload always reads the database row the CAS just wrote.
+ * Cache removal only: no order state is changed here, and a cache
+ * layer that is absent or throws must never break the money path
+ * guards that re-read the order afterwards.
+ */
 function chilly_sweeproute_bust_order_cache( int $order_id ): void {
 	clean_post_cache( $order_id );
 	wp_cache_delete( $order_id, 'posts' );
@@ -82,6 +99,31 @@ function chilly_sweeproute_bust_order_cache( int $order_id ): void {
 	wp_cache_delete( $order_id, 'orders' );
 	wp_cache_delete( $order_id, 'order_meta' );
 	wp_cache_delete( $order_id, 'wc_orders' );
+	try {
+		if ( class_exists( '\Automattic\WooCommerce\Caches\OrderCache' )
+			&& function_exists( 'wc_get_container' )
+		) {
+			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $order_id );
+		}
+	} catch ( Throwable $cache_error ) {
+		unset( $cache_error ); // Prefixed deletes below still run.
+	}
+	try {
+		if ( class_exists( 'WC_Data_Store' ) ) {
+			$store = WC_Data_Store::load( 'order' );
+			if ( is_object( $store ) && method_exists( $store, 'clear_cached_data' ) ) {
+				$store->clear_cached_data( array( $order_id ) );
+			}
+		}
+	} catch ( Throwable $cache_error ) {
+		unset( $cache_error ); // Prefixed deletes below still run.
+	}
+	foreach ( array( 'orders', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
+		wp_cache_delete( $order_id, $group );
+		if ( class_exists( '\Automattic\WooCommerce\Caching\WPCacheEngine' ) ) {
+			wp_cache_delete( \Automattic\WooCommerce\Caching\WPCacheEngine::get_cache_prefix( $group ) . $order_id, $group );
+		}
+	}
 }
 
 /** Drop option caches so gateway settings re-read from the database. */

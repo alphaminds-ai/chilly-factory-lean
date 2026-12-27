@@ -363,6 +363,23 @@ class TestStory160(unittest.TestCase):
         self.assertIn("chilly_sweeproute_bust_settings_cache()", GATEWAY)
         self.assertIn("chilly_sweeproute_bust_settings_cache()", BLOCKS)
 
+    def test_fresh_order_busts_woo_prefixed_order_cache(self):
+        # Order 3325 defect: WooCommerce caches the order object under
+        # a prefixed key (wc_cache_<prefix>_<id>, group orders, or
+        # order_objects with HPOS datastore caching), and HPOS raw
+        # data/meta under orders_data/orders_meta. Deleting only the
+        # bare id leaves a stale pending order after the direct CAS
+        # update to on-hold, so the bound reload fails and no invoice
+        # meta is saved. Bust through Woo's own OrderCache removal,
+        # the data store clear, and the prefixed keys.
+        seg = MAIN[MAIN.index("function chilly_sweeproute_bust_order_cache"):
+                   MAIN.index("function chilly_sweeproute_bust_settings_cache")]
+        for token in ["OrderCache", "->remove( $order_id )",
+                      "clear_cached_data( array( $order_id ) )",
+                      "get_cache_prefix", "'order_objects'",
+                      "'orders_data'", "'orders_meta'"]:
+            self.assertIn(token, seg)
+
     def test_process_payment_lock_cas_ordering(self):
         remote = GATEWAY.index("wp_safe_remote_post")
         lock = GATEWAY.index("chilly_sweeproute_lock_order", remote)
