@@ -120,10 +120,8 @@ function chilly_sweeproute_bust_order_cache( int $order_id ): void {
 	}
 	foreach ( array( 'orders', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
 		wp_cache_delete( $order_id, $group );
-		if ( class_exists( 'WC_Cache_Helper' )
-			&& method_exists( 'WC_Cache_Helper', 'get_cache_prefix' )
-		) {
-			wp_cache_delete( WC_Cache_Helper::get_cache_prefix( $group ) . $order_id, $group );
+		if ( class_exists( '\Automattic\WooCommerce\Caching\WPCacheEngine' ) ) {
+			wp_cache_delete( \Automattic\WooCommerce\Caching\WPCacheEngine::get_cache_prefix( $group ) . $order_id, $group );
 		}
 	}
 }
