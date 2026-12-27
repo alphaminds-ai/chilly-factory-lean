@@ -125,6 +125,9 @@ try {
     const booking = await page.evaluate(() => document.querySelector("[data-order-booking-proof]")?.dataset || null);
     if (!booking || booking.applied !== "5" || booking.duplicate !== "4" || booking.mismatch !== "2" || booking.oversell !== "1" || booking.insufficient !== "1" || booking.transitions !== "4" || booking.forbidden !== "3" || booking.invalid !== "6" || booking.overflow !== "2" || booking.race !== "1" || booking.audit !== "5" || booking.migration !== "1" || booking.downgrade !== "1" || booking.balance !== "7000" || booking.held !== "0" || booking.available !== "1" || booking.reserved !== "0" || booking.sold !== "2" || booking.schema !== "1" || booking.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: orderBookingProof ${JSON.stringify(booking)}`);
+    const worker = await page.evaluate(() => document.querySelector("[data-provisioning-worker-proof]")?.dataset || null);
+    if (!worker || worker.succeeded !== "3" || worker.duplicate !== "4" || worker.retryable !== "3" || worker.deadletter !== "1" || worker.failed !== "1" || worker.refused !== "2" || worker.forbidden !== "1" || worker.recovered !== "1" || worker.race !== "1" || worker.redacted !== "1" || worker.nodebit !== "1" || worker.audit !== "1" || worker.migration !== "1" || worker.downgrade !== "1" || worker.schema !== "1" || worker.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: provisioningWorkerProof ${JSON.stringify(worker)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

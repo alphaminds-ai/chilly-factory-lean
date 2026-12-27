@@ -1848,6 +1848,716 @@ function chilly_order_booking_marker(): void {
 add_action( 'wp_footer', 'chilly_order_booking_marker', 34 );
 
 /**
+ * Story 164: dry-run provisioning worker on the Story 157
+ * booking. It claims a captured or reserved booking exactly
+ * once, calls the fixture supplier adapter only, and records
+ * one attempt per booking: pending, claimed, succeeded,
+ * failed, retryable, dead-letter. The claim commits before
+ * the fixture call, so a crash leaves a recoverable claimed
+ * attempt; the attempt count fences completion, so a stale
+ * worker can never overwrite a recovery. No wallet, journal
+ * or ledger write exists here, so provisioning never debits
+ * and a timeout or malformed fixture never debits again.
+ * Test2 host only, dry-run ON, no public trigger, no live
+ * supplier call, key, order, QR or email.
+ *
+ * @return array{0:string,1:string} Attempts and audit table names.
+ */
+function chilly_provisioning_worker_tables(): array {
+	global $wpdb;
+	return array(
+		$wpdb->prefix . 'chilly_provisioning_attempts',
+		$wpdb->prefix . 'chilly_provisioning_audit',
+	);
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_provisioning_worker_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	global $wpdb;
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	$exists = array();
+	foreach ( array( $attempts, $audit_table ) as $table ) {
+		$exists[] = $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( ! in_array( false, $exists, true )
+		&& \ChillyLean\ProvisioningWorker::SCHEMA_VERSION === (int) get_option( 'chilly_provisioning_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\ProvisioningWorker::createSql( $attempts, $audit_table, $wpdb->get_charset_collate() );
+	if ( 2 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$ok = true;
+	foreach ( array( $attempts, $audit_table ) as $table ) {
+		$ok = $ok && $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( $ok ) {
+		update_option( 'chilly_provisioning_schema_version', \ChillyLean\ProvisioningWorker::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_provisioning_worker_migrate', 9 );
+
+/**
+ * Append one audit row. Audit is insert-only: no update or
+ * delete path exists, and only allowlisted fields are
+ * stored, never a fixture payload. Returns false when the
+ * row did not land, so callers fail closed.
+ *
+ * @param array{attempt_id:int,booking_id:int,wallet_user_id:int,actor_user_id:int,event:string,state:string,attempt_count:int,reason:string,idempotency_key:string} $row Audit fields.
+ */
+function chilly_provisioning_worker_audit( array $row ): bool {
+	global $wpdb;
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	unset( $attempts );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (attempt_id, booking_id, wallet_user_id, actor_user_id, event, state, attempt_count, reason, idempotency_key) VALUES (%d, %d, %d, %d, %s, %s, %d, %s, %s)",
+			$row['attempt_id'],
+			$row['booking_id'],
+			$row['wallet_user_id'],
+			$row['actor_user_id'],
+			$row['event'],
+			$row['state'],
+			$row['attempt_count'],
+			$row['reason'],
+			$row['idempotency_key']
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Build one allowlisted worker result. Every return path
+ * goes through the core public view, so secret, cost and
+ * activation fields cannot reach any caller surface.
+ *
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_result( string $state, string $attempt_state, int $booking_id, int $attempt_id, int $attempt_count, string $reference, string $reason ): array {
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	return \ChillyLean\ProvisioningWorker::publicView(
+		array(
+			'state'         => $state,
+			'attempt_state' => $attempt_state,
+			'booking_id'    => $booking_id,
+			'attempt_id'    => $attempt_id,
+			'attempt_count' => $attempt_count,
+			'reference'     => $reference,
+			'reason'        => $reason,
+		)
+	);
+}
+
+/**
+ * Audit one refused outcome and build its result. No
+ * attempt is created or claimed by a refusal, and no
+ * reference is disclosed on a refusal.
+ *
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_reject( string $state, int $booking_id, int $wallet_user_id, int $actor_user_id, string $reason ): array {
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	$key     = $booking_id > 0 ? \ChillyLean\ProvisioningWorker::idempotencyKey( $booking_id ) : '';
+	$audited = chilly_provisioning_worker_audit(
+		array(
+			'attempt_id'      => 0,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_user_id,
+			'event'           => $state,
+			'state'           => '',
+			'attempt_count'   => 0,
+			'reason'          => $reason,
+			'idempotency_key' => $key,
+		)
+	);
+	return chilly_provisioning_worker_result( $audited ? $state : 'failed', '', $booking_id, 0, 0, '', $reason );
+}
+
+/**
+ * Audit one duplicate run and return the first attempt
+ * result unchanged. The fixture adapter is not called
+ * again and nothing is provisioned twice.
+ *
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_duplicate( int $booking_id, int $wallet_user_id, int $actor_user_id, int $attempt_id, string $attempt_state, int $attempt_count, string $reference, string $reason ): array {
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	$audited = chilly_provisioning_worker_audit(
+		array(
+			'attempt_id'      => $attempt_id,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_user_id,
+			'event'           => 'duplicate',
+			'state'           => $attempt_state,
+			'attempt_count'   => $attempt_count,
+			'reason'          => $reason,
+			'idempotency_key' => \ChillyLean\ProvisioningWorker::idempotencyKey( $booking_id ),
+		)
+	);
+	return chilly_provisioning_worker_result(
+		$audited ? 'duplicate' : 'failed',
+		$attempt_state,
+		$booking_id,
+		$attempt_id,
+		$attempt_count,
+		'succeeded' === $attempt_state ? $reference : '',
+		$reason
+	);
+}
+
+/**
+ * Run one transaction control statement. Zero affected
+ * rows is success for START TRANSACTION and COMMIT, so
+ * only an exact false from wpdb is failure.
+ */
+function chilly_provisioning_worker_tx( string $sql ): bool {
+	global $wpdb;
+	return false !== $wpdb->query( $sql );
+}
+
+/**
+ * Run the dry-run provisioning worker once, internal code
+ * only. Request keys: booking_id, wallet_user_id, scenario
+ * (fixture allowlist). Actor keys: id, roles, can_manage.
+ * Lock order is booking row, then attempt row, so duplicate
+ * and concurrent runs serialise on the booking and the
+ * unique booking and idempotency keys settle any race the
+ * locks cannot see. The claim commits before the fixture
+ * call; completion is fenced by the attempt count.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_run( array $request, array $actor ): array {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return chilly_provisioning_worker_result( 'failed', '', 0, 0, 0, '', 'host_not_allowed' );
+	}
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	$raw_booking  = $request['booking_id'] ?? null;
+	$raw_wallet   = $request['wallet_user_id'] ?? null;
+	$raw_scenario = $request['scenario'] ?? null;
+	$actor_id     = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$audit_booking = is_int( $raw_booking ) && $raw_booking > 0 ? $raw_booking : 0;
+	$audit_wallet  = is_int( $raw_wallet ) && $raw_wallet > 0 ? $raw_wallet : 0;
+	$valid = \ChillyLean\ProvisioningWorker::validateRequest( $raw_booking, $raw_wallet, $raw_scenario );
+	if ( ! $valid->isOk() ) {
+		return chilly_provisioning_worker_reject( 'invalid', $audit_booking, $audit_wallet, $actor_id, 'invalid_request' );
+	}
+	$clean          = $valid->value();
+	$booking_id     = (int) $clean['booking_id'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$scenario       = (string) $clean['scenario'];
+	if ( ! \ChillyLean\ProvisioningWorker::authorize( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $wallet_user_id ) ) {
+		return chilly_provisioning_worker_reject( 'forbidden', $booking_id, $wallet_user_id, $actor_id, 'wrong_owner' );
+	}
+	global $wpdb;
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	unset( $audit_table );
+	$key  = \ChillyLean\ProvisioningWorker::idempotencyKey( $booking_id );
+	$hash = \ChillyLean\ProvisioningWorker::payloadHash( $booking_id, $wallet_user_id );
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
+		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
+	}
+	$booking = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, state FROM $bookings WHERE id = %d FOR UPDATE", $booking_id ) );
+	if ( null === $booking ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'invalid', $booking_id, $wallet_user_id, $actor_id, 'booking_not_found' );
+	}
+	if ( $wallet_user_id !== (int) $booking->wallet_user_id ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'forbidden', $booking_id, $wallet_user_id, $actor_id, 'wrong_owner' );
+	}
+	$attempt = $wpdb->get_row(
+		$wpdb->prepare(
+			"SELECT id, wallet_user_id, idempotency_key, payload_hash, state, attempt_count, reference, reason, UNIX_TIMESTAMP(claimed_at) AS claimed_ts, UNIX_TIMESTAMP(NOW()) AS now_ts FROM $attempts WHERE booking_id = %d FOR UPDATE",
+			$booking_id
+		)
+	);
+	$attempt_id    = null === $attempt ? 0 : (int) $attempt->id;
+	$attempt_state = null === $attempt ? 'pending' : (string) $attempt->state;
+	$attempt_count = null === $attempt ? 0 : (int) $attempt->attempt_count;
+	if ( null !== $attempt
+		&& ( $wallet_user_id !== (int) $attempt->wallet_user_id
+			|| $key !== (string) $attempt->idempotency_key
+			|| ! hash_equals( (string) $attempt->payload_hash, $hash ) ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'mismatch', $booking_id, $wallet_user_id, $actor_id, 'attempt_mismatch' );
+	}
+	if ( null !== $attempt && \ChillyLean\ProvisioningWorker::isTerminal( $attempt_state ) ) {
+		$reference = (string) $attempt->reference;
+		$reason    = (string) $attempt->reason;
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_duplicate( $booking_id, $wallet_user_id, $actor_id, $attempt_id, $attempt_state, $attempt_count, $reference, $reason );
+	}
+	$recovered = false;
+	if ( null !== $attempt && 'claimed' === $attempt_state ) {
+		$claimed_ts = null === $attempt->claimed_ts ? 0 : (int) $attempt->claimed_ts;
+		if ( ! \ChillyLean\ProvisioningWorker::leaseExpired( $claimed_ts, (int) $attempt->now_ts ) ) {
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
+			return chilly_provisioning_worker_duplicate( $booking_id, $wallet_user_id, $actor_id, $attempt_id, 'claimed', $attempt_count, '', 'claim_in_progress' );
+		}
+		$recovered = true;
+	}
+	if ( ! \ChillyLean\ProvisioningWorker::bookingEligible( (string) $booking->state ) ) {
+		$reason = \ChillyLean\ProvisioningWorker::bookingRefusalReason( (string) $booking->state );
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'refused', $booking_id, $wallet_user_id, $actor_id, $reason );
+	}
+	if ( ! \ChillyLean\ProvisioningWorker::transitionAllowed( $attempt_state, 'claimed' ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'invalid_transition' );
+	}
+	if ( $attempt_count >= \ChillyLean\ProvisioningWorker::MAX_ATTEMPTS ) {
+		// The bounded retry count is spent, for example a
+		// crash on the final claim: dead-letter, no new call.
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE $attempts SET state = 'dead-letter', reason = 'retry_bound_exhausted', updated_at = NOW() WHERE id = %d AND state = %s AND attempt_count = %d", $attempt_id, $attempt_state, $attempt_count ) );
+		$audited = 1 === (int) $updated && chilly_provisioning_worker_audit(
+			array(
+				'attempt_id'      => $attempt_id,
+				'booking_id'      => $booking_id,
+				'wallet_user_id'  => $wallet_user_id,
+				'actor_user_id'   => $actor_id,
+				'event'           => 'dead-letter',
+				'state'           => 'dead-letter',
+				'attempt_count'   => $attempt_count,
+				'reason'          => 'retry_bound_exhausted',
+				'idempotency_key' => $key,
+			)
+		);
+		if ( ! $audited || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
+			return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
+		}
+		return chilly_provisioning_worker_result( 'dead-letter', 'dead-letter', $booking_id, $attempt_id, $attempt_count, '', 'retry_bound_exhausted' );
+	}
+	if ( null === $attempt ) {
+		$inserted = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO $attempts (booking_id, wallet_user_id, idempotency_key, payload_hash, state, attempt_count) VALUES (%d, %d, %s, %s, 'pending', 0)",
+				$booking_id,
+				$wallet_user_id,
+				$key,
+				$hash
+			)
+		);
+		if ( 1 !== (int) $inserted ) {
+			chilly_provisioning_worker_tx( 'ROLLBACK' );
+			return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
+		}
+		$attempt_id = (int) $wpdb->insert_id;
+	}
+	$generation = $attempt_count + 1;
+	$claimed    = $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE $attempts SET state = 'claimed', attempt_count = %d, fixture_scenario = %s, reference = '', reason = '', claimed_at = NOW(), updated_at = NOW() WHERE id = %d AND state = %s AND attempt_count = %d",
+			$generation,
+			$scenario,
+			$attempt_id,
+			$attempt_state,
+			$attempt_count
+		)
+	);
+	$audited = 1 === (int) $claimed && chilly_provisioning_worker_audit(
+		array(
+			'attempt_id'      => $attempt_id,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_id,
+			'event'           => $recovered ? 'recovered' : 'claimed',
+			'state'           => 'claimed',
+			'attempt_count'   => $generation,
+			'reason'          => '',
+			'idempotency_key' => $key,
+		)
+	);
+	if ( ! $audited || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_provisioning_worker_reject( 'failed', $booking_id, $wallet_user_id, $actor_id, 'claim_failed' );
+	}
+	// Claim is durable before the fixture call. A crash here
+	// leaves a claimed attempt that lease recovery reclaims;
+	// the fixture adapter is the only supplier surface.
+	$payload = \ChillyLean\ProvisioningWorker::fixtureProvision( $scenario, $booking_id );
+	$outcome = \ChillyLean\ProvisioningWorker::interpretFixture( $payload );
+	unset( $payload );
+	$final_state = \ChillyLean\ProvisioningWorker::stateAfterOutcome( $outcome['outcome'], $generation );
+	$reason      = \ChillyLean\ProvisioningWorker::reasonFor( $outcome['outcome'], $final_state );
+	$reference   = 'succeeded' === $final_state ? $outcome['reference'] : '';
+	if ( ! \ChillyLean\ProvisioningWorker::transitionAllowed( 'claimed', $final_state ) ) {
+		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'invalid_transition' );
+	}
+	return chilly_provisioning_worker_complete( $booking_id, $wallet_user_id, $actor_id, $attempt_id, $generation, $final_state, $reason, $reference, $key );
+}
+
+
+/**
+ * Complete one claimed attempt, fenced by the attempt
+ * count. A stale worker whose lease was recovered returns
+ * the recovery result as duplicate instead of overwriting
+ * it. Failure leaves the attempt claimed for lease
+ * recovery; nothing is provisioned twice.
+ *
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_complete( int $booking_id, int $wallet_user_id, int $actor_id, int $attempt_id, int $generation, string $final_state, string $reason, string $reference, string $key ): array {
+	global $wpdb;
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	unset( $audit_table );
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
+		// Attempt stays claimed; lease recovery resolves it.
+		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
+	}
+	$current   = $wpdb->get_row( $wpdb->prepare( "SELECT state, attempt_count, reference, reason FROM $attempts WHERE id = %d FOR UPDATE", $attempt_id ) );
+	$completed = null !== $current && 'claimed' === (string) $current->state && $generation === (int) $current->attempt_count
+		? $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE $attempts SET state = %s, reference = %s, reason = %s, updated_at = NOW() WHERE id = %d AND state = 'claimed' AND attempt_count = %d",
+				$final_state,
+				$reference,
+				$reason,
+				$attempt_id,
+				$generation
+			)
+		)
+		: 0;
+	$audited = 1 === (int) $completed && chilly_provisioning_worker_audit(
+		array(
+			'attempt_id'      => $attempt_id,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_id,
+			'event'           => $final_state,
+			'state'           => $final_state,
+			'attempt_count'   => $generation,
+			'reason'          => $reason,
+			'idempotency_key' => $key,
+		)
+	);
+	if ( ! $audited ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		if ( null !== $current && ! ( 'claimed' === (string) $current->state && $generation === (int) $current->attempt_count ) ) {
+			// A recovery already finished this booking; this
+			// stale worker returns that first result instead.
+			return chilly_provisioning_worker_duplicate( $booking_id, $wallet_user_id, $actor_id, $attempt_id, (string) $current->state, (int) $current->attempt_count, (string) $current->reference, (string) $current->reason );
+		}
+		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
+	}
+	if ( ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+		return chilly_provisioning_worker_result( 'claimed', 'claimed', $booking_id, $attempt_id, $generation, '', 'completion_failed' );
+	}
+	return chilly_provisioning_worker_result( $final_state, $final_state, $booking_id, $attempt_id, $generation, $reference, $reason );
+}
+
+/**
+ * WordPress boundary: the actor comes from the current user
+ * and capability, never from request data.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced by run.
+ * @return array{state:string,attempt_state:string,booking_id:int,attempt_id:int,attempt_count:int,reference:string,reason:string}
+ */
+function chilly_provisioning_worker_run_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_provisioning_worker_run( $request, $actor );
+}
+
+/**
+ * Story 164 proof, once, test2 only, throwaway wallet
+ * 999020 and inventory product 999023. Success and replay,
+ * timeout retries to dead-letter, malformed failure,
+ * released and cancelled refusal, wrong-owner refusal,
+ * claimed duplicate, crash-after-claim recovery, admin run,
+ * booking row lock race, secret, cost and activation
+ * redaction, no wallet debit, migration repeat and
+ * downgrade shadow drop. Fixture proof only: no live
+ * supplier call, order, QR or email exists.
+ */
+function chilly_provisioning_worker_proof(): void {
+	if ( get_option( 'chilly_provisioning_worker_proof_v1' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	global $wpdb;
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $audit_table ) = chilly_provisioning_worker_tables();
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	unset( $journals );
+	$user    = 999020;
+	$product = 999023;
+	$admin   = array( 'id' => 999021, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner   = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$other   = array( 'id' => 999022, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$book    = static function ( string $operation, int $quantity, int $amount_cents, string $key, int $booking_id = 0 ) use ( $user, $product ): array {
+		return array(
+			'operation'       => $operation,
+			'wallet_user_id'  => 'stock' === $operation ? 0 : $user,
+			'product_id'      => ( 'capture' === $operation || 'release' === $operation ) ? 0 : $product,
+			'quantity'        => $quantity,
+			'amount_cents'    => $amount_cents,
+			'currency'        => 'USD',
+			'idempotency_key' => $key,
+			'booking_id'      => $booking_id,
+		);
+	};
+	$run = static function ( int $booking_id, string $scenario, array $actor ) use ( $user ): array {
+		return chilly_provisioning_worker_run(
+			array(
+				'booking_id'     => $booking_id,
+				'wallet_user_id' => $user,
+				'scenario'       => $scenario,
+			),
+			$actor
+		);
+	};
+	chilly_wallet_service_apply(
+		array(
+			'operation'            => 'credit',
+			'wallet_user_id'       => $user,
+			'amount_cents'         => 100000,
+			'currency'             => 'USD',
+			'idempotency_key'      => 'story164-proof-credit',
+			'hold_id'              => 0,
+			'reference_journal_id' => 0,
+		),
+		$admin
+	);
+	chilly_order_booking_apply( $book( 'stock', 10, 0, 'story164-proof-stock' ), $admin );
+	$reserve_one   = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-one' ), $owner );
+	$booking_one   = $reserve_one['booking_id'];
+	chilly_order_booking_apply( $book( 'capture', 0, 0, 'story164-proof-capture-one', $booking_one ), $owner );
+	$reserve_two   = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-two' ), $owner );
+	$booking_two   = $reserve_two['booking_id'];
+	$reserve_three = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-three' ), $owner );
+	$booking_three = $reserve_three['booking_id'];
+	$reserve_four  = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-four' ), $owner );
+	$booking_four  = $reserve_four['booking_id'];
+	chilly_order_booking_apply( $book( 'release', 0, 0, 'story164-proof-release-four', $booking_four ), $owner );
+	$reserve_five  = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-five' ), $owner );
+	$booking_five  = $reserve_five['booking_id'];
+	$reserve_six   = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-six' ), $owner );
+	$booking_six   = $reserve_six['booking_id'];
+	$reserve_seven = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story164-proof-reserve-seven' ), $owner );
+	$booking_seven = $reserve_seven['booking_id'];
+	// No cancelled booking state exists yet; simulate one on
+	// the throwaway booking so refusal is proved, not assumed.
+	$wpdb->query( $wpdb->prepare( "UPDATE $bookings SET state = 'cancelled' WHERE id = %d", $booking_seven ) );
+	if ( min( $booking_one, $booking_two, $booking_three, $booking_four, $booking_five, $booking_six, $booking_seven ) <= 0 ) {
+		return;
+	}
+	$balance_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$journal_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $legs_table WHERE user_id = %d", $user ) );
+	$success        = $run( $booking_one, 'success', $owner );
+	$replay         = $run( $booking_one, 'success', $owner );
+	$wrong_owner    = $run( $booking_one, 'success', $other );
+	$timeout_one    = $run( $booking_two, 'timeout', $owner );
+	$timeout_two    = $run( $booking_two, 'timeout', $owner );
+	$timeout_three  = $run( $booking_two, 'timeout', $owner );
+	$dead_replay    = $run( $booking_two, 'success', $owner );
+	$malformed      = $run( $booking_three, 'malformed', $owner );
+	$failed_replay  = $run( $booking_three, 'success', $owner );
+	$released       = $run( $booking_four, 'success', $owner );
+	$cancelled      = $run( $booking_seven, 'success', $owner );
+	$crash_timeout  = $run( $booking_five, 'timeout', $owner );
+	// Simulate a worker that claimed then crashed: claimed
+	// state, one more attempt, lease still running, then a
+	// duplicate run, then the lease expires and recovery runs.
+	$wpdb->query( $wpdb->prepare( "UPDATE $attempts SET state = 'claimed', attempt_count = 2, claimed_at = NOW() WHERE booking_id = %d", $booking_five ) );
+	$claimed_duplicate = $run( $booking_five, 'success', $owner );
+	$wpdb->query( $wpdb->prepare( "UPDATE $attempts SET claimed_at = DATE_SUB(NOW(), INTERVAL 1 DAY) WHERE booking_id = %d", $booking_five ) );
+	$recovered_run     = $run( $booking_five, 'success', $owner );
+	$admin_run         = $run( $booking_six, 'success', $admin );
+	$balance_after     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$journal_after     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $legs_table WHERE user_id = %d", $user ) );
+	// Race proof (story164-proof-race): one connection holds
+	// the booking row lock the worker takes before claiming,
+	// a second claiming the same row must wait and time out,
+	// then succeed after commit. Duplicate worker runs
+	// therefore serialise and cannot double-provision.
+	$race_ok = 0;
+	try {
+		$conn_a = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		$conn_b = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		if ( ! $conn_a->connect_errno && ! $conn_b->connect_errno ) {
+			$claim = "SELECT state FROM $bookings WHERE id = $booking_one FOR UPDATE";
+			$conn_a->query( 'START TRANSACTION' );
+			$conn_a->query( $claim );
+			$conn_b->query( 'SET SESSION innodb_lock_wait_timeout = 2' );
+			$conn_b->query( 'START TRANSACTION' );
+			try {
+				$blocked = false === $conn_b->query( $claim );
+			} catch ( mysqli_sql_exception $blocked_error ) {
+				$blocked = true;
+			}
+			$conn_b->query( 'ROLLBACK' );
+			$conn_a->query( 'COMMIT' );
+			$conn_b->query( 'START TRANSACTION' );
+			$after   = $conn_b->query( $claim );
+			$race_ok = $blocked && false !== $after ? 1 : 0;
+			$conn_b->query( 'ROLLBACK' );
+		}
+		$conn_a->close();
+		$conn_b->close();
+	} catch ( mysqli_sql_exception $race_error ) {
+		$race_ok = 0;
+	}
+	// Redaction proof: marker values and field names from the
+	// success fixture are absent from the stored attempt, the
+	// audit trail and every returned result.
+	$stored_attempt = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $attempts WHERE booking_id = %d", $booking_one ), ARRAY_A );
+	$stored_audit   = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $audit_table WHERE booking_id = %d", $booking_one ), ARRAY_A );
+	$surfaces       = (string) wp_json_encode( array( $stored_attempt, $stored_audit, $success, $replay ) );
+	$redacted       = 1;
+	foreach ( array( 'syn-p1', 'syn-p2', 'syn-p3', 'syn-p4', 'secretKey', 'wholesaleCost', 'activationCode', 'activation_secret' ) as $needle ) {
+		if ( false !== strpos( $surfaces, $needle ) ) {
+			$redacted = 0;
+		}
+	}
+	// Migration repeat changes nothing.
+	$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_provisioning_worker_migrate();
+	chilly_provisioning_worker_migrate();
+	$after        = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $before === $after
+		&& \ChillyLean\ProvisioningWorker::SCHEMA_VERSION === (int) get_option( 'chilly_provisioning_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_attempts = $wpdb->prefix . 'chilly_provisioning_attempts_shadow164';
+	$shadow_audit    = $wpdb->prefix . 'chilly_provisioning_audit_shadow164';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\ProvisioningWorker::dropSql( $shadow_attempts, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\ProvisioningWorker::createSql( $shadow_attempts, $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\ProvisioningWorker::dropSql( $shadow_attempts, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_attempts ) ) );
+	$downgrade_ok = $shadow_gone ? 1 : 0;
+	$attempt_rows = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT booking_id, state, attempt_count, reference FROM $attempts WHERE booking_id IN (%d, %d, %d, %d, %d, %d, %d)",
+			$booking_one,
+			$booking_two,
+			$booking_three,
+			$booking_four,
+			$booking_five,
+			$booking_six,
+			$booking_seven
+		)
+	);
+	$by_booking   = array();
+	foreach ( $attempt_rows as $row ) {
+		$by_booking[ (int) $row->booking_id ] = $row;
+	}
+	$admin_audit = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM $audit_table WHERE booking_id = %d AND actor_user_id = %d AND event = 'succeeded'",
+			$booking_six,
+			999021
+		)
+	);
+	$succeeded  = ( 'succeeded' === $success['state'] && 'succeeded' === $recovered_run['state'] && 'succeeded' === $admin_run['state'] ) ? 3 : 0;
+	$duplicate  = 0;
+	foreach ( array( $replay, $dead_replay, $failed_replay, $claimed_duplicate ) as $result ) {
+		if ( 'duplicate' === $result['state'] ) {
+			$duplicate++;
+		}
+	}
+	$retryable  = ( 'retryable' === $timeout_one['state'] && 'retryable' === $timeout_two['state'] && 'retryable' === $crash_timeout['state'] ) ? 3 : 0;
+	$deadletter = 'dead-letter' === $timeout_three['state'] ? 1 : 0;
+	$failed     = 'failed' === $malformed['state'] ? 1 : 0;
+	$refused    = ( 'refused' === $released['state'] && 'refused' === $cancelled['state'] ) ? 2 : 0;
+	$forbidden  = 'forbidden' === $wrong_owner['state'] ? 1 : 0;
+	$recovered  = 'succeeded' === $recovered_run['state'] && 3 === $recovered_run['attempt_count'] ? 1 : 0;
+	$nodebit    = $balance_before === $balance_after && $journal_before === $journal_after ? 1 : 0;
+	$audit_ok   = 1 === $admin_audit ? 1 : 0;
+	$rows_ok    = isset( $by_booking[ $booking_one ], $by_booking[ $booking_two ], $by_booking[ $booking_three ], $by_booking[ $booking_five ], $by_booking[ $booking_six ] )
+		&& ! isset( $by_booking[ $booking_four ] ) && ! isset( $by_booking[ $booking_seven ] )
+		&& 'succeeded' === (string) $by_booking[ $booking_one ]->state && 1 === (int) $by_booking[ $booking_one ]->attempt_count
+		&& 'fixture-ref-' . $booking_one === (string) $by_booking[ $booking_one ]->reference
+		&& $success['reference'] === $replay['reference']
+		&& 'dead-letter' === (string) $by_booking[ $booking_two ]->state && 3 === (int) $by_booking[ $booking_two ]->attempt_count
+		&& 'failed' === (string) $by_booking[ $booking_three ]->state && 1 === (int) $by_booking[ $booking_three ]->attempt_count
+		&& 'succeeded' === (string) $by_booking[ $booking_five ]->state && 3 === (int) $by_booking[ $booking_five ]->attempt_count
+		? 1 : 0;
+	if ( 3 !== $succeeded || 4 !== $duplicate || 3 !== $retryable || 1 !== $deadletter
+		|| 1 !== $failed || 2 !== $refused || 1 !== $forbidden || 1 !== $recovered
+		|| 1 !== $race_ok || 1 !== $redacted || 1 !== $nodebit || 1 !== $audit_ok
+		|| 1 !== $rows_ok || 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		return;
+	}
+	update_option(
+		'chilly_provisioning_worker_proof_v1',
+		array(
+			'succeeded'  => $succeeded,
+			'duplicate'  => $duplicate,
+			'retryable'  => $retryable,
+			'deadletter' => $deadletter,
+			'failed'     => $failed,
+			'refused'    => $refused,
+			'forbidden'  => $forbidden,
+			'recovered'  => $recovered,
+			'race'       => $race_ok,
+			'redacted'   => $redacted,
+			'nodebit'    => $nodebit,
+			'audit'      => $audit_ok,
+			'migration'  => $migration_ok,
+			'downgrade'  => $downgrade_ok,
+			'schema'     => (int) get_option( 'chilly_provisioning_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_provisioning_worker_proof', 28 );
+
+/** Story 164 proof marker for smoke; unknown renders fail values. */
+function chilly_provisioning_worker_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_provisioning_worker_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-provisioning-worker-proof="1" data-succeeded="' . esc_attr( $g( 'succeeded' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-retryable="' . esc_attr( $g( 'retryable' ) )
+		. '" data-deadletter="' . esc_attr( $g( 'deadletter' ) )
+		. '" data-failed="' . esc_attr( $g( 'failed' ) )
+		. '" data-refused="' . esc_attr( $g( 'refused' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-recovered="' . esc_attr( $g( 'recovered' ) )
+		. '" data-race="' . esc_attr( $g( 'race' ) )
+		. '" data-redacted="' . esc_attr( $g( 'redacted' ) )
+		. '" data-nodebit="' . esc_attr( $g( 'nodebit' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>provisioning worker proof</p>';
+}
+add_action( 'wp_footer', 'chilly_provisioning_worker_marker', 35 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
