@@ -563,13 +563,6 @@ final class SweepRouteCore {
 	}
 
 	/**
-	 * Classify a decoded webhook against the order binding.
-	 * Returns 'ok' or a rejection reason. Exact amount only: under and
-	 * over payment both fail closed for manual review.
-	 *
-	 * @param array<string,mixed> $data Decoded payload.
-	 */
-	/**
 	 * Classify a non-completion webhook. Returns 'ack' only for a
 	 * known inform-only event whose eventId matches the delivery
 	 * header; the caller must already have verified the signature.
@@ -594,6 +587,13 @@ final class SweepRouteCore {
 		return 'ack';
 	}
 
+	/**
+	 * Classify a decoded webhook against the order binding.
+	 * Returns 'ok' or a rejection reason. Exact amount only: under and
+	 * over payment both fail closed for manual review.
+	 *
+	 * @param array<string,mixed> $data Decoded payload.
+	 */
 	public static function classify_webhook( array $data, string $invoice_id, string $expected_units, string $header_event_id ): string {
 		if ( self::EVENT_COMPLETE !== ( $data['event'] ?? null ) ) {
 			return 'unsupported_event';
