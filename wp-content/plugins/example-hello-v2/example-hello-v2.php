@@ -2558,6 +2558,919 @@ function chilly_provisioning_worker_marker(): void {
 add_action( 'wp_footer', 'chilly_provisioning_worker_marker', 35 );
 
 /**
+ * Story 165: dry-run refund, cancel and revoke on the Story
+ * 157 booking, Story 156 wallet, Story 155 journal and
+ * Story 164 provisioning attempt. Cancel delegates the hold
+ * and inventory release to the Story 157 booking service
+ * under a deterministic key, so its money logic is never
+ * duplicated; refund posts one balanced reversal journal
+ * and credits the owner wallet in one transaction; revoke
+ * records state only for a fixture-provisioned reference
+ * and calls no supplier. Test2 host only, dry-run ON, no
+ * public trigger, no external payment rail, payout or real
+ * refund.
+ *
+ * @return array{0:string,1:string} Actions and audit table names.
+ */
+function chilly_refund_cancel_tables(): array {
+	global $wpdb;
+	return array(
+		$wpdb->prefix . 'chilly_refund_actions',
+		$wpdb->prefix . 'chilly_refund_audit',
+	);
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_refund_cancel_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	global $wpdb;
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	$exists = array();
+	foreach ( array( $actions, $audit_table ) as $table ) {
+		$exists[] = $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( ! in_array( false, $exists, true )
+		&& \ChillyLean\RefundCancelRevoke::SCHEMA_VERSION === (int) get_option( 'chilly_refund_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\RefundCancelRevoke::createSql( $actions, $audit_table, $wpdb->get_charset_collate() );
+	if ( 2 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$ok = true;
+	foreach ( array( $actions, $audit_table ) as $table ) {
+		$ok = $ok && $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+	if ( $ok ) {
+		update_option( 'chilly_refund_schema_version', \ChillyLean\RefundCancelRevoke::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_refund_cancel_migrate', 10 );
+
+/**
+ * Append one audit row. Audit is insert-only: no update or
+ * delete path exists, and only allowlisted fields are
+ * stored. Returns false when the row did not land, so
+ * callers fail closed instead of acting unaudited.
+ *
+ * @param array{action_id:int,booking_id:int,wallet_user_id:int,actor_user_id:int,operation:string,event:string,amount_cents:int,journal_id:int,reason:string,idempotency_key:string} $row Audit fields.
+ */
+function chilly_refund_cancel_audit( array $row ): bool {
+	global $wpdb;
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	unset( $actions );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (action_id, booking_id, wallet_user_id, actor_user_id, operation, event, amount_cents, journal_id, reason, idempotency_key) VALUES (%d, %d, %d, %d, %s, %s, %d, %d, %s, %s)",
+			$row['action_id'],
+			$row['booking_id'],
+			$row['wallet_user_id'],
+			$row['actor_user_id'],
+			$row['operation'],
+			$row['event'],
+			$row['amount_cents'],
+			$row['journal_id'],
+			$row['reason'],
+			$row['idempotency_key']
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Build one allowlisted action result. Every return path
+ * goes through the core public view, so secret, cost and
+ * activation fields cannot reach any caller surface.
+ *
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_result( string $state, string $operation, int $booking_id, int $action_id, int $journal_id, int $amount_cents, string $booking_state, string $reference, string $reason ): array {
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	return \ChillyLean\RefundCancelRevoke::publicView(
+		array(
+			'state'         => $state,
+			'operation'     => $operation,
+			'booking_id'    => $booking_id,
+			'action_id'     => $action_id,
+			'journal_id'    => $journal_id,
+			'amount_cents'  => $amount_cents,
+			'booking_state' => $booking_state,
+			'reference'     => $reference,
+			'reason'        => $reason,
+		)
+	);
+}
+
+/**
+ * Audit one refused outcome and build its result. A
+ * refusal creates no action row and moves no money.
+ *
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_reject( string $state, string $operation, int $booking_id, int $wallet_user_id, int $actor_user_id, int $amount_cents, string $idempotency_key, string $reason ): array {
+	$audited = chilly_refund_cancel_audit(
+		array(
+			'action_id'       => 0,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_user_id,
+			'operation'       => $operation,
+			'event'           => $state,
+			'amount_cents'    => $amount_cents,
+			'journal_id'       => 0,
+			'reason'          => $reason,
+			'idempotency_key' => $idempotency_key,
+		)
+	);
+	return chilly_refund_cancel_result( $audited ? $state : 'failed', $operation, $booking_id, 0, 0, $amount_cents, '', '', $reason );
+}
+
+/**
+ * Audit one duplicate replay and return the first action
+ * result unchanged. No money moves and no state changes
+ * on a replay; a duplicate revoke is safe by contract.
+ *
+ * @param object $row First action row for the booking and operation.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_duplicate( object $row, int $wallet_user_id, int $actor_user_id ): array {
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	$operation = (string) $row->operation;
+	$audited   = chilly_refund_cancel_audit(
+		array(
+			'action_id'       => (int) $row->id,
+			'booking_id'      => (int) $row->booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_user_id,
+			'operation'       => $operation,
+			'event'           => 'duplicate',
+			'amount_cents'    => (int) $row->amount_cents,
+			'journal_id'       => (int) $row->journal_id,
+			'reason'          => '',
+			'idempotency_key' => (string) $row->idempotency_key,
+		)
+	);
+	return chilly_refund_cancel_result(
+		$audited ? 'duplicate' : 'failed',
+		$operation,
+		(int) $row->booking_id,
+		(int) $row->id,
+		(int) $row->journal_id,
+		(int) $row->amount_cents,
+		\ChillyLean\RefundCancelRevoke::stateAfter( $operation ),
+		'revoke' === $operation ? (string) $row->reference : '',
+		''
+	);
+}
+
+/**
+ * Read the booking, its provisioning attempt and its
+ * applied Story 165 actions without locking. Callers that
+ * move money re-read what they need under row locks.
+ *
+ * @return array{booking:?object,provisioning_state:string,provisioning_reference:string,applied:array<int,string>,actions:array<string,object>}
+ */
+function chilly_refund_cancel_context( int $booking_id ): array {
+	global $wpdb;
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $provisioning_audit ) = chilly_provisioning_worker_tables();
+	unset( $provisioning_audit );
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	unset( $audit_table );
+	$booking = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, product_id, quantity, amount_cents, currency, state, hold_id, capture_journal_id, release_journal_id FROM $bookings WHERE id = %d", $booking_id ) );
+	$attempt = $wpdb->get_row( $wpdb->prepare( "SELECT state, reference FROM $attempts WHERE booking_id = %d", $booking_id ) );
+	$rows    = $wpdb->get_results( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE booking_id = %d", $booking_id ) );
+	$applied = array();
+	$by_op   = array();
+	foreach ( (array) $rows as $row ) {
+		$by_op[ (string) $row->operation ] = $row;
+		if ( 'applied' === (string) $row->state ) {
+			$applied[] = (string) $row->operation;
+		}
+	}
+	return array(
+		'booking'                => $booking,
+		'provisioning_state'     => null === $attempt ? '' : (string) $attempt->state,
+		'provisioning_reference' => null === $attempt ? '' : (string) $attempt->reference,
+		'applied'                => $applied,
+		'actions'                => $by_op,
+	);
+}
+
+/**
+ * Cancel one unused reserved booking. The hold and
+ * inventory release is delegated to the Story 157 booking
+ * service under a deterministic per-booking key, claimed
+ * in the Story 165 action table before the delegation, so
+ * a crash between the release and the record finalises on
+ * retry instead of releasing twice.
+ *
+ * @param array{operation:string,booking_id:int,wallet_user_id:int,amount_cents:int,currency:string,idempotency_key:string} $clean Clean request.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_cancel( array $clean, array $actor ): array {
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	$booking_id     = (int) $clean['booking_id'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$amount_cents   = (int) $clean['amount_cents'];
+	$key            = (string) $clean['idempotency_key'];
+	$actor_id       = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$hash           = \ChillyLean\RefundCancelRevoke::payloadHash( $clean );
+	global $wpdb;
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	unset( $audit_table );
+	$claim = $wpdb->get_row( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE idempotency_key = %s", $key ) );
+	if ( null !== $claim && ! hash_equals( (string) $claim->payload_hash, $hash ) ) {
+		return chilly_refund_cancel_reject( 'mismatch', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'payload_mismatch' );
+	}
+	if ( null !== $claim && 'applied' === (string) $claim->state ) {
+		return chilly_refund_cancel_duplicate( $claim, $wallet_user_id, $actor_id );
+	}
+	$context = chilly_refund_cancel_context( $booking_id );
+	$booking = $context['booking'];
+	if ( null === $booking ) {
+		return chilly_refund_cancel_reject( 'invalid', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'booking_not_found' );
+	}
+	if ( $wallet_user_id !== (int) $booking->wallet_user_id ) {
+		return chilly_refund_cancel_reject( 'forbidden', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'wrong_owner' );
+	}
+	if ( $amount_cents !== (int) $booking->amount_cents || 'USD' !== (string) $booking->currency ) {
+		return chilly_refund_cancel_reject( 'mismatch', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'amount_mismatch' );
+	}
+	$reason = \ChillyLean\RefundCancelRevoke::eligibility( 'cancel', (string) $booking->state, $context['provisioning_state'], $context['applied'] );
+	if ( '' !== $reason ) {
+		if ( null !== $claim && 'claimed' === (string) $claim->state ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE $actions SET state = 'refused', reason = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'claimed'", $reason, (int) $claim->id ) );
+		}
+		return chilly_refund_cancel_reject( 'refused', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, $reason );
+	}
+	$action_id = null === $claim ? 0 : (int) $claim->id;
+	if ( 0 === $action_id ) {
+		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $actions (booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, amount_cents) VALUES (%d, %d, 'cancel', %s, %s, 'claimed', %d)", $booking_id, $wallet_user_id, $key, $hash, $amount_cents ) );
+		if ( 1 === (int) $inserted ) {
+			$action_id = (int) $wpdb->insert_id;
+			chilly_refund_cancel_audit(
+				array(
+					'action_id'       => $action_id,
+					'booking_id'      => $booking_id,
+					'wallet_user_id'  => $wallet_user_id,
+					'actor_user_id'   => $actor_id,
+					'operation'       => 'cancel',
+					'event'           => 'claimed',
+					'amount_cents'    => $amount_cents,
+					'journal_id'       => 0,
+					'reason'          => '',
+					'idempotency_key' => $key,
+				)
+			);
+		} else {
+			// A racing cancel settled the unique keys first:
+			// replay, refuse or recover from its row instead.
+			$context = chilly_refund_cancel_context( $booking_id );
+			$row     = $context['actions']['cancel'] ?? null;
+			if ( null !== $row && 'applied' === (string) $row->state ) {
+				return chilly_refund_cancel_duplicate( $row, $wallet_user_id, $actor_id );
+			}
+			if ( null !== $row && 'refused' === (string) $row->state ) {
+				return chilly_refund_cancel_reject( 'refused', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, (string) $row->reason );
+			}
+			if ( null === $row ) {
+				return chilly_refund_cancel_reject( 'failed', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'claim_failed' );
+			}
+			$action_id = (int) $row->id;
+		}
+	}
+	$release = chilly_order_booking_apply(
+		array(
+			'operation'       => 'release',
+			'wallet_user_id'  => $wallet_user_id,
+			'product_id'      => 0,
+			'quantity'        => 0,
+			'amount_cents'    => 0,
+			'currency'        => 'USD',
+			'idempotency_key' => \ChillyLean\RefundCancelRevoke::bookingCancelKey( $booking_id ),
+			'booking_id'      => $booking_id,
+		),
+		$actor
+	);
+	if ( in_array( $release['state'], array( 'applied', 'duplicate' ), true ) && $release['journal_id'] > 0 ) {
+		$journal_id = (int) $release['journal_id'];
+		$updated    = $wpdb->query( $wpdb->prepare( "UPDATE $actions SET state = 'applied', journal_id = %d, updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'claimed'", $journal_id, $action_id ) );
+		if ( 1 !== (int) $updated ) {
+			$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE id = %d", $action_id ) );
+			if ( null !== $row && 'applied' === (string) $row->state ) {
+				return chilly_refund_cancel_duplicate( $row, $wallet_user_id, $actor_id );
+			}
+			return chilly_refund_cancel_reject( 'failed', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'claim_failed' );
+		}
+		$audited = chilly_refund_cancel_audit(
+			array(
+				'action_id'       => $action_id,
+				'booking_id'      => $booking_id,
+				'wallet_user_id'  => $wallet_user_id,
+				'actor_user_id'   => $actor_id,
+				'operation'       => 'cancel',
+				'event'           => 'applied',
+				'amount_cents'    => $amount_cents,
+				'journal_id'      => $journal_id,
+				'reason'          => '',
+				'idempotency_key' => $key,
+			)
+		);
+		return chilly_refund_cancel_result( $audited ? 'applied' : 'failed', 'cancel', $booking_id, $action_id, $journal_id, $amount_cents, 'cancelled', '', '' );
+	}
+	// The booking layer refused: re-read the state and name
+	// the refusal from the state machine, never from the
+	// delegated result text.
+	$context = chilly_refund_cancel_context( $booking_id );
+	$reason  = null === $context['booking'] ? 'booking_not_found'
+		: \ChillyLean\RefundCancelRevoke::eligibility( 'cancel', (string) $context['booking']->state, $context['provisioning_state'], $context['applied'] );
+	if ( '' === $reason ) {
+		$reason = 'booking_not_cancellable';
+	}
+	$wpdb->query( $wpdb->prepare( "UPDATE $actions SET state = 'refused', reason = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'claimed'", $reason, $action_id ) );
+	return chilly_refund_cancel_reject( 'refused', 'cancel', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, $reason );
+}
+
+/**
+ * Refund one captured booking in a single transaction:
+ * wallet row lock, booking row lock, conditional wallet
+ * credit, one balanced reversal journal naming the
+ * capture journal it reverses, old-ledger mirror, booking
+ * state, action row and audit row. No external rail.
+ *
+ * @param array{operation:string,booking_id:int,wallet_user_id:int,amount_cents:int,currency:string,idempotency_key:string} $clean Clean request.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_refund( array $clean, array $actor ): array {
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	require_once __DIR__ . '/src/WalletService.php';
+	require_once __DIR__ . '/src/DoubleEntryLedger.php';
+	$booking_id     = (int) $clean['booking_id'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$amount_cents   = (int) $clean['amount_cents'];
+	$key            = (string) $clean['idempotency_key'];
+	$actor_id       = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$hash           = \ChillyLean\RefundCancelRevoke::payloadHash( $clean );
+	$legs           = \ChillyLean\RefundCancelRevoke::legs( 'refund', $wallet_user_id, $amount_cents );
+	if ( ! \ChillyLean\DoubleEntryLedger::validate( 'refund', 'USD', $legs, $key )->isOk() ) {
+		return chilly_refund_cancel_reject( 'invalid', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'invalid_request' );
+	}
+	global $wpdb;
+	$wallets    = $wpdb->prefix . 'chilly_wallets';
+	$old_ledger = $wpdb->prefix . 'chilly_ledger';
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $provisioning_audit ) = chilly_provisioning_worker_tables();
+	unset( $provisioning_audit );
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	unset( $audit_table );
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
+		return chilly_refund_cancel_reject( 'failed', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'claim_failed' );
+	}
+	$wallet_row = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $wallets (user_id, balance_cents) VALUES (%d, 0)", $wallet_user_id ) );
+	$balance    = false === $wallet_row ? null : $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM $wallets WHERE user_id = %d FOR UPDATE", $wallet_user_id ) );
+	$booking    = null === $balance ? null : $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, amount_cents, currency, state, capture_journal_id FROM $bookings WHERE id = %d FOR UPDATE", $booking_id ) );
+	if ( null === $balance || null === $booking ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'invalid', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'booking_not_found' );
+	}
+	if ( $wallet_user_id !== (int) $booking->wallet_user_id ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'forbidden', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'wrong_owner' );
+	}
+	if ( $amount_cents !== (int) $booking->amount_cents || 'USD' !== (string) $booking->currency ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'mismatch', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'amount_mismatch' );
+	}
+	$claim = $wpdb->get_row( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE idempotency_key = %s FOR UPDATE", $key ) );
+	if ( null !== $claim && ! hash_equals( (string) $claim->payload_hash, $hash ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'mismatch', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'payload_mismatch' );
+	}
+	if ( null !== $claim && 'applied' === (string) $claim->state ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_duplicate( $claim, $wallet_user_id, $actor_id );
+	}
+	$attempt = $wpdb->get_row( $wpdb->prepare( "SELECT state FROM $attempts WHERE booking_id = %d FOR UPDATE", $booking_id ) );
+	$applied_rows = $wpdb->get_results( $wpdb->prepare( "SELECT operation FROM $actions WHERE booking_id = %d AND state = 'applied'", $booking_id ) );
+	$applied = array();
+	foreach ( (array) $applied_rows as $applied_row ) {
+		$applied[] = (string) $applied_row->operation;
+	}
+	$reason = \ChillyLean\RefundCancelRevoke::eligibility( 'refund', (string) $booking->state, null === $attempt ? '' : (string) $attempt->state, $applied );
+	if ( '' !== $reason ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'refused', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, $reason );
+	}
+	$balance_cents = (int) $balance;
+	$allowed       = \ChillyLean\WalletService::balanceAllows( 'refund', $balance_cents, $amount_cents );
+	if ( ! $allowed->isOk() ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'overflow', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'amount_overflow' );
+	}
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $wallets SET balance_cents = balance_cents + %d WHERE user_id = %d AND balance_cents <= %d", $amount_cents, $wallet_user_id, \ChillyLean\WalletService::MAX_CENTS - $amount_cents ) );
+	if ( 1 !== (int) $updated ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'failed', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'claim_failed' );
+	}
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $journals (idempotency_key, payload_hash, kind, currency, total_cents, reverses_journal_id) VALUES (%s, %s, 'refund', 'USD', %d, %d)", $key, $hash, $amount_cents, (int) $booking->capture_journal_id ) );
+	if ( 1 !== (int) $inserted ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		$journal = $wpdb->get_row( $wpdb->prepare( "SELECT id FROM $journals WHERE idempotency_key = %s", $key ) );
+		return chilly_refund_cancel_reject( null !== $journal ? 'mismatch' : 'failed', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, null !== $journal ? 'payload_mismatch' : 'claim_failed' );
+	}
+	$journal_id = (int) $wpdb->insert_id;
+	$writes_ok  = $journal_id > 0;
+	if ( $writes_ok ) {
+		foreach ( $legs as $leg ) {
+			$leg_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $legs_table (journal_id, account, user_id, org_id, cents) VALUES (%d, %s, %d, %d, %d)", $journal_id, $leg['account'], $leg['user_id'], $leg['org_id'], $leg['cents'] ) );
+			if ( 1 !== (int) $leg_inserted ) {
+				$writes_ok = false;
+				break;
+			}
+		}
+	}
+	if ( $writes_ok ) {
+		$booking_updated = $wpdb->query( $wpdb->prepare( "UPDATE $bookings SET state = 'refunded', updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'captured'", $booking_id ) );
+		$writes_ok       = 1 === (int) $booking_updated;
+	}
+	if ( $writes_ok ) {
+		$mirrored  = $wpdb->insert(
+			$old_ledger,
+			array(
+				'user_id' => $wallet_user_id,
+				'cents'   => $amount_cents,
+				'kind'    => 'booking_refund',
+			)
+		);
+		$writes_ok = 1 === (int) $mirrored;
+	}
+	$action_id = 0;
+	if ( $writes_ok ) {
+		$action_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $actions (booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents) VALUES (%d, %d, 'refund', %s, %s, 'applied', %d, %d)", $booking_id, $wallet_user_id, $key, $hash, $journal_id, $amount_cents ) );
+		$writes_ok       = 1 === (int) $action_inserted;
+		$action_id       = $writes_ok ? (int) $wpdb->insert_id : 0;
+	}
+	if ( $writes_ok ) {
+		$writes_ok = chilly_refund_cancel_audit(
+			array(
+				'action_id'       => $action_id,
+				'booking_id'      => $booking_id,
+				'wallet_user_id'  => $wallet_user_id,
+				'actor_user_id'   => $actor_id,
+				'operation'       => 'refund',
+				'event'           => 'applied',
+				'amount_cents'    => $amount_cents,
+				'journal_id'      => $journal_id,
+				'reason'          => '',
+				'idempotency_key' => $key,
+			)
+		);
+	}
+	if ( ! $writes_ok || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'failed', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'claim_failed' );
+	}
+	return chilly_refund_cancel_result( 'applied', 'refund', $booking_id, $action_id, $journal_id, $amount_cents, 'refunded', '', '' );
+}
+
+/**
+ * Revoke one fixture-provisioned reference. State only:
+ * the Story 165 action record becomes the revocation
+ * record, the Story 164 attempt row is never rewritten,
+ * no supplier is called and no money moves. A duplicate
+ * revoke is safe and replays the first record.
+ *
+ * @param array{operation:string,booking_id:int,wallet_user_id:int,amount_cents:int,currency:string,idempotency_key:string} $clean Clean request.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_revoke( array $clean, array $actor ): array {
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	$booking_id     = (int) $clean['booking_id'];
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$key            = (string) $clean['idempotency_key'];
+	$actor_id       = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$hash           = \ChillyLean\RefundCancelRevoke::payloadHash( $clean );
+	global $wpdb;
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $provisioning_audit ) = chilly_provisioning_worker_tables();
+	unset( $provisioning_audit );
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	unset( $audit_table );
+	if ( ! chilly_provisioning_worker_tx( 'START TRANSACTION' ) ) {
+		return chilly_refund_cancel_reject( 'failed', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, 'claim_failed' );
+	}
+	$booking = $wpdb->get_row( $wpdb->prepare( "SELECT wallet_user_id, state FROM $bookings WHERE id = %d FOR UPDATE", $booking_id ) );
+	if ( null === $booking ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'invalid', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, 'booking_not_found' );
+	}
+	if ( $wallet_user_id !== (int) $booking->wallet_user_id ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'forbidden', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, 'wrong_owner' );
+	}
+	$attempt = $wpdb->get_row( $wpdb->prepare( "SELECT state, reference FROM $attempts WHERE booking_id = %d FOR UPDATE", $booking_id ) );
+	$claim   = $wpdb->get_row( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE idempotency_key = %s FOR UPDATE", $key ) );
+	if ( null !== $claim && ! hash_equals( (string) $claim->payload_hash, $hash ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'mismatch', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, 'payload_mismatch' );
+	}
+	if ( null !== $claim && 'applied' === (string) $claim->state ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_duplicate( $claim, $wallet_user_id, $actor_id );
+	}
+	$applied_rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE booking_id = %d AND state = 'applied'", $booking_id ) );
+	$applied = array();
+	$first_revoke = null;
+	foreach ( (array) $applied_rows as $applied_row ) {
+		$applied[] = (string) $applied_row->operation;
+		if ( 'revoke' === (string) $applied_row->operation ) {
+			$first_revoke = $applied_row;
+		}
+	}
+	if ( null !== $first_revoke ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_duplicate( $first_revoke, $wallet_user_id, $actor_id );
+	}
+	$reason = \ChillyLean\RefundCancelRevoke::eligibility( 'revoke', (string) $booking->state, null === $attempt ? '' : (string) $attempt->state, $applied );
+	if ( '' !== $reason ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'refused', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, $reason );
+	}
+	$reference       = null === $attempt ? '' : (string) $attempt->reference;
+	$action_inserted = $wpdb->query( $wpdb->prepare( "INSERT INTO $actions (booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference) VALUES (%d, %d, 'revoke', %s, %s, 'applied', 0, 0, %s)", $booking_id, $wallet_user_id, $key, $hash, $reference ) );
+	$action_id       = 1 === (int) $action_inserted ? (int) $wpdb->insert_id : 0;
+	$audited         = $action_id > 0 && chilly_refund_cancel_audit(
+		array(
+			'action_id'       => $action_id,
+			'booking_id'      => $booking_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'actor_user_id'   => $actor_id,
+			'operation'       => 'revoke',
+			'event'           => 'applied',
+			'amount_cents'    => 0,
+			'journal_id'      => 0,
+			'reason'          => '',
+			'idempotency_key' => $key,
+		)
+	);
+	if ( ! $audited || ! chilly_provisioning_worker_tx( 'COMMIT' ) ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'failed', 'revoke', $booking_id, $wallet_user_id, $actor_id, 0, $key, 'claim_failed' );
+	}
+	return chilly_refund_cancel_result( 'applied', 'revoke', $booking_id, $action_id, 0, 0, 'revoked', $reference, '' );
+}
+
+/**
+ * Apply one refund, cancel or revoke action, internal
+ * code only. Request keys: operation, booking_id,
+ * wallet_user_id, amount_cents, currency, idempotency_key.
+ * Actor keys: id, roles, can_manage.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_apply( array $request, array $actor ): array {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return chilly_refund_cancel_result( 'failed', '', 0, 0, 0, 0, '', '', 'host_not_allowed' );
+	}
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	$raw_operation = $request['operation'] ?? null;
+	$raw_booking   = $request['booking_id'] ?? null;
+	$raw_wallet    = $request['wallet_user_id'] ?? null;
+	$raw_amount    = $request['amount_cents'] ?? null;
+	$raw_currency  = $request['currency'] ?? null;
+	$raw_key       = $request['idempotency_key'] ?? null;
+	$actor_id      = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$audit_op      = is_string( $raw_operation ) && in_array( $raw_operation, \ChillyLean\RefundCancelRevoke::OPERATIONS, true ) ? $raw_operation : '';
+	$audit_booking = is_int( $raw_booking ) && $raw_booking > 0 ? $raw_booking : 0;
+	$audit_wallet  = is_int( $raw_wallet ) && $raw_wallet > 0 ? $raw_wallet : 0;
+	$audit_amount  = is_int( $raw_amount ) ? $raw_amount : 0;
+	$audit_key     = is_string( $raw_key ) && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/', $raw_key ) ? $raw_key : '';
+	$valid         = \ChillyLean\RefundCancelRevoke::validateRequest( $raw_operation, $raw_booking, $raw_wallet, $raw_amount, $raw_currency, $raw_key );
+	if ( ! $valid->isOk() ) {
+		$state = 'amount overflow' === $valid->error() ? 'overflow' : 'invalid';
+		return chilly_refund_cancel_reject( $state, $audit_op, $audit_booking, $audit_wallet, $actor_id, $audit_amount, $audit_key, 'invalid_request' );
+	}
+	$clean = $valid->value();
+	if ( ! \ChillyLean\RefundCancelRevoke::authorize( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, (int) $clean['wallet_user_id'] ) ) {
+		return chilly_refund_cancel_reject( 'forbidden', (string) $clean['operation'], (int) $clean['booking_id'], (int) $clean['wallet_user_id'], $actor_id, (int) $clean['amount_cents'], (string) $clean['idempotency_key'], 'wrong_owner' );
+	}
+	return match ( (string) $clean['operation'] ) {
+		'cancel' => chilly_refund_cancel_cancel( $clean, $actor ),
+		'refund' => chilly_refund_cancel_refund( $clean, $actor ),
+		'revoke' => chilly_refund_cancel_revoke( $clean, $actor ),
+		default => chilly_refund_cancel_reject( 'invalid', (string) $clean['operation'], (int) $clean['booking_id'], (int) $clean['wallet_user_id'], $actor_id, (int) $clean['amount_cents'], (string) $clean['idempotency_key'], 'invalid_request' ),
+	};
+}
+
+/**
+ * WordPress boundary: the actor comes from the current
+ * user and capability, never from request data.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced by apply.
+ * @return array{state:string,operation:string,booking_id:int,action_id:int,journal_id:int,amount_cents:int,booking_state:string,reference:string,reason:string}
+ */
+function chilly_refund_cancel_apply_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_refund_cancel_apply( $request, $actor );
+}
+
+/**
+ * Story 165 proof, once, test2 only, throwaway wallet
+ * 999030 and inventory product 999033. Cancel of a reserved
+ * booking, refund of a captured booking, revoke of a
+ * fixture-provisioned booking, duplicate replays, mismatch
+ * and amount refusals, wrong-owner refusal, provisioned,
+ * used, released and not-captured refusals, invalid shapes,
+ * unknown booking, money conservation across wallet,
+ * journal and old ledger, booking row lock race, secret,
+ * cost and activation redaction, migration repeat and
+ * downgrade shadow drop. Dry-run records only: no real
+ * refund, payment, payout, provisioning or supplier call.
+ */
+function chilly_refund_cancel_proof(): void {
+	if ( get_option( 'chilly_refund_cancel_proof_v1' ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/RefundCancelRevoke.php';
+	global $wpdb;
+	list( $inventory, $bookings, $booking_claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $booking_claims, $booking_audit );
+	list( $attempts, $provisioning_audit ) = chilly_provisioning_worker_tables();
+	unset( $provisioning_audit );
+	list( $actions, $audit_table ) = chilly_refund_cancel_tables();
+	list( $journals, $legs_table ) = chilly_ledger_journal_tables();
+	unset( $journals );
+	$user    = 999030;
+	$product = 999033;
+	$admin   = array( 'id' => 999031, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner   = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$other   = array( 'id' => 999032, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$book    = static function ( string $operation, int $quantity, int $amount_cents, string $key, int $booking_id = 0 ) use ( $user, $product ): array {
+		return array(
+			'operation'       => $operation,
+			'wallet_user_id'  => 'stock' === $operation ? 0 : $user,
+			'product_id'      => ( 'capture' === $operation || 'release' === $operation ) ? 0 : $product,
+			'quantity'        => $quantity,
+			'amount_cents'    => $amount_cents,
+			'currency'        => 'USD',
+			'idempotency_key' => $key,
+			'booking_id'      => $booking_id,
+		);
+	};
+	$rc = static function ( string $operation, int $booking_id, mixed $amount_cents, array $actor, string $key, string $currency = 'USD' ) use ( $user ): array {
+		return chilly_refund_cancel_apply(
+			array(
+				'operation'       => $operation,
+				'booking_id'      => $booking_id,
+				'wallet_user_id'  => $user,
+				'amount_cents'    => $amount_cents,
+				'currency'        => $currency,
+				'idempotency_key' => $key,
+			),
+			$actor
+		);
+	};
+	chilly_wallet_service_apply(
+		array(
+			'operation'            => 'credit',
+			'wallet_user_id'       => $user,
+			'amount_cents'         => 100000,
+			'currency'             => 'USD',
+			'idempotency_key'      => 'story165-proof-credit',
+			'hold_id'              => 0,
+			'reference_journal_id' => 0,
+		),
+		$admin
+	);
+	chilly_order_booking_apply( $book( 'stock', 10, 0, 'story165-proof-stock' ), $admin );
+	$reserve_one   = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story165-proof-reserve-one' ), $owner );
+	$booking_one   = $reserve_one['booking_id'];
+	$reserve_two   = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story165-proof-reserve-two' ), $owner );
+	$booking_two   = $reserve_two['booking_id'];
+	chilly_order_booking_apply( $book( 'capture', 0, 0, 'story165-proof-capture-two', $booking_two ), $owner );
+	$reserve_three = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story165-proof-reserve-three' ), $owner );
+	$booking_three = $reserve_three['booking_id'];
+	chilly_order_booking_apply( $book( 'capture', 0, 0, 'story165-proof-capture-three', $booking_three ), $owner );
+	$provisioned   = chilly_provisioning_worker_run(
+		array(
+			'booking_id'     => $booking_three,
+			'wallet_user_id' => $user,
+			'scenario'       => 'success',
+		),
+		$owner
+	);
+	$reserve_four  = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story165-proof-reserve-four' ), $owner );
+	$booking_four  = $reserve_four['booking_id'];
+	$reserve_five  = chilly_order_booking_apply( $book( 'reserve', 1, 1000, 'story165-proof-reserve-five' ), $owner );
+	$booking_five  = $reserve_five['booking_id'];
+	chilly_order_booking_apply( $book( 'release', 0, 0, 'story165-proof-release-five', $booking_five ), $owner );
+	if ( min( $booking_one, $booking_two, $booking_three, $booking_four, $booking_five ) <= 0
+		|| 'succeeded' !== $provisioned['state'] ) {
+		return;
+	}
+	$cancel_one        = $rc( 'cancel', $booking_one, 1000, $owner, 'story165-proof-cancel-one' );
+	$cancel_dup        = $rc( 'cancel', $booking_one, 1000, $owner, 'story165-proof-cancel-one' );
+	$cancel_again      = $rc( 'cancel', $booking_one, 1000, $owner, 'story165-proof-cancel-again' );
+	$cancel_key_reuse  = $rc( 'cancel', $booking_one, 2000, $owner, 'story165-proof-cancel-one' );
+	$refund_two        = $rc( 'refund', $booking_two, 1000, $owner, 'story165-proof-refund-two' );
+	$refund_dup        = $rc( 'refund', $booking_two, 1000, $owner, 'story165-proof-refund-two' );
+	$refund_again      = $rc( 'refund', $booking_two, 1000, $owner, 'story165-proof-refund-again' );
+	$refund_provisioned = $rc( 'refund', $booking_three, 1000, $owner, 'story165-proof-refund-three' );
+	$revoke_three      = $rc( 'revoke', $booking_three, 0, $owner, 'story165-proof-revoke-three' );
+	$revoke_dup        = $rc( 'revoke', $booking_three, 0, $owner, 'story165-proof-revoke-three' );
+	$revoke_again      = $rc( 'revoke', $booking_three, 0, $owner, 'story165-proof-revoke-again' );
+	$cancel_revoked    = $rc( 'cancel', $booking_three, 1000, $owner, 'story165-proof-cancel-three' );
+	$refund_reserved   = $rc( 'refund', $booking_four, 1000, $owner, 'story165-proof-refund-four' );
+	$cancel_other      = $rc( 'cancel', $booking_four, 1000, $other, 'story165-proof-cancel-other' );
+	$cancel_amount     = $rc( 'cancel', $booking_four, 999, $owner, 'story165-proof-cancel-amount' );
+	$cancel_currency   = $rc( 'cancel', $booking_four, 1000, $owner, 'story165-proof-cancel-currency', 'EUR' );
+	$cancel_float      = $rc( 'cancel', $booking_four, 10.5, $owner, 'story165-proof-cancel-float' );
+	$cancel_released   = $rc( 'cancel', $booking_five, 1000, $owner, 'story165-proof-cancel-five' );
+	$cancel_unknown    = $rc( 'cancel', 999999999, 1000, $owner, 'story165-proof-cancel-unknown' );
+	$balance           = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
+	$journal_sum       = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM $legs_table WHERE account = %s AND user_id = %d", 'wallet:user', $user ) );
+	$old_sum           = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM {$wpdb->prefix}chilly_ledger WHERE user_id = %d", $user ) );
+	// Race proof (story165-proof-race): one connection holds
+	// the booking row lock the refund and revoke paths take
+	// first, a second claiming the same row must wait and
+	// time out, then succeed after commit. Racing actions
+	// therefore serialise on this row.
+	$race_ok = 0;
+	try {
+		$conn_a = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		$conn_b = new mysqli(
+			defined( 'DB_HOST' ) ? (string) constant( 'DB_HOST' ) : 'localhost',
+			defined( 'DB_USER' ) ? (string) constant( 'DB_USER' ) : '',
+			defined( 'DB_PASSWORD' ) ? (string) constant( 'DB_PASSWORD' ) : '',
+			defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : ''
+		);
+		if ( ! $conn_a->connect_errno && ! $conn_b->connect_errno ) {
+			$claim = "SELECT state FROM $bookings WHERE id = $booking_four FOR UPDATE";
+			$conn_a->query( 'START TRANSACTION' );
+			$conn_a->query( $claim );
+			$conn_b->query( 'SET SESSION innodb_lock_wait_timeout = 2' );
+			$conn_b->query( 'START TRANSACTION' );
+			try {
+				$blocked = false === $conn_b->query( $claim );
+			} catch ( mysqli_sql_exception $blocked_error ) {
+				$blocked = true;
+			}
+			$conn_b->query( 'ROLLBACK' );
+			$conn_a->query( 'COMMIT' );
+			$conn_b->query( 'START TRANSACTION' );
+			$after   = $conn_b->query( $claim );
+			$race_ok = $blocked && false !== $after ? 1 : 0;
+			$conn_b->query( 'ROLLBACK' );
+		}
+		$conn_a->close();
+		$conn_b->close();
+	} catch ( mysqli_sql_exception $race_error ) {
+		$race_ok = 0;
+	}
+	// Redaction proof: secret, cost and activation markers
+	// and field names are absent from the stored action and
+	// audit rows and from every returned result.
+	$stored_actions = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $actions WHERE booking_id IN (%d, %d, %d)", $booking_one, $booking_two, $booking_three ), ARRAY_A );
+	$stored_audit   = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $audit_table WHERE booking_id IN (%d, %d, %d)", $booking_one, $booking_two, $booking_three ), ARRAY_A );
+	$surfaces       = (string) wp_json_encode( array( $stored_actions, $stored_audit, $refund_two, $revoke_three ) );
+	$redacted       = 1;
+	foreach ( array( 'syn-p1', 'syn-p2', 'syn-p3', 'syn-p4', 'secretKey', 'wholesaleCost', 'activationCode', 'activation_secret' ) as $needle ) {
+		if ( false !== strpos( $surfaces, $needle ) ) {
+			$redacted = 0;
+		}
+	}
+	// Migration repeat changes nothing.
+	$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_refund_cancel_migrate();
+	chilly_refund_cancel_migrate();
+	$after        = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $before === $after
+		&& \ChillyLean\RefundCancelRevoke::SCHEMA_VERSION === (int) get_option( 'chilly_refund_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_actions = $wpdb->prefix . 'chilly_refund_actions_shadow165';
+	$shadow_audit   = $wpdb->prefix . 'chilly_refund_audit_shadow165';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\RefundCancelRevoke::dropSql( $shadow_actions, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\RefundCancelRevoke::createSql( $shadow_actions, $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\RefundCancelRevoke::dropSql( $shadow_actions, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$shadow_gone  = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_actions ) ) );
+	$downgrade_ok = $shadow_gone ? 1 : 0;
+	$audit_applied = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM $audit_table WHERE event = 'applied' AND booking_id IN (%d, %d, %d)",
+			$booking_one,
+			$booking_two,
+			$booking_three
+		)
+	);
+	$cancelled    = 'applied' === $cancel_one['state'] && 'cancelled' === $cancel_one['booking_state'] ? 1 : 0;
+	$refunded     = 'applied' === $refund_two['state'] && 'refunded' === $refund_two['booking_state'] && $refund_two['journal_id'] > 0 ? 1 : 0;
+	$revoked      = 'applied' === $revoke_three['state'] && 'revoked' === $revoke_three['booking_state']
+		&& 'fixture-ref-' . $booking_three === $revoke_three['reference'] ? 1 : 0;
+	$duplicate    = 0;
+	foreach ( array( $cancel_dup, $refund_dup, $revoke_dup, $revoke_again ) as $result ) {
+		if ( 'duplicate' === $result['state'] ) {
+			$duplicate++;
+		}
+	}
+	$refused = 0;
+	foreach ( array( $cancel_again, $refund_again, $refund_provisioned, $cancel_revoked, $refund_reserved, $cancel_released ) as $result ) {
+		if ( 'refused' === $result['state'] ) {
+			$refused++;
+		}
+	}
+	$forbidden    = 'forbidden' === $cancel_other['state'] ? 1 : 0;
+	$invalid      = 0;
+	foreach ( array( $cancel_currency, $cancel_float, $cancel_unknown ) as $result ) {
+		if ( 'invalid' === $result['state'] ) {
+			$invalid++;
+		}
+	}
+	$mismatch     = ( 'mismatch' === $cancel_key_reuse['state'] && 'mismatch' === $cancel_amount['state'] ) ? 2 : 0;
+	$conservation = ( 98000 === $balance && 98000 === $journal_sum && 98000 === $old_sum ) ? 1 : 0;
+	$audit_ok     = 3 === $audit_applied ? 1 : 0;
+	if ( 1 !== $cancelled || 1 !== $refunded || 1 !== $revoked || 4 !== $duplicate
+		|| 6 !== $refused || 1 !== $forbidden || 3 !== $invalid || 2 !== $mismatch
+		|| 1 !== $conservation || 1 !== $race_ok || 1 !== $redacted || 1 !== $audit_ok
+		|| 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		return;
+	}
+	update_option(
+		'chilly_refund_cancel_proof_v1',
+		array(
+			'cancelled'    => $cancelled,
+			'refunded'     => $refunded,
+			'revoked'      => $revoked,
+			'duplicate'    => $duplicate,
+			'refused'      => $refused,
+			'forbidden'    => $forbidden,
+			'invalid'      => $invalid,
+			'mismatch'     => $mismatch,
+			'conservation' => $conservation,
+			'race'         => $race_ok,
+			'redacted'     => $redacted,
+			'audit'        => $audit_applied,
+			'migration'    => $migration_ok,
+			'downgrade'    => $downgrade_ok,
+			'schema'       => (int) get_option( 'chilly_refund_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_refund_cancel_proof', 29 );
+
+/** Story 165 proof marker for smoke; unknown renders fail values. */
+function chilly_refund_cancel_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_refund_cancel_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-refund-cancel-proof="1" data-cancelled="' . esc_attr( $g( 'cancelled' ) )
+		. '" data-refunded="' . esc_attr( $g( 'refunded' ) )
+		. '" data-revoked="' . esc_attr( $g( 'revoked' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-refused="' . esc_attr( $g( 'refused' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
+		. '" data-mismatch="' . esc_attr( $g( 'mismatch' ) )
+		. '" data-conservation="' . esc_attr( $g( 'conservation' ) )
+		. '" data-race="' . esc_attr( $g( 'race' ) )
+		. '" data-redacted="' . esc_attr( $g( 'redacted' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>refund cancel revoke proof</p>';
+}
+add_action( 'wp_footer', 'chilly_refund_cancel_marker', 36 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
