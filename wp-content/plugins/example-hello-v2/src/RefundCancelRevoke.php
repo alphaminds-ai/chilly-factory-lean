@@ -107,17 +107,19 @@ final class RefundCancelRevoke {
 
 	/**
 	 * Canonical payload hash stored on the action row: any
-	 * change of operation, booking, wallet, amount or
-	 * currency under one idempotency key is a mismatch.
+	 * change of operation, booking, wallet, amount, currency
+	 * or actor under one idempotency key is a mismatch, so a
+	 * second actor replaying the owner's key is refused
+	 * instead of receiving the first result.
 	 *
 	 * @param array{operation:string,booking_id:int,wallet_user_id:int,amount_cents:int,currency:string,idempotency_key:string} $request Clean request.
 	 */
-	public static function payloadHash( array $request ): string {
+	public static function payloadHash( array $request, int $actor_user_id ): string {
 		return hash(
 			'sha256',
 			'refundcancel|' . $request['operation'] . '|' . $request['booking_id']
 			. '|' . $request['wallet_user_id'] . '|' . $request['amount_cents']
-			. '|' . $request['currency']
+			. '|' . $request['currency'] . '|' . $actor_user_id
 		);
 	}
 

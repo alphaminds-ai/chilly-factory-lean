@@ -99,9 +99,12 @@ claim and no audit trail of their own.
   across every view.
 - Test2 proof marker data-refund-cancel-proof asserted
   by staging smoke: cancel, refund, revoke, duplicate
-  replays, refusals, wrong-owner refusal, invalid shapes,
-  mismatches, money conservation, booking row lock race,
-  redaction, migration repeat and downgrade shadow drop.
+  replays, crash-after-release recovery (a hand-written
+  claimed row plus a completed delegated release finalises
+  as applied on retry), refusals, wrong-owner refusal,
+  invalid shapes, mismatches, money conservation, booking
+  row lock race, redaction, migration repeat and
+  downgrade shadow drop.
 - Independent reviewer and security verdicts on the exact
   head, green checks (php-wpcs-and-unit,
   preview-screenshots), maximum two repair rounds. No

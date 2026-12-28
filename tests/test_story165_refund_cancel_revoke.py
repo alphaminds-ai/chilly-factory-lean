@@ -50,9 +50,10 @@ class T(unittest.TestCase):
             "$b = $a; $b['amount_cents'] = 1001;"
             "$c = $a; $c['operation'] = 'cancel';"
             "$d = $a; $d['booking_id'] = 10;"
-            "echo R::payloadHash($a) !== R::payloadHash($b) ? 'hash;' : 'bad;';"
-            "echo R::payloadHash($a) !== R::payloadHash($c) ? 'hash2;' : 'bad;';"
-            "echo R::payloadHash($a) !== R::payloadHash($d) ? 'hash3;' : 'bad;';"
+            "echo R::payloadHash($a, 7) !== R::payloadHash($b, 7) ? 'hash;' : 'bad;';"
+            "echo R::payloadHash($a, 7) !== R::payloadHash($c, 7) ? 'hash2;' : 'bad;';"
+            "echo R::payloadHash($a, 7) !== R::payloadHash($d, 7) ? 'hash3;' : 'bad;';"
+            "echo R::payloadHash($a, 7) !== R::payloadHash($a, 1) ? 'hash4;' : 'bad;';"
         )
         r = php(code)
         self.assertEqual(
@@ -60,7 +61,7 @@ class T(unittest.TestCase):
             "ok;" * 3 + "oinv;" * 6 + "binv;" * 6 + "winv;" * 6 + "ainv;" * 6
             + "rinv;cinv;kinv;ovf;"
             "own;cust;adm;other;anon;captype;roletype;"
-            "key;hash;hash2;hash3;",
+            "key;hash;hash2;hash3;hash4;",
             r.stderr,
         )
 
@@ -181,6 +182,18 @@ class T(unittest.TestCase):
         self.assertIn("reverses_journal_id", refund)
         self.assertIn("state = 'refunded'", refund)
         self.assertIn("booking_refund", refund)
+        # Reversal guard: capture journal must exist, be a USD
+        # capture of the exact amount, and not be reversed yet.
+        self.assertIn("capture_not_reversible", refund)
+        self.assertIn("kind IN ('refund', 'correction')", refund)
+        # Cancel crash recovery and the locked recheck.
+        self.assertIn("booking_claims", cancel)
+        self.assertIn("FROM $lock_bookings WHERE id = %d FOR UPDATE", cancel)
+        self.assertIn("FROM $lock_attempts WHERE booking_id = %d FOR UPDATE", cancel)
+        # Duplicate replay only ever serves an applied row.
+        duplicate = PLUGIN.split("function chilly_refund_cancel_duplicate(")[1].split(
+            "function chilly_refund_cancel_context(")[0]
+        self.assertIn("claim_not_applied", duplicate)
         revoke = PLUGIN.split("function chilly_refund_cancel_revoke(")[1].split(
             "function chilly_refund_cancel_apply(")[0]
         self.assertIn("FROM $attempts WHERE booking_id = %d FOR UPDATE", revoke)
@@ -207,15 +220,18 @@ class T(unittest.TestCase):
                   "story165-proof-reserve-one", "story165-proof-capture-two",
                   "story165-proof-cancel-one", "story165-proof-refund-two",
                   "story165-proof-revoke-three", "story165-proof-cancel-unknown",
+                  "story165-proof-reserve-six", "story165-proof-cancel-six",
                   "innodb_lock_wait_timeout = 2",
-                  "98000 === $balance", "data-refund-cancel-proof"]:
+                  "98000 === $balance", "data-refund-cancel-proof",
+                  "data-recovered"]:
             self.assertIn(s, PLUGIN)
         for s in ["data-refund-cancel-proof", "refundCancelProof",
                   'refundCancel.cancelled !== "1"', 'refundCancel.refunded !== "1"',
                   'refundCancel.revoked !== "1"', 'refundCancel.duplicate !== "4"',
                   'refundCancel.refused !== "6"', 'refundCancel.forbidden !== "1"',
                   'refundCancel.invalid !== "3"', 'refundCancel.mismatch !== "2"',
-                  'refundCancel.conservation !== "1"', 'refundCancel.audit !== "3"']:
+                  'refundCancel.conservation !== "1"', 'refundCancel.recovered !== "1"',
+                  'refundCancel.audit !== "3"']:
             self.assertIn(s, SMOKE + PLUGIN)
 
     def test_story_contract(self):
