@@ -253,6 +253,38 @@ final class CheckoutBookingBridge {
 	}
 
 	/**
+	 * Decide what a replay does with the stored bridge row
+	 * for one order, pure so the decision is unit-testable
+	 * without WordPress. A crash can leave a row claimed
+	 * (claimed before the Story 157 reserve, or reserved
+	 * under the deterministic bridge key but never marked
+	 * applied); because the reserve is idempotent by that
+	 * key, a claimed row with the same payload is recovered
+	 * by re-driving the reserve and finalising the row,
+	 * never by refusing and never by a second hold. A
+	 * racing loser re-reads the winner row and follows the
+	 * same decision: applied returns the first booking,
+	 * claimed recovers it. Any payload change under one
+	 * order is a mismatch, and any other stored state
+	 * (failed) is a terminal refusal.
+	 *
+	 * @return string One of new, duplicate, recover, mismatch, refuse.
+	 */
+	public static function replayAction( mixed $row_state, mixed $stored_hash, mixed $hash ): string {
+		if ( null === $row_state ) {
+			return 'new';
+		}
+		if ( ! is_string( $stored_hash ) || ! is_string( $hash ) || ! hash_equals( $stored_hash, $hash ) ) {
+			return 'mismatch';
+		}
+		return match ( $row_state ) {
+			'applied' => 'duplicate',
+			'claimed' => 'recover',
+			default => 'refuse',
+		};
+	}
+
+	/**
 	 * The one safe view for every surface. Customer,
 	 * partner, public, log and language-model output all
 	 * use this allowlisted shape; there is no wider view.

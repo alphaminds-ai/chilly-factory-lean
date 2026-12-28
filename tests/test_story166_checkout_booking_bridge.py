@@ -131,6 +131,45 @@ class T(unittest.TestCase):
             r.stderr,
         )
 
+    def test_replay_action_decision_executed(self):
+        code = (
+            "require 'wp-content/plugins/example-hello-v2/src/CheckoutBookingBridge.php';"
+            "use ChillyLean\\CheckoutBookingBridge as B;"
+            "$h = hash('sha256', 'payload'); $other = hash('sha256', 'different');"
+            # No stored row: a fresh claim may proceed.
+            "echo 'new' === B::replayAction(null, null, $h) ? 'new;' : 'bad;';"
+            # Applied row, same payload: return the first booking.
+            "echo 'duplicate' === B::replayAction('applied', $h, $h) ? 'dup;' : 'bad;';"
+            # Claimed row, same payload (crash before reserve,
+            # or after reserve but before the row was marked
+            # applied): re-drive and finalise, never refuse.
+            "echo 'recover' === B::replayAction('claimed', $h, $h) ? 'rec;' : 'bad;';"
+            # Claimed or applied row, different payload: mismatch.
+            "echo 'mismatch' === B::replayAction('claimed', $other, $h) ? 'mis;' : 'bad;';"
+            "echo 'mismatch' === B::replayAction('applied', $other, $h) ? 'mis2;' : 'bad;';"
+            "echo 'mismatch' === B::replayAction('claimed', null, $h) ? 'mis3;' : 'bad;';"
+            # Terminal rows are refused, never recovered.
+            "echo 'refuse' === B::replayAction('failed', $h, $h) ? 'ref;' : 'bad;';"
+            "echo 'refuse' === B::replayAction('unknown-state', $h, $h) ? 'ref2;' : 'bad;';"
+            # Concurrent loser, simulated as the sequence of
+            # decisions its re-reads produce: while the winner
+            # is claimed the loser recovers the first booking
+            # instead of failing; once the winner is applied
+            # the loser returns the first booking as duplicate.
+            "$loser = [B::replayAction('claimed', $h, $h), B::replayAction('applied', $h, $h)];"
+            "echo ['recover', 'duplicate'] === $loser ? 'race;' : 'bad;';"
+            # A loser with a different payload is a mismatch
+            # in both winner states.
+            "echo 'mismatch' === B::replayAction('claimed', $h, $other) ? 'racemis;' : 'bad;';"
+            "echo 'mismatch' === B::replayAction('applied', $h, $other) ? 'racemis2;' : 'bad;';"
+        )
+        r = php(code)
+        self.assertEqual(
+            r.stdout,
+            "new;dup;rec;mis;mis2;mis3;ref;ref2;race;racemis;racemis2;",
+            r.stderr,
+        )
+
     def test_public_view_redaction(self):
         code = (
             "require 'wp-content/plugins/example-hello-v2/src/CheckoutBookingBridge.php';"
@@ -195,6 +234,25 @@ class T(unittest.TestCase):
                   "balance_cents = balance_cents",
                   "chilly_provisioning_worker_run(", "wp_remote"]:
             self.assertNotIn(s, bridge_layer)
+        # Replay and racing-claim decisions come from the
+        # executed pure core, and a claimed row is recovered
+        # by re-driving the Story 157 reserve under the
+        # deterministic bridge key, finalising the row only
+        # from the claimed state.
+        self.assertIn("replayAction", apply_body)
+        self.assertIn("chilly_checkout_bridge_recover(", apply_body)
+        recover = PLUGIN.split("function chilly_checkout_bridge_recover(")[1].split(
+            "function chilly_checkout_bridge_capture(")[0]
+        self.assertIn("chilly_order_booking_apply(", recover)
+        self.assertIn("'reserve'", recover)
+        self.assertIn("bridgeKey", recover)
+        self.assertIn("state = 'applied'", recover)
+        self.assertIn("state = 'claimed'", recover)
+        self.assertIn("booking_failed", recover)
+        # The hard claim_not_applied refusal now sits behind
+        # the refuse decision only, after the recover branch.
+        self.assertLess(apply_body.index("'recover' === $decision"),
+                        apply_body.index("claim_not_applied"))
         # Price comes from the real product at bridge time.
         self.assertIn("get_post_status", bridge_layer)
         self.assertIn("wc_get_product", bridge_layer)
@@ -224,7 +282,8 @@ class T(unittest.TestCase):
         for s in ["data-checkout-bridge-proof", "checkoutBridgeProof",
                   'checkoutBridge.held !== "1"', 'checkoutBridge.captured !== "1"',
                   'checkoutBridge.cancelled !== "1"', 'checkoutBridge.refunded !== "1"',
-                  'checkoutBridge.duplicate !== "1"', 'checkoutBridge.refused !== "2"',
+                  'checkoutBridge.duplicate !== "1"', 'checkoutBridge.recovered !== "1"',
+                  'checkoutBridge.refused !== "2"',
                   'checkoutBridge.forbidden !== "1"', 'checkoutBridge.invalid !== "3"',
                   'checkoutBridge.mismatch !== "1"', 'checkoutBridge.conservation !== "1"',
                   'checkoutBridge.noprovision !== "1"', 'checkoutBridge.redacted !== "1"',

@@ -3768,7 +3768,7 @@ function chilly_checkout_bridge_product_snapshot( int $product_id ): ?array {
 	return array(
 		'product_id'  => $product_id,
 		'status'      => (string) $status,
-		'currency'    => is_string( $currency ) ? $currency : '',
+		'currency'    => $currency,
 		'price_cents' => \ChillyLean\CheckoutBookingBridge::priceCentsFromDecimal( $price ),
 	);
 }
@@ -3808,6 +3808,99 @@ function chilly_checkout_bridge_duplicate( object $row, int $actor_user_id ): ar
 		)
 	);
 	return chilly_checkout_bridge_result( $audited ? 'duplicate' : 'failed', 'hold', (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, (int) $row->booking_id, $booking_state, '' );
+}
+
+/**
+ * Recover one claimed-but-not-applied bridge row, Story
+ * 165 crash-retry pattern. An earlier run claimed the row
+ * and then died either before the Story 157 reserve ran
+ * or after the reserve succeeded but before this row was
+ * marked applied. The Story 157 reserve is idempotent
+ * under the deterministic bridge key, so re-driving it
+ * returns the first booking (applied the first time,
+ * duplicate after a crash-after-reserve) and never
+ * creates a second hold, journal or debit. The row is
+ * then finalised as applied under a claimed-state guard;
+ * if a racing winner finalised it first, its applied row
+ * is served instead. A reserve that genuinely fails
+ * marks the claimed row failed, exactly as a first
+ * attempt would, and refuses as booking_failed.
+ *
+ * @param object $row Claimed bridge row for the order.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,action:string,order_id:int,product_id:int,quantity:int,unit_price_cents:int,total_cents:int,booking_id:int,booking_state:string,reason:string}
+ */
+function chilly_checkout_bridge_recover( object $row, array $actor, string $action ): array {
+	require_once __DIR__ . '/src/CheckoutBookingBridge.php';
+	global $wpdb;
+	list( $bridges, $audit_table ) = chilly_checkout_bridge_tables();
+	unset( $audit_table );
+	$actor_id = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$reserve  = chilly_order_booking_apply(
+		array(
+			'operation'       => 'reserve',
+			'wallet_user_id'  => (int) $row->wallet_user_id,
+			'product_id'      => (int) $row->product_id,
+			'quantity'        => (int) $row->quantity,
+			'amount_cents'    => (int) $row->total_cents,
+			'currency'        => 'USD',
+			'idempotency_key' => \ChillyLean\CheckoutBookingBridge::bridgeKey( (int) $row->order_id ),
+			'booking_id'      => 0,
+		),
+		$actor
+	);
+	$booking_id = (int) $reserve['booking_id'];
+	if ( $booking_id <= 0 || ! in_array( (string) $reserve['state'], array( 'applied', 'duplicate' ), true ) ) {
+		$wpdb->query( $wpdb->prepare( "UPDATE $bridges SET state = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'claimed'", (int) $row->id ) );
+		return chilly_checkout_bridge_reject( 'failed', $action, (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, 0, (int) $row->wallet_user_id, $actor_id, 'booking_failed' );
+	}
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $bridges SET booking_id = %d, state = 'applied', updated_at = CURRENT_TIMESTAMP WHERE id = %d AND state = 'claimed'", $booking_id, (int) $row->id ) );
+	if ( 1 !== (int) $updated ) {
+		// A racing winner finalised the row first; serve
+		// its applied row when it names the same booking.
+		$fresh = $wpdb->get_row( $wpdb->prepare( "SELECT id, order_id, booking_id, wallet_user_id, product_id, quantity, unit_price_cents, total_cents, payload_hash, state FROM $bridges WHERE id = %d", (int) $row->id ) );
+		if ( null === $fresh || 'applied' !== (string) $fresh->state || $booking_id !== (int) $fresh->booking_id ) {
+			return chilly_checkout_bridge_reject( 'failed', $action, (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, 0, (int) $row->wallet_user_id, $actor_id, 'claim_failed' );
+		}
+		$row = $fresh;
+	} else {
+		$row = (object) array(
+			'id'               => (int) $row->id,
+			'order_id'         => (int) $row->order_id,
+			'booking_id'       => $booking_id,
+			'wallet_user_id'   => (int) $row->wallet_user_id,
+			'product_id'       => (int) $row->product_id,
+			'quantity'         => (int) $row->quantity,
+			'unit_price_cents' => (int) $row->unit_price_cents,
+			'total_cents'      => (int) $row->total_cents,
+		);
+	}
+	$audited = chilly_checkout_bridge_audit(
+		array(
+			'bridge_id'        => (int) $row->id,
+			'order_id'         => (int) $row->order_id,
+			'product_id'       => (int) $row->product_id,
+			'quantity'         => (int) $row->quantity,
+			'unit_price_cents' => (int) $row->unit_price_cents,
+			'total_cents'      => (int) $row->total_cents,
+			'booking_id'       => $booking_id,
+			'wallet_user_id'   => (int) $row->wallet_user_id,
+			'actor_user_id'    => $actor_id,
+			'action'           => 'hold',
+			'event'            => 'applied',
+			'reason'           => '',
+		)
+	);
+	if ( ! $audited ) {
+		return chilly_checkout_bridge_result( 'failed', 'hold', (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, $booking_id, 'reserved', 'audit_failed' );
+	}
+	return match ( $action ) {
+		'hold' => chilly_checkout_bridge_result( 'applied', 'hold', (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, $booking_id, 'reserved', '' ),
+		'capture' => chilly_checkout_bridge_capture( $row, $actor ),
+		'cancel' => chilly_checkout_bridge_refund_cancel( $row, $actor, 'cancel' ),
+		'refund' => chilly_checkout_bridge_refund_cancel( $row, $actor, 'refund' ),
+		default => chilly_checkout_bridge_reject( 'invalid', $action, (int) $row->order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, $booking_id, (int) $row->wallet_user_id, $actor_id, 'invalid_request' ),
+	};
 }
 
 /**
@@ -3996,10 +4089,18 @@ function chilly_checkout_bridge_apply( array $request, array $actor ): array {
 	unset( $audit_table );
 	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, order_id, booking_id, wallet_user_id, product_id, quantity, unit_price_cents, total_cents, payload_hash, state FROM $bridges WHERE order_id = %d", $order_id ) );
 	if ( null !== $row ) {
-		if ( ! hash_equals( (string) $row->payload_hash, $hash ) ) {
+		$decision = \ChillyLean\CheckoutBookingBridge::replayAction( (string) $row->state, (string) $row->payload_hash, $hash );
+		if ( 'mismatch' === $decision ) {
 			return chilly_checkout_bridge_reject( 'mismatch', $action, $order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, (int) $row->booking_id, $wallet_user_id, $actor_id, 'payload_mismatch' );
 		}
-		if ( 'applied' !== (string) $row->state ) {
+		if ( 'recover' === $decision ) {
+			// Claimed but never finalised: an earlier run
+			// died around the reserve. Re-drive the
+			// deterministic Story 157 key and finalise the
+			// row instead of bricking the order.
+			return chilly_checkout_bridge_recover( $row, $actor, $action );
+		}
+		if ( 'duplicate' !== $decision ) {
 			return chilly_checkout_bridge_reject( 'failed', $action, $order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, (int) $row->booking_id, $wallet_user_id, $actor_id, 'claim_not_applied' );
 		}
 		return match ( $action ) {
@@ -4048,11 +4149,23 @@ function chilly_checkout_bridge_apply( array $request, array $actor ): array {
 		)
 	);
 	if ( 1 !== (int) $claimed ) {
-		// A racing checkout claimed the order first; serve
-		// its row when it is the same payload, else fail.
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, order_id, booking_id, wallet_user_id, product_id, quantity, unit_price_cents, total_cents, payload_hash, state FROM $bridges WHERE order_id = %d", $order_id ) );
-		if ( null !== $row && hash_equals( (string) $row->payload_hash, $hash ) && 'applied' === (string) $row->state ) {
+		// A racing checkout claimed the order first. The
+		// core replay decision governs its row: applied
+		// returns the first booking, claimed recovers it
+		// by re-driving the deterministic reserve key (the
+		// winner may still be between claim and finalise),
+		// a different payload is a mismatch, anything else
+		// fails closed.
+		$row      = $wpdb->get_row( $wpdb->prepare( "SELECT id, order_id, booking_id, wallet_user_id, product_id, quantity, unit_price_cents, total_cents, payload_hash, state FROM $bridges WHERE order_id = %d", $order_id ) );
+		$decision = null === $row ? 'refuse' : \ChillyLean\CheckoutBookingBridge::replayAction( (string) $row->state, (string) $row->payload_hash, $hash );
+		if ( null !== $row && 'duplicate' === $decision ) {
 			return chilly_checkout_bridge_duplicate( $row, $actor_id );
+		}
+		if ( null !== $row && 'recover' === $decision ) {
+			return chilly_checkout_bridge_recover( $row, $actor, $action );
+		}
+		if ( null !== $row && 'mismatch' === $decision ) {
+			return chilly_checkout_bridge_reject( 'mismatch', $action, $order_id, (int) $row->product_id, (int) $row->quantity, (int) $row->unit_price_cents, (int) $row->total_cents, (int) $row->booking_id, $wallet_user_id, $actor_id, 'payload_mismatch' );
 		}
 		return chilly_checkout_bridge_reject( 'failed', $action, $order_id, $product_id, $quantity, $unit_price, $total_cents, 0, $wallet_user_id, $actor_id, 'claim_failed' );
 	}
@@ -4159,7 +4272,7 @@ function chilly_checkout_bridge_proof(): void {
 	$product = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'publish', 'post_title' => 'Story 166 proof plan (staging)' ) );
 	$draft   = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'draft', 'post_title' => 'Story 166 proof draft (staging)' ) );
 	$eur     = wp_insert_post( array( 'post_type' => 'product', 'post_status' => 'publish', 'post_title' => 'Story 166 proof EUR plan (staging)' ) );
-	if ( ! is_int( $product ) || $product <= 0 || ! is_int( $draft ) || $draft <= 0 || ! is_int( $eur ) || $eur <= 0 ) {
+	if ( $product <= 0 || $draft <= 0 || $eur <= 0 ) {
 		return;
 	}
 	foreach ( array( $product, $draft ) as $proof_product ) {
@@ -4227,7 +4340,46 @@ function chilly_checkout_bridge_proof(): void {
 	$hold_eight   = $bridge( 7008, $product, 1, 1000, 'pending', $owner );
 	$booking_eight = $hold_eight['booking_id'];
 	$order_eur    = $bridge( 7009, $product, 1, 1000, 'pending', $owner, 'EUR' );
-	if ( min( $booking_one, $booking_two, $booking_three, $booking_eight ) <= 0 ) {
+	// Crash recovery, window one: a bridge row claimed for
+	// order 7010, then the process died before the Story
+	// 157 reserve ran (booking_id still 0). The replay
+	// must re-drive the deterministic bridge key, finalise
+	// the row and return the first booking, not refuse.
+	$hash_ten = \ChillyLean\CheckoutBookingBridge::payloadHash(
+		array(
+			'order_id'          => 7010,
+			'wallet_user_id'    => $user,
+			'product_id'        => $product,
+			'quantity'          => 1,
+			'order_total_cents' => 1000,
+			'order_currency'    => 'USD',
+		),
+		$user
+	);
+	$wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $bridges (order_id, booking_id, wallet_user_id, product_id, quantity, unit_price_cents, total_cents, currency, payload_hash, state) VALUES (%d, 0, %d, %d, 1, 1000, 1000, 'USD', %s, 'claimed')",
+			7010,
+			$user,
+			$product,
+			$hash_ten
+		)
+	);
+	$recovered_one   = $bridge( 7010, $product, 1, 1000, 'pending', $owner );
+	$booking_ten     = $recovered_one['booking_id'];
+	$cancel_ten      = $bridge( 7010, $product, 1, 1000, 'cancelled', $owner );
+	// Crash recovery, window two: order 7011 was reserved
+	// under the bridge key, then the process died before
+	// the bridge row was marked applied. Rewinding the row
+	// to claimed with booking_id 0 simulates that crash;
+	// the replay must return the same first booking and
+	// finalise the row, with no second hold.
+	$hold_eleven     = $bridge( 7011, $product, 1, 1000, 'pending', $owner );
+	$booking_eleven  = $hold_eleven['booking_id'];
+	$wpdb->query( $wpdb->prepare( "UPDATE $bridges SET booking_id = 0, state = 'claimed' WHERE order_id = %d", 7011 ) );
+	$recovered_two   = $bridge( 7011, $product, 1, 1000, 'pending', $owner );
+	$cancel_eleven   = $bridge( 7011, $product, 1, 1000, 'cancelled', $owner );
+	if ( min( $booking_one, $booking_two, $booking_three, $booking_eight, $booking_ten, $booking_eleven ) <= 0 ) {
 		return;
 	}
 	$balance     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $user ) );
@@ -4235,11 +4387,13 @@ function chilly_checkout_bridge_proof(): void {
 	$old_sum     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(cents),0) FROM {$wpdb->prefix}chilly_ledger WHERE user_id = %d", $user ) );
 	$attempts_made = (int) $wpdb->get_var(
 		$wpdb->prepare(
-			"SELECT COUNT(*) FROM $attempts WHERE booking_id IN (%d, %d, %d, %d)",
+			"SELECT COUNT(*) FROM $attempts WHERE booking_id IN (%d, %d, %d, %d, %d, %d)",
 			$booking_one,
 			$booking_two,
 			$booking_three,
-			$booking_eight
+			$booking_eight,
+			$booking_ten,
+			$booking_eleven
 		)
 	);
 	$refused_rows = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $bridges WHERE order_id IN (7004, 7005, 7006, 7007, 7009)" );
@@ -4285,6 +4439,11 @@ function chilly_checkout_bridge_proof(): void {
 	$cancelled    = 'applied' === $cancel_two['state'] && 'cancelled' === $cancel_two['booking_state'] ? 1 : 0;
 	$refunded     = 'applied' === $refund_three['state'] && 'refunded' === $refund_three['booking_state'] ? 1 : 0;
 	$duplicate    = 'duplicate' === $hold_dup['state'] && $hold_dup['booking_id'] === $booking_one ? 1 : 0;
+	$recovered    = 'applied' === $recovered_one['state'] && $booking_ten > 0
+		&& 'cancelled' === $cancel_ten['booking_state']
+		&& $booking_eleven === $recovered_two['booking_id']
+		&& in_array( $recovered_two['state'], array( 'applied', 'duplicate' ), true )
+		&& 'cancelled' === $cancel_eleven['booking_state'] ? 1 : 0;
 	$refused      = 0;
 	foreach ( array( $cancel_after, $draft_order ) as $result ) {
 		if ( 'refused' === $result['state'] ) {
@@ -4304,7 +4463,7 @@ function chilly_checkout_bridge_proof(): void {
 	$conservation = ( 97000 === $balance && 97000 === $journal_sum && 97000 === $old_sum ) ? 1 : 0;
 	$noprovision  = 0 === $attempts_made ? 1 : 0;
 	$audit_ok     = 4 === $audit_applied ? 1 : 0;
-	if ( 1 !== $held || 1 !== $captured || 1 !== $cancelled || 1 !== $refunded || 1 !== $duplicate
+	if ( 1 !== $held || 1 !== $captured || 1 !== $cancelled || 1 !== $refunded || 1 !== $duplicate || 1 !== $recovered
 		|| 2 !== $refused || 1 !== $forbidden || 3 !== $invalid || 1 !== $mismatch_ok
 		|| 1 !== $conservation || 1 !== $noprovision || 1 !== $redacted || 1 !== $audit_ok
 		|| 1 !== $migration_ok || 1 !== $downgrade_ok ) {
@@ -4318,6 +4477,7 @@ function chilly_checkout_bridge_proof(): void {
 			'cancelled'    => $cancelled,
 			'refunded'     => $refunded,
 			'duplicate'    => $duplicate,
+			'recovered'   => $recovered,
 			'refused'      => $refused,
 			'forbidden'    => $forbidden,
 			'invalid'      => $invalid,
@@ -4344,6 +4504,7 @@ function chilly_checkout_bridge_marker(): void {
 		. '" data-cancelled="' . esc_attr( $g( 'cancelled' ) )
 		. '" data-refunded="' . esc_attr( $g( 'refunded' ) )
 		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-recovered="' . esc_attr( $g( 'recovered' ) )
 		. '" data-refused="' . esc_attr( $g( 'refused' ) )
 		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
 		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
