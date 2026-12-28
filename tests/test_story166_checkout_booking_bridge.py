@@ -290,6 +290,32 @@ class T(unittest.TestCase):
                   'checkoutBridge.audit !== "4"']:
             self.assertIn(s, SMOKE + PLUGIN)
 
+    def test_wp_layer_proof_and_apply_execute_under_stubs(self):
+        # Regression for the post-merge deploy defect: the
+        # WP layer (migrate, proof, apply) is executed for
+        # real under stubs, including a WooCommerce stub
+        # that throws when wc_get_product is called before
+        # woocommerce_init, as happens on plugins_loaded.
+        # The pre-fix layer died on that call and the proof
+        # never recorded success; the fixed layer reads the
+        # stored price before init and completes.
+        harness = ROOT / "tests/run-story166-wp-layer.php"
+        self.assertTrue(harness.exists())
+        r = subprocess.run([PHP, str(harness)], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-3000:])
+        self.assertIn("story166 wp-layer PASS", r.stdout)
+        self.assertNotIn("Fatal error", r.stderr)
+
+    def test_proof_is_guarded_and_snapshot_waits_for_woocommerce_init(self):
+        proof = PLUGIN.split("function chilly_checkout_bridge_proof(")[1].split(
+            "function chilly_checkout_bridge_proof_run")[0]
+        self.assertIn("catch ( \\Throwable $error )", proof)
+        self.assertIn("chilly_checkout_bridge_proof_run()", proof)
+        self.assertIn("'chilly_checkout_bridge_proof_v1'", proof)
+        snapshot = PLUGIN.split("function chilly_checkout_bridge_product_snapshot(")[1].split(
+            "function chilly_checkout_bridge_booking(")[0]
+        self.assertIn("did_action( 'woocommerce_init' )", snapshot)
+
     def test_story_contract(self):
         for s in ["Story 166", "Issue 259", "dry-run", "test2 only", "live",
                   "Ask Check Decide Save Pick", "Story ask:",

@@ -3752,7 +3752,14 @@ function chilly_checkout_bridge_product_snapshot( int $product_id ): ?array {
 		return null;
 	}
 	$price = null;
-	if ( function_exists( 'wc_get_product' ) ) {
+	// WooCommerce is only safe to ask after woocommerce_init:
+	// this snapshot also runs from the plugins_loaded proof,
+	// before WooCommerce has registered its post types and
+	// taxonomies, and WooCommerce itself flags a wc_get_product
+	// call there as incorrect. Before init the stored _price
+	// meta is the snapshot source; it is the same value
+	// WC_Product::get_price() reads for a simple product.
+	if ( function_exists( 'wc_get_product' ) && did_action( 'woocommerce_init' ) ) {
 		$product = wc_get_product( $product_id );
 		if ( $product ) {
 			$price = $product->get_price();
@@ -4258,6 +4265,44 @@ function chilly_checkout_bridge_apply_current_user( array $request ): array {
 function chilly_checkout_bridge_proof(): void {
 	if ( get_option( 'chilly_checkout_bridge_proof_v1' ) ) { return; }
 	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	try {
+		chilly_checkout_bridge_proof_run();
+	} catch ( \Throwable $error ) {
+		unset( $error );
+		// A proof failure must never fatal a request: the
+		// proof runs on plugins_loaded, so an uncaught
+		// Throwable would repeat on every uncached request
+		// and take the whole site down (the Story 166
+		// deploy defect). Record a failed proof instead:
+		// the marker and smoke show fail values and the
+		// story stays not Done, but the site stays up.
+		update_option(
+			'chilly_checkout_bridge_proof_v1',
+			array(
+				'held'         => 0,
+				'captured'     => 0,
+				'cancelled'    => 0,
+				'refunded'     => 0,
+				'duplicate'    => 0,
+				'recovered'    => 0,
+				'refused'      => 0,
+				'forbidden'    => 0,
+				'invalid'      => 0,
+				'mismatch'     => 0,
+				'conservation' => 0,
+				'noprovision'  => 0,
+				'redacted'     => 0,
+				'audit'        => 0,
+				'migration'    => 0,
+				'downgrade'    => 0,
+				'schema'       => (int) get_option( 'chilly_checkout_bridge_schema_version', 0 ),
+			)
+		);
+	}
+}
+
+/** Story 166 proof body; the wrapper above owns the failure guard. */
+function chilly_checkout_bridge_proof_run(): void {
 	require_once __DIR__ . '/src/CheckoutBookingBridge.php';
 	global $wpdb;
 	list( $bridges, $audit_table ) = chilly_checkout_bridge_tables();
