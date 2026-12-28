@@ -186,6 +186,11 @@ class T(unittest.TestCase):
         # capture of the exact amount, and not be reversed yet.
         self.assertIn("capture_not_reversible", refund)
         self.assertIn("kind IN ('refund', 'correction')", refund)
+        # Idempotency replay is settled before the guard, or
+        # the first refund's own reversal journal would refuse
+        # its own replay instead of returning duplicate.
+        self.assertLess(refund.index("WHERE idempotency_key = %s FOR UPDATE"),
+                        refund.index("capture_not_reversible"))
         # Cancel crash recovery and the locked recheck.
         self.assertIn("booking_claims", cancel)
         self.assertIn("FROM $lock_bookings WHERE id = %d FOR UPDATE", cancel)

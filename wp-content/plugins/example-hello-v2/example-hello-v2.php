@@ -3019,20 +3019,10 @@ function chilly_refund_cancel_refund( array $clean, array $actor ): array {
 		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_refund_cancel_reject( 'mismatch', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'amount_mismatch' );
 	}
-	// Reversal guard: the named capture journal must exist,
-	// be a USD capture for exactly this amount, and not
-	// already be reversed by a refund or correction. A
-	// captured booking whose capture was corrected away is
-	// never credited against a journal that is not there.
-	$capture_id = (int) $booking->capture_journal_id;
-	$capture    = $capture_id > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT kind, currency, total_cents FROM $journals WHERE id = %d", $capture_id ) ) : null;
-	$reversals  = $capture_id > 0 ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE reverses_journal_id = %d AND kind IN ('refund', 'correction')", $capture_id ) ) : 0;
-	if ( null === $capture || 'capture' !== (string) $capture->kind
-		|| 'USD' !== (string) $capture->currency
-		|| $amount_cents !== (int) $capture->total_cents || $reversals > 0 ) {
-		chilly_provisioning_worker_tx( 'ROLLBACK' );
-		return chilly_refund_cancel_reject( 'refused', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'capture_not_reversible' );
-	}
+	// Idempotency first: a replay of this key returns the
+	// first result before any guard runs, because the
+	// first refund's own reversal journal would otherwise
+	// trip the reversal guard on its own replay.
 	$claim = $wpdb->get_row( $wpdb->prepare( "SELECT id, booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason FROM $actions WHERE idempotency_key = %s FOR UPDATE", $key ) );
 	if ( null !== $claim && ! hash_equals( (string) $claim->payload_hash, $hash ) ) {
 		chilly_provisioning_worker_tx( 'ROLLBACK' );
@@ -3041,6 +3031,21 @@ function chilly_refund_cancel_refund( array $clean, array $actor ): array {
 	if ( null !== $claim && 'applied' === (string) $claim->state ) {
 		chilly_provisioning_worker_tx( 'ROLLBACK' );
 		return chilly_refund_cancel_duplicate( $claim, $wallet_user_id, $actor_id );
+	}
+	// Reversal guard for a genuinely new refund: the named
+	// capture journal must exist, be a USD capture for
+	// exactly this amount, and not already be reversed by
+	// a refund or correction. A captured booking whose
+	// capture was corrected away is never credited against
+	// a journal that is not there.
+	$capture_id = (int) $booking->capture_journal_id;
+	$capture    = $capture_id > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT kind, currency, total_cents FROM $journals WHERE id = %d", $capture_id ) ) : null;
+	$reversals  = $capture_id > 0 ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $journals WHERE reverses_journal_id = %d AND kind IN ('refund', 'correction')", $capture_id ) ) : 0;
+	if ( null === $capture || 'capture' !== (string) $capture->kind
+		|| 'USD' !== (string) $capture->currency
+		|| $amount_cents !== (int) $capture->total_cents || $reversals > 0 ) {
+		chilly_provisioning_worker_tx( 'ROLLBACK' );
+		return chilly_refund_cancel_reject( 'refused', 'refund', $booking_id, $wallet_user_id, $actor_id, $amount_cents, $key, 'capture_not_reversible' );
 	}
 	$attempt = $wpdb->get_row( $wpdb->prepare( "SELECT state FROM $attempts WHERE booking_id = %d FOR UPDATE", $booking_id ) );
 	$applied_rows = $wpdb->get_results( $wpdb->prepare( "SELECT operation FROM $actions WHERE booking_id = %d AND state = 'applied'", $booking_id ) );
