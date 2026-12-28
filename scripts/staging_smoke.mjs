@@ -128,6 +128,9 @@ try {
     const worker = await page.evaluate(() => document.querySelector("[data-provisioning-worker-proof]")?.dataset || null);
     if (!worker || worker.succeeded !== "3" || worker.duplicate !== "4" || worker.retryable !== "3" || worker.deadletter !== "1" || worker.failed !== "1" || worker.refused !== "2" || worker.forbidden !== "1" || worker.recovered !== "1" || worker.race !== "1" || worker.redacted !== "1" || worker.nodebit !== "1" || worker.audit !== "1" || worker.migration !== "1" || worker.downgrade !== "1" || worker.schema !== "1" || worker.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: provisioningWorkerProof ${JSON.stringify(worker)}`);
+    const refundCancel = await page.evaluate(() => document.querySelector("[data-refund-cancel-proof]")?.dataset || null);
+    if (!refundCancel || refundCancel.cancelled !== "1" || refundCancel.refunded !== "1" || refundCancel.revoked !== "1" || refundCancel.duplicate !== "4" || refundCancel.refused !== "6" || refundCancel.forbidden !== "1" || refundCancel.invalid !== "3" || refundCancel.mismatch !== "2" || refundCancel.conservation !== "1" || refundCancel.race !== "1" || refundCancel.redacted !== "1" || refundCancel.recovered !== "1" || refundCancel.audit !== "3" || refundCancel.migration !== "1" || refundCancel.downgrade !== "1" || refundCancel.schema !== "1" || refundCancel.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: refundCancelProof ${JSON.stringify(refundCancel)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
