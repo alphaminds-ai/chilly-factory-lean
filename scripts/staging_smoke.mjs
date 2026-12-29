@@ -134,6 +134,13 @@ try {
     const checkoutBridge = await page.evaluate(() => document.querySelector("[data-checkout-bridge-proof]")?.dataset || null);
     if (!checkoutBridge || checkoutBridge.held !== "1" || checkoutBridge.captured !== "1" || checkoutBridge.cancelled !== "1" || checkoutBridge.refunded !== "1" || checkoutBridge.duplicate !== "1" || checkoutBridge.recovered !== "1" || checkoutBridge.refused !== "2" || checkoutBridge.forbidden !== "1" || checkoutBridge.invalid !== "3" || checkoutBridge.mismatch !== "1" || checkoutBridge.conservation !== "1" || checkoutBridge.noprovision !== "1" || checkoutBridge.redacted !== "1" || checkoutBridge.audit !== "4" || checkoutBridge.migration !== "1" || checkoutBridge.downgrade !== "1" || checkoutBridge.schema !== "1" || checkoutBridge.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: checkoutBridgeProof ${JSON.stringify(checkoutBridge)}`);
+    // Failed-queue proof values are scoped to the proof's own seeded
+    // fixture booking ids (9101-9105 / 9201-9203), not global table
+    // totals: earlier stories' proofs left queue rows in the same
+    // tables, so global totals can never match on test2.
+    const failedQueue = await page.evaluate(() => document.querySelector("[data-failed-queue-proof]")?.dataset || null);
+    if (!failedQueue || failedQueue.complete !== "1" || failedQueue.total !== "6" || failedQueue.provisioning !== "4" || failedQueue.refund !== "2" || failedQueue.filtered !== "2" || failedQueue.page !== "3" || failedQueue.forbidden !== "2" || failedQueue.redacted !== "1" || failedQueue.unchanged !== "1" || failedQueue.audit !== "5" || failedQueue.reconciliation !== "1" || failedQueue.migration !== "1" || failedQueue.downgrade !== "1" || failedQueue.schema !== "1" || failedQueue.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: failedQueueProof ${JSON.stringify(failedQueue)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
