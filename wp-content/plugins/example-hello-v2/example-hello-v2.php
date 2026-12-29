@@ -4566,6 +4566,441 @@ function chilly_checkout_bridge_marker(): void {
 add_action( 'wp_footer', 'chilly_checkout_bridge_marker', 37 );
 
 /**
+ * Story 167: admin-only, read-only failed-work queue on the
+ * Story 164 provisioning attempts, the Story 165 refund,
+ * cancel and revoke actions and this story's own append-only
+ * view audit table. The queue reads the source tables and
+ * never writes to them; the only write is one audit row per
+ * administrator view. No retry, requeue, refund, cancel or
+ * any other action exists here, and there is no public
+ * trigger: no REST route, no AJAX, no form. Test2 host only,
+ * dry-run ON, no real payment, provisioning or supplier call.
+ *
+ * @return array{0:string,1:string,2:string} Attempts, actions and queue audit table names.
+ */
+function chilly_failed_queue_tables(): array {
+	global $wpdb;
+	list( $attempts, $provisioning_audit ) = chilly_provisioning_worker_tables();
+	unset( $provisioning_audit );
+	list( $actions, $refund_audit ) = chilly_refund_cancel_tables();
+	unset( $refund_audit );
+	return array(
+		$attempts,
+		$actions,
+		$wpdb->prefix . 'chilly_failed_queue_audit',
+	);
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_failed_queue_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/AdminFailedQueue.php';
+	global $wpdb;
+	list( $attempts, $actions, $audit_table ) = chilly_failed_queue_tables();
+	unset( $attempts, $actions );
+	$exists = $audit_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) );
+	if ( $exists
+		&& \ChillyLean\AdminFailedQueue::SCHEMA_VERSION === (int) get_option( 'chilly_failed_queue_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\AdminFailedQueue::createSql( $audit_table, $wpdb->get_charset_collate() );
+	if ( 1 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	if ( $audit_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) ) ) {
+		update_option( 'chilly_failed_queue_schema_version', \ChillyLean\AdminFailedQueue::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_failed_queue_migrate', 11 );
+
+/**
+ * Append one view audit row. Audit is insert-only: no update
+ * or delete path exists, and only allowlisted fields are
+ * stored: actor id, the filters used, the page viewed and
+ * the total the view saw. Returns false when the row did
+ * not land, so a view fails closed instead of going
+ * unaudited.
+ *
+ * @param array{actor_user_id:int,filter_type:string,filter_status:string,page:int,per_page:int,total:int} $row Audit fields.
+ */
+function chilly_failed_queue_audit( array $row ): bool {
+	global $wpdb;
+	list( $attempts, $actions, $audit_table ) = chilly_failed_queue_tables();
+	unset( $attempts, $actions );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (actor_user_id, filter_type, filter_status, page, per_page, total) VALUES (%d, %s, %s, %d, %d, %d)",
+			$row['actor_user_id'],
+			$row['filter_type'],
+			$row['filter_status'],
+			$row['page'],
+			$row['per_page'],
+			$row['total']
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Read the queue for one actor. Internal code only.
+ *
+ * Filter keys: type, status, page, per_page. Actor keys:
+ * id, roles, can_manage. Only an administrator passes; the
+ * owner of a row, a customer, a partner or reseller and an
+ * anonymous actor are all forbidden and append no audit.
+ * A successful view reads the Story 164 attempts in the
+ * failed, dead-letter and retryable states and the Story
+ * 165 actions in the refused and failed states, maps every
+ * row through the allowlisted core item view, filters,
+ * orders and paginates in the core, then appends exactly
+ * one audit view row. The source tables are never written.
+ * Reconciliation has no clean read in the Story 155 ledger,
+ * so its count is reported unavailable and it contributes
+ * no items, exactly as the core states.
+ *
+ * @param array<string,mixed> $filters Untrusted filters, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,items:array<int,array<string,mixed>>,total:int,page:int,per_page:int,total_pages:int,reconciliation_available:int,reconciliation_count:?int}
+ */
+function chilly_failed_queue_view( array $filters, array $actor ): array {
+	$empty = array(
+		'state'                    => 'failed',
+		'items'                    => array(),
+		'total'                    => 0,
+		'page'                     => 1,
+		'per_page'                 => \ChillyLean\AdminFailedQueue::DEFAULT_PER_PAGE,
+		'total_pages'              => 1,
+		'reconciliation_available' => 0,
+		'reconciliation_count'     => null,
+	);
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $empty;
+	}
+	require_once __DIR__ . '/src/AdminFailedQueue.php';
+	$actor_id = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	if ( ! \ChillyLean\AdminFailedQueue::authorize( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, ) ) {
+		$empty['state'] = 'forbidden';
+		return $empty;
+	}
+	$valid = \ChillyLean\AdminFailedQueue::validateFilters(
+		$filters['type'] ?? '',
+		$filters['status'] ?? '',
+		$filters['page'] ?? 1,
+		$filters['per_page'] ?? \ChillyLean\AdminFailedQueue::DEFAULT_PER_PAGE
+	);
+	if ( ! $valid->isOk() ) {
+		$empty['state'] = 'invalid';
+		return $empty;
+	}
+	$clean = $valid->value();
+	global $wpdb;
+	list( $attempts, $actions, $audit_table ) = chilly_failed_queue_tables();
+	unset( $audit_table );
+	$items = array();
+	if ( '' === $clean['type'] || 'provisioning' === $clean['type'] ) {
+		$rows = $wpdb->get_results( "SELECT id, booking_id, wallet_user_id, state, reason, attempt_count, created_at, updated_at FROM $attempts WHERE state IN ('failed', 'dead-letter', 'retryable')" );
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$items[] = \ChillyLean\AdminFailedQueue::itemView(
+				array(
+					'id'            => (int) $row->id,
+					'booking_id'    => (int) $row->booking_id,
+					'owner_id'      => (int) $row->wallet_user_id,
+					'state'         => (string) $row->state,
+					'reason'        => (string) $row->reason,
+					'attempt_count' => (int) $row->attempt_count,
+					'created_at'    => (string) $row->created_at,
+					'updated_at'    => (string) $row->updated_at,
+				),
+				'provisioning'
+			);
+		}
+	}
+	if ( '' === $clean['type'] || 'refund-cancel-revoke' === $clean['type'] ) {
+		$rows = $wpdb->get_results( "SELECT id, booking_id, wallet_user_id, state, reason, created_at, updated_at FROM $actions WHERE state IN ('refused', 'failed')" );
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$items[] = \ChillyLean\AdminFailedQueue::itemView(
+				array(
+					'id'            => (int) $row->id,
+					'booking_id'    => (int) $row->booking_id,
+					'owner_id'      => (int) $row->wallet_user_id,
+					'state'         => (string) $row->state,
+					'reason'        => (string) $row->reason,
+					'attempt_count' => null,
+					'created_at'    => (string) $row->created_at,
+					'updated_at'    => (string) $row->updated_at,
+				),
+				'refund-cancel-revoke'
+			);
+		}
+	}
+	$page        = \ChillyLean\AdminFailedQueue::queuePage( $items, $clean );
+	$reconcile   = \ChillyLean\AdminFailedQueue::reconciliationStatus();
+	$audited     = chilly_failed_queue_audit(
+		array(
+			'actor_user_id' => $actor_id,
+			'filter_type'   => (string) $clean['type'],
+			'filter_status' => (string) $clean['status'],
+			'page'          => $page['page'],
+			'per_page'      => $page['per_page'],
+			'total'         => $page['total'],
+		)
+	);
+	if ( ! $audited ) {
+		return $empty;
+	}
+	return array(
+		'state'                    => 'ok',
+		'items'                    => $page['items'],
+		'total'                    => $page['total'],
+		'page'                     => $page['page'],
+		'per_page'                 => $page['per_page'],
+		'total_pages'              => $page['total_pages'],
+		'reconciliation_available' => $reconcile['available'] ? 1 : 0,
+		'reconciliation_count'     => $reconcile['count'],
+	);
+}
+
+/**
+ * WordPress boundary: the actor comes from the current
+ * user and capability, never from request data.
+ *
+ * @param array<string,mixed> $filters Untrusted filters, shape enforced by view.
+ * @return array{state:string,items:array<int,array<string,mixed>>,total:int,page:int,per_page:int,total_pages:int,reconciliation_available:int,reconciliation_count:?int}
+ */
+function chilly_failed_queue_view_current_user( array $filters ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_failed_queue_view( $filters, $actor );
+}
+
+/**
+ * Story 167 proof, once, test2 only, throwaway wallet
+ * 999050 and fixture rows seeded for this proof. An
+ * administrator view lists the seeded failed, dead-letter
+ * and retryable Story 164 attempts and the seeded refused
+ * Story 165 actions and nothing else; type and status
+ * filters and clamped pagination are proven against those
+ * rows; an owner and an anonymous actor are refused; a
+ * stored free-text reason is never echoed; the source
+ * tables are unchanged after every view while this story's
+ * audit table gains exactly one row per administrator view;
+ * reconciliation stays unavailable; migration repeat and
+ * downgrade shadow drop are proven.
+ *
+ * Failure-safe (Story 166 lesson): the wrapper guards the
+ * whole proof, a failure records diagnostics in the proof
+ * record and never breaks the site, and a failed record
+ * does not block a retry: only a record with complete = 1
+ * makes later loads skip the proof.
+ */
+function chilly_failed_queue_proof(): void {
+	$recorded = get_option( 'chilly_failed_queue_proof_v1' );
+	if ( is_array( $recorded ) && 1 === (int) ( $recorded['complete'] ?? 0 ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	try {
+		chilly_failed_queue_proof_run();
+	} catch ( \Throwable $error ) {
+		// A proof failure must never fatal a request: the
+		// proof runs on plugins_loaded, so an uncaught
+		// Throwable would repeat on every uncached request
+		// and take the whole site down. Record a failed,
+		// retryable proof with diagnostics instead: the
+		// marker and smoke show fail values and the story
+		// stays not Done, but the site stays up and the
+		// next load retries the proof.
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', get_class( $error ) . ': ' . $error->getMessage() );
+		update_option(
+			'chilly_failed_queue_proof_v1',
+			array(
+				'complete'       => 0,
+				'diagnostics'    => substr( $diagnostics, 0, 200 ),
+				'total'          => 0,
+				'provisioning'   => 0,
+				'refund'         => 0,
+				'filtered'       => 0,
+				'page'           => 0,
+				'forbidden'      => 0,
+				'redacted'       => 0,
+				'unchanged'      => 0,
+				'audit'          => 0,
+				'reconciliation' => 0,
+				'migration'      => 0,
+				'downgrade'      => 0,
+				'schema'         => (int) get_option( 'chilly_failed_queue_schema_version', 0 ),
+			)
+		);
+	}
+}
+
+/** Story 167 proof body; the wrapper above owns the failure guard. */
+function chilly_failed_queue_proof_run(): void {
+	require_once __DIR__ . '/src/AdminFailedQueue.php';
+	require_once __DIR__ . '/src/ProvisioningWorker.php';
+	global $wpdb;
+	list( $attempts, $actions, $audit_table ) = chilly_failed_queue_tables();
+	$user  = 999050;
+	$admin = array( 'id' => 999051, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$anon  = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
+	// Seed fixture rows: three queue states plus one
+	// succeeded attempt and one applied action that must
+	// never appear, and one failed attempt whose stored
+	// reason is free text that must never be echoed.
+	$seed_attempt = static function ( int $booking_id, string $state, int $count, string $reason, string $created ) use ( $wpdb, $attempts, $user ): void {
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO $attempts (booking_id, wallet_user_id, idempotency_key, payload_hash, state, attempt_count, fixture_scenario, reference, reason, created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %d, 'timeout', '', %s, %s, %s)",
+				$booking_id,
+				$user,
+				'story167-proof-attempt-' . $booking_id,
+				\ChillyLean\ProvisioningWorker::payloadHash( $booking_id, $user ),
+				$state,
+				$count,
+				$reason,
+				$created,
+				$created
+			)
+		);
+	};
+	$seed_attempt( 9101, 'failed', 1, 'fixture_malformed', '2026-12-29 01:00:00' );
+	$seed_attempt( 9102, 'dead-letter', 3, 'retry_bound_exhausted', '2026-12-29 02:00:00' );
+	$seed_attempt( 9103, 'retryable', 1, 'fixture_timeout', '2026-12-29 03:00:00' );
+	$seed_attempt( 9104, 'succeeded', 1, '', '2026-12-29 04:00:00' );
+	$seed_attempt( 9105, 'failed', 2, 'syn-p1-free-text', '2026-12-29 05:00:00' );
+	$seed_action = static function ( int $booking_id, string $operation, string $state, string $reason, string $created ) use ( $wpdb, $actions, $user ): void {
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO $actions (booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason, created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %s, 0, 1000, '', %s, %s, %s)",
+				$booking_id,
+				$user,
+				$operation,
+				'story167-proof-action-' . $booking_id,
+				hash( 'sha256', 'story167-proof|' . $booking_id ),
+				$state,
+				$reason,
+				$created,
+				$created
+			)
+		);
+	};
+	$seed_action( 9201, 'cancel', 'refused', 'already_cancelled', '2026-12-29 01:30:00' );
+	$seed_action( 9202, 'refund', 'refused', 'booking_not_captured', '2026-12-29 02:30:00' );
+	$seed_action( 9203, 'cancel', 'applied', '', '2026-12-29 03:30:00' );
+	$source_snapshot = static function () use ( $wpdb, $attempts, $actions ): string {
+		$attempt_rows = $wpdb->get_results( "SELECT id, booking_id, state, reason, attempt_count FROM $attempts WHERE booking_id IN (9101, 9102, 9103, 9104, 9105)", ARRAY_A );
+		$action_rows  = $wpdb->get_results( "SELECT id, booking_id, state, reason FROM $actions WHERE booking_id IN (9201, 9202, 9203)", ARRAY_A );
+		return (string) wp_json_encode( array( $attempt_rows, $action_rows ) );
+	};
+	$before        = $source_snapshot();
+	$audit_before  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE actor_user_id = %d", $admin['id'] ) );
+	$all           = chilly_failed_queue_view( array(), $admin );
+	$prov          = chilly_failed_queue_view( array( 'type' => 'provisioning' ), $admin );
+	$failed        = chilly_failed_queue_view( array( 'status' => 'failed' ), $admin );
+	$refund_view   = chilly_failed_queue_view( array( 'type' => 'refund-cancel-revoke', 'status' => 'refused' ), $admin );
+	$paged         = chilly_failed_queue_view( array( 'per_page' => 2, 'page' => 99 ), $admin );
+	$owner_view    = chilly_failed_queue_view( array(), $owner );
+	$anon_view     = chilly_failed_queue_view( array(), $anon );
+	$after         = $source_snapshot();
+	$audit_after   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE actor_user_id = %d", $admin['id'] ) );
+	$total_ok      = 'ok' === $all['state'] && 6 === $all['total'] ? 1 : 0;
+	$prov_ok       = 'ok' === $prov['state'] && 4 === $prov['total'] ? 1 : 0;
+	$refund_ok     = 'ok' === $refund_view['state'] && 2 === $refund_view['total'] ? 1 : 0;
+	$filtered_ok   = 'ok' === $failed['state'] && 2 === $failed['total'] ? 1 : 0;
+	$paged_ok      = 'ok' === $paged['state'] && 3 === $paged['page'] && 3 === $paged['total_pages'] && 2 === count( $paged['items'] ) ? 1 : 0;
+	$forbidden_ok  = 'forbidden' === $owner_view['state'] && 'forbidden' === $anon_view['state']
+		&& array() === $owner_view['items'] && array() === $anon_view['items'] ? 1 : 0;
+	// Redaction proof: the poisoned stored reason, the
+	// secret, cost and activation markers and every
+	// forbidden field name are absent from every view.
+	$surfaces = (string) wp_json_encode( array( $all, $prov, $failed, $refund_view, $paged ) );
+	$redacted = 1;
+	foreach ( array( 'syn-p1', 'syn-p2', 'secret', 'cost', 'activation', 'payload', 'email' ) as $needle ) {
+		if ( false !== stripos( $surfaces, $needle ) ) {
+			$redacted = 0;
+		}
+	}
+	$unchanged_ok = $before === $after && '' !== $before ? 1 : 0;
+	$audit_delta  = $audit_after - $audit_before;
+	$audit_ok     = 5 === $audit_delta ? 1 : 0;
+	$reconcile_ok = 0 === $all['reconciliation_available'] && null === $all['reconciliation_count'] ? 1 : 0;
+	// Migration repeat changes nothing.
+	$audit_rows_before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_failed_queue_migrate();
+	chilly_failed_queue_migrate();
+	$audit_rows_after = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok     = $audit_rows_before === $audit_rows_after
+		&& \ChillyLean\AdminFailedQueue::SCHEMA_VERSION === (int) get_option( 'chilly_failed_queue_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on a shadow table from the same DDL.
+	$shadow_audit = $wpdb->prefix . 'chilly_failed_queue_audit_shadow167';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\AdminFailedQueue::dropSql( $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\AdminFailedQueue::createSql( $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\AdminFailedQueue::dropSql( $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$downgrade_ok = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_audit ) ) ) ? 1 : 0;
+	if ( 1 !== $total_ok || 1 !== $prov_ok || 1 !== $refund_ok || 1 !== $filtered_ok || 1 !== $paged_ok
+		|| 1 !== $forbidden_ok || 1 !== $redacted || 1 !== $unchanged_ok || 1 !== $audit_ok
+		|| 1 !== $reconcile_ok || 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		return;
+	}
+	update_option(
+		'chilly_failed_queue_proof_v1',
+		array(
+			'complete'       => 1,
+			'diagnostics'    => '',
+			'total'          => $all['total'],
+			'provisioning'   => $prov['total'],
+			'refund'         => $refund_view['total'],
+			'filtered'       => $failed['total'],
+			'page'           => $paged['page'],
+			'forbidden'      => 2,
+			'redacted'       => $redacted,
+			'unchanged'      => $unchanged_ok,
+			'audit'          => $audit_delta,
+			'reconciliation' => $reconcile_ok,
+			'migration'      => $migration_ok,
+			'downgrade'      => $downgrade_ok,
+			'schema'         => (int) get_option( 'chilly_failed_queue_schema_version', 0 ),
+		)
+	);
+}
+add_action( 'plugins_loaded', 'chilly_failed_queue_proof', 31 );
+
+/** Story 167 proof marker for smoke; unknown renders fail values. */
+function chilly_failed_queue_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_failed_queue_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-failed-queue-proof="1" data-complete="' . esc_attr( $g( 'complete' ) )
+		. '" data-total="' . esc_attr( $g( 'total' ) )
+		. '" data-provisioning="' . esc_attr( $g( 'provisioning' ) )
+		. '" data-refund="' . esc_attr( $g( 'refund' ) )
+		. '" data-filtered="' . esc_attr( $g( 'filtered' ) )
+		. '" data-page="' . esc_attr( $g( 'page' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-redacted="' . esc_attr( $g( 'redacted' ) )
+		. '" data-unchanged="' . esc_attr( $g( 'unchanged' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-reconciliation="' . esc_attr( $g( 'reconciliation' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>admin failed queue proof</p>';
+}
+add_action( 'wp_footer', 'chilly_failed_queue_marker', 38 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
