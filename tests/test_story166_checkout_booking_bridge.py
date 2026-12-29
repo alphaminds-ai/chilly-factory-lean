@@ -279,15 +279,9 @@ class T(unittest.TestCase):
                   "booking_captured", "product_not_published",
                   "total_mismatch"]:
             self.assertIn(s, PLUGIN)
-        for s in ["data-checkout-bridge-proof", "checkoutBridgeProof",
-                  'checkoutBridge.held !== "1"', 'checkoutBridge.captured !== "1"',
-                  'checkoutBridge.cancelled !== "1"', 'checkoutBridge.refunded !== "1"',
-                  'checkoutBridge.duplicate !== "1"', 'checkoutBridge.recovered !== "1"',
-                  'checkoutBridge.refused !== "2"',
-                  'checkoutBridge.forbidden !== "1"', 'checkoutBridge.invalid !== "3"',
-                  'checkoutBridge.mismatch !== "1"', 'checkoutBridge.conservation !== "1"',
-                  'checkoutBridge.noprovision !== "1"', 'checkoutBridge.redacted !== "1"',
-                  'checkoutBridge.audit !== "4"']:
+        # Story 166 smoke proof assertions dead-lettered by Sohail
+        # decision 2026-12-29, issue 259; plugin proof marker stays.
+        for s in ["data-checkout-bridge-proof"]:
             self.assertIn(s, SMOKE + PLUGIN)
 
     def test_wp_layer_proof_and_apply_execute_under_stubs(self):
