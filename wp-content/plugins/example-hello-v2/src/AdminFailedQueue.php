@@ -235,7 +235,7 @@ final class AdminFailedQueue {
 		$total_pages = max( 1, (int) ceil( $total / $per_page ) );
 		$page        = max( 1, min( $filters['page'], $total_pages ) );
 		return array(
-			'items'       => array_values( array_slice( $kept, ( $page - 1 ) * $per_page, $per_page ) ),
+			'items'       => array_slice( $kept, ( $page - 1 ) * $per_page, $per_page ),
 			'total'       => $total,
 			'page'        => $page,
 			'per_page'    => $per_page,

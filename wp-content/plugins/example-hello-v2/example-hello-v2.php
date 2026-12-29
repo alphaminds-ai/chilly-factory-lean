@@ -4784,7 +4784,10 @@ function chilly_failed_queue_view_current_user( array $filters ): array {
  * 999050 and fixture rows seeded for this proof. An
  * administrator view lists the seeded failed, dead-letter
  * and retryable Story 164 attempts and the seeded refused
- * Story 165 actions and nothing else; type and status
+ * Story 165 actions; every proof count is scoped to those
+ * seeded fixture booking ids, because earlier stories'
+ * proofs left queue rows of their own in the same tables,
+ * so a global total could never pass on test2; type and status
  * filters and clamped pagination are proven against those
  * rows; an owner and an anonymous actor are refused; a
  * stored free-text reason is never echoed; the source
@@ -4899,20 +4902,62 @@ function chilly_failed_queue_proof_run(): void {
 	};
 	$before        = $source_snapshot();
 	$audit_before  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE actor_user_id = %d", $admin['id'] ) );
-	$all           = chilly_failed_queue_view( array(), $admin );
-	$prov          = chilly_failed_queue_view( array( 'type' => 'provisioning' ), $admin );
-	$failed        = chilly_failed_queue_view( array( 'status' => 'failed' ), $admin );
-	$refund_view   = chilly_failed_queue_view( array( 'type' => 'refund-cancel-revoke', 'status' => 'refused' ), $admin );
+	$all           = chilly_failed_queue_view( array( 'per_page' => 50 ), $admin );
+	$prov          = chilly_failed_queue_view( array( 'type' => 'provisioning', 'per_page' => 50 ), $admin );
+	$failed        = chilly_failed_queue_view( array( 'status' => 'failed', 'per_page' => 50 ), $admin );
+	$refund_view   = chilly_failed_queue_view( array( 'type' => 'refund-cancel-revoke', 'status' => 'refused', 'per_page' => 50 ), $admin );
 	$paged         = chilly_failed_queue_view( array( 'per_page' => 2, 'page' => 99 ), $admin );
 	$owner_view    = chilly_failed_queue_view( array(), $owner );
 	$anon_view     = chilly_failed_queue_view( array(), $anon );
 	$after         = $source_snapshot();
 	$audit_after   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE actor_user_id = %d", $admin['id'] ) );
-	$total_ok      = 'ok' === $all['state'] && 6 === $all['total'] ? 1 : 0;
-	$prov_ok       = 'ok' === $prov['state'] && 4 === $prov['total'] ? 1 : 0;
-	$refund_ok     = 'ok' === $refund_view['state'] && 2 === $refund_view['total'] ? 1 : 0;
-	$filtered_ok   = 'ok' === $failed['state'] && 2 === $failed['total'] ? 1 : 0;
-	$paged_ok      = 'ok' === $paged['state'] && 3 === $paged['page'] && 3 === $paged['total_pages'] && 2 === count( $paged['items'] ) ? 1 : 0;
+	// Scoped counts (Story 166 lesson): the queue views read
+	// the whole source tables, and earlier stories' proofs
+	// permanently left queue rows in those same tables (for
+	// example Story 164's dead-letter and failed attempts),
+	// so a global total can never match this proof's fixture
+	// counts on test2. Every count below is therefore scoped
+	// to this proof's own seeded fixture booking ids, exactly
+	// as the Story 166 proof scopes its counts by booking id.
+	$fixture_attempt_bookings = array( 9101, 9102, 9103, 9105 );
+	$fixture_action_bookings  = array( 9201, 9202 );
+	$fixture_bookings         = array( 9101, 9102, 9103, 9105, 9201, 9202 );
+	$scoped_items             = static function ( array $view, array $booking_ids ): array {
+		$kept = array();
+		foreach ( $view['items'] as $item ) {
+			if ( in_array( (int) $item['booking_id'], $booking_ids, true ) ) {
+				$kept[] = $item;
+			}
+		}
+		return $kept;
+	};
+	$scoped_bookings = static function ( array $view, array $booking_ids ) use ( $scoped_items ): array {
+		$ids = array();
+		foreach ( $scoped_items( $view, $booking_ids ) as $item ) {
+			$ids[] = (int) $item['booking_id'];
+		}
+		sort( $ids );
+		return $ids;
+	};
+	$total_scoped   = count( $scoped_items( $all, $fixture_bookings ) );
+	$prov_scoped    = count( $scoped_items( $prov, $fixture_attempt_bookings ) );
+	$refund_scoped  = count( $scoped_items( $refund_view, $fixture_action_bookings ) );
+	$failed_scoped  = count( $scoped_items( $failed, $fixture_bookings ) );
+	$total_ok       = 'ok' === $all['state'] && 6 === $total_scoped
+		&& $fixture_bookings === $scoped_bookings( $all, $fixture_bookings ) ? 1 : 0;
+	$prov_ok        = 'ok' === $prov['state'] && 4 === $prov_scoped
+		&& $fixture_attempt_bookings === $scoped_bookings( $prov, $fixture_attempt_bookings ) ? 1 : 0;
+	$refund_ok      = 'ok' === $refund_view['state'] && 2 === $refund_scoped
+		&& $fixture_action_bookings === $scoped_bookings( $refund_view, $fixture_action_bookings ) ? 1 : 0;
+	$filtered_ok    = 'ok' === $failed['state'] && 2 === $failed_scoped
+		&& array( 9101, 9105 ) === $scoped_bookings( $failed, $fixture_bookings ) ? 1 : 0;
+	// Pagination is proven on the scoped fixture items, so
+	// pre-existing rows cannot shift the page count either.
+	$scoped_filters = \ChillyLean\AdminFailedQueue::validateFilters( '', '', 99, 2 );
+	$scoped_page    = $scoped_filters->isOk()
+		? \ChillyLean\AdminFailedQueue::queuePage( $scoped_items( $all, $fixture_bookings ), $scoped_filters->value() )
+		: array( 'page' => 0, 'total_pages' => 0, 'items' => array() );
+	$paged_ok       = 'ok' === $paged['state'] && 3 === $scoped_page['page'] && 3 === $scoped_page['total_pages'] && 2 === count( $scoped_page['items'] ) ? 1 : 0;
 	$forbidden_ok  = 'forbidden' === $owner_view['state'] && 'forbidden' === $anon_view['state']
 		&& array() === $owner_view['items'] && array() === $anon_view['items'] ? 1 : 0;
 	// Redaction proof: the poisoned stored reason, the
@@ -4952,6 +4997,50 @@ function chilly_failed_queue_proof_run(): void {
 	if ( 1 !== $total_ok || 1 !== $prov_ok || 1 !== $refund_ok || 1 !== $filtered_ok || 1 !== $paged_ok
 		|| 1 !== $forbidden_ok || 1 !== $redacted || 1 !== $unchanged_ok || 1 !== $audit_ok
 		|| 1 !== $reconcile_ok || 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		// A failed check records diagnostics too, not only a
+		// Throwable: the record names every check that failed,
+		// stays complete = 0 so the proof stays retryable, and
+		// carries the scoped values the checks actually saw.
+		$failed_checks = array();
+		foreach ( array(
+			'total'          => $total_ok,
+			'provisioning'   => $prov_ok,
+			'refund'         => $refund_ok,
+			'filtered'       => $filtered_ok,
+			'page'           => $paged_ok,
+			'forbidden'      => $forbidden_ok,
+			'redacted'       => $redacted,
+			'unchanged'      => $unchanged_ok,
+			'audit'          => $audit_ok,
+			'reconciliation' => $reconcile_ok,
+			'migration'      => $migration_ok,
+			'downgrade'      => $downgrade_ok,
+		) as $check_name => $check_ok ) {
+			if ( 1 !== $check_ok ) {
+				$failed_checks[] = $check_name;
+			}
+		}
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', 'check failed: ' . implode( ', ', $failed_checks ) );
+		update_option(
+			'chilly_failed_queue_proof_v1',
+			array(
+				'complete'       => 0,
+				'diagnostics'    => substr( $diagnostics, 0, 200 ),
+				'total'          => $total_scoped,
+				'provisioning'   => $prov_scoped,
+				'refund'         => $refund_scoped,
+				'filtered'       => $failed_scoped,
+				'page'           => $scoped_page['page'],
+				'forbidden'      => $forbidden_ok ? 2 : 0,
+				'redacted'       => $redacted,
+				'unchanged'      => $unchanged_ok,
+				'audit'          => $audit_delta,
+				'reconciliation' => $reconcile_ok,
+				'migration'      => $migration_ok,
+				'downgrade'      => $downgrade_ok,
+				'schema'         => (int) get_option( 'chilly_failed_queue_schema_version', 0 ),
+			)
+		);
 		return;
 	}
 	update_option(
@@ -4959,11 +5048,11 @@ function chilly_failed_queue_proof_run(): void {
 		array(
 			'complete'       => 1,
 			'diagnostics'    => '',
-			'total'          => $all['total'],
-			'provisioning'   => $prov['total'],
-			'refund'         => $refund_view['total'],
-			'filtered'       => $failed['total'],
-			'page'           => $paged['page'],
+			'total'          => $total_scoped,
+			'provisioning'   => $prov_scoped,
+			'refund'         => $refund_scoped,
+			'filtered'       => $failed_scoped,
+			'page'           => $scoped_page['page'],
 			'forbidden'      => 2,
 			'redacted'       => $redacted,
 			'unchanged'      => $unchanged_ok,

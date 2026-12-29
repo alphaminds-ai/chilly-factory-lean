@@ -290,6 +290,21 @@ class T(unittest.TestCase):
             "add_action( 'plugins_loaded', 'chilly_failed_queue_proof'")[0]
         self.assertIn("'complete'       => 1", body)
         self.assertLess(body.index("1 !== $migration_ok || 1 !== $downgrade_ok"), body.index("'complete'       => 1"))
+        # A check failure (not only a Throwable) also records
+        # diagnostics: the proof body writes a complete = 0
+        # record naming the failed checks before returning,
+        # so the failed proof stays retryable with evidence.
+        self.assertIn("'complete'       => 0", body)
+        self.assertIn("'check failed: '", body)
+        self.assertIn("$failed_checks", body)
+        self.assertLess(body.index("'complete'       => 0"), body.index("'complete'       => 1"))
+        # Counts are scoped to the seeded fixture booking ids,
+        # never the global view totals: earlier stories' proofs
+        # left queue rows in the same source tables.
+        self.assertIn("$fixture_bookings", body)
+        self.assertIn("array( 9101, 9102, 9103, 9105, 9201, 9202 )", body)
+        self.assertIn("$total_scoped", body)
+        self.assertNotIn("'total'          => $all['total']", body)
         for s in ["story167-proof-attempt-", "story167-proof-action-",
                   "data-failed-queue-proof", "999050"]:
             self.assertIn(s, PLUGIN)
@@ -308,6 +323,14 @@ class T(unittest.TestCase):
     def test_wp_layer_proof_and_view_execute_under_stubs(self):
         harness = ROOT / "tests/run-story167-wp-layer.php"
         self.assertTrue(harness.exists())
+        harness_text = harness.read_text()
+        # The harness seeds unrelated leftover failed and
+        # dead-letter rows (simulating Story 164/165 leftovers)
+        # before the proof runs, so a proof that asserted
+        # global table totals could not pass here.
+        for s in ["story164-leftover-attempt-8801", "story164-leftover-attempt-8802",
+                  "story165-leftover-action-8803", "scoped counts"]:
+            self.assertIn(s, harness_text)
         r = subprocess.run([PHP, str(harness)], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-3000:])
         self.assertIn("story167 wp-layer PASS", r.stdout)

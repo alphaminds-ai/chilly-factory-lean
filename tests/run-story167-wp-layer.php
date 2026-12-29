@@ -361,6 +361,61 @@ foreach ( array( 'chilly_ledger_journal_proof_v2', 'chilly_wallet_service_proof_
 }
 update_option( 'chilly_db_proof_schema', 3 );
 
+// Simulate real test2: Story 164's proof permanently left
+// queue rows in the same source tables (a dead-letter and a
+// failed attempt), and Story 165 left a refused action.
+// Seed equivalent unrelated rows before the sequence fires,
+// so the Story 167 proof can only pass if its counts are
+// scoped to its own fixture booking ids. The tables are
+// created by running the migrations directly first; the
+// plugins_loaded run below then finds them idempotently.
+chilly_provisioning_worker_migrate();
+chilly_refund_cancel_migrate();
+list( $leftover_attempts, ) = chilly_provisioning_worker_tables();
+list( $leftover_actions, ) = chilly_refund_cancel_tables();
+$wpdb->query(
+	$wpdb->prepare(
+		"INSERT INTO $leftover_attempts (booking_id, wallet_user_id, idempotency_key, payload_hash, state, attempt_count, fixture_scenario, reference, reason, created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %d, 'timeout', '', %s, %s, %s)",
+		8801,
+		999099,
+		'story164-leftover-attempt-8801',
+		hash( 'sha256', 'story164-leftover|8801' ),
+		'dead-letter',
+		3,
+		'retry_bound_exhausted',
+		'2026-12-28 01:00:00',
+		'2026-12-28 01:00:00'
+	)
+);
+$wpdb->query(
+	$wpdb->prepare(
+		"INSERT INTO $leftover_attempts (booking_id, wallet_user_id, idempotency_key, payload_hash, state, attempt_count, fixture_scenario, reference, reason, created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %d, 'timeout', '', %s, %s, %s)",
+		8802,
+		999099,
+		'story164-leftover-attempt-8802',
+		hash( 'sha256', 'story164-leftover|8802' ),
+		'failed',
+		1,
+		'fixture_timeout',
+		'2026-12-28 02:00:00',
+		'2026-12-28 02:00:00'
+	)
+);
+$wpdb->query(
+	$wpdb->prepare(
+		"INSERT INTO $leftover_actions (booking_id, wallet_user_id, operation, idempotency_key, payload_hash, state, journal_id, amount_cents, reference, reason, created_at, updated_at) VALUES (%d, %d, %s, %s, %s, %s, 0, 1000, '', %s, %s, %s)",
+		8803,
+		999099,
+		'cancel',
+		'story165-leftover-action-8803',
+		hash( 'sha256', 'story165-leftover|8803' ),
+		'refused',
+		'already_cancelled',
+		'2026-12-28 03:00:00',
+		'2026-12-28 03:00:00'
+	)
+);
+
 // Fire plugins_loaded exactly as WordPress does: every
 // registered callback, ascending priority, registration
 // order inside one priority. An uncaught Throwable here is
@@ -379,6 +434,7 @@ $GLOBALS['story167_wc_ready'] = true;
 
 $proof = get_option( 'chilly_failed_queue_proof_v1' );
 $check( 'failed queue proof recorded an option', is_array( $proof ) );
+$check( 'failed queue proof passed with pre-existing leftover rows present (scoped counts)', is_array( $proof ) && 1 === ( $proof['complete'] ?? null ) );
 $expected = array(
 	'complete'       => 1,
 	'total'          => 6,
@@ -408,11 +464,15 @@ $admin = array( 'id' => 999051, 'roles' => array( 'administrator' ), 'can_manage
 $owner = array( 'id' => 999050, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
 $anon  = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
 $all   = chilly_failed_queue_view( array(), $admin );
-$check( 'direct admin view ok with six items', 'ok' === $all['state'] && 6 === $all['total'] && 6 === count( $all['items'] ) );
+$check( 'direct admin view ok with six fixture items plus three leftover items', 'ok' === $all['state'] && 9 === $all['total'] && 9 === count( $all['items'] ) );
+$scoped_fixture = array_filter( $all['items'], static fn( array $item ): bool => in_array( $item['booking_id'], array( 9101, 9102, 9103, 9105, 9201, 9202 ), true ) );
+$check( 'direct admin view scoped to fixture bookings holds exactly six items', 6 === count( $scoped_fixture ) );
 $check( 'direct admin view newest first is the poisoned row, reason normalised', 9105 === $all['items'][0]['booking_id'] && 'provisioning_failed' === $all['items'][0]['reason'] );
 $check( 'direct admin view reconciliation unavailable', 0 === $all['reconciliation_available'] && null === $all['reconciliation_count'] );
 $failed_view = chilly_failed_queue_view( array( 'status' => 'failed' ), $admin );
-$check( 'direct status filter holds only failed rows', 'ok' === $failed_view['state'] && 2 === $failed_view['total'] && 'failed' === $failed_view['items'][0]['status'] && 'failed' === $failed_view['items'][1]['status'] );
+$check( 'direct status filter holds only failed rows, including the leftover', 'ok' === $failed_view['state'] && 3 === $failed_view['total'] && 'failed' === $failed_view['items'][0]['status'] && 'failed' === $failed_view['items'][1]['status'] && 'failed' === $failed_view['items'][2]['status'] );
+$scoped_failed = array_filter( $failed_view['items'], static fn( array $item ): bool => in_array( $item['booking_id'], array( 9101, 9105 ), true ) );
+$check( 'direct status filter scoped to fixture bookings holds exactly two items', 2 === count( $scoped_failed ) );
 $owner_view = chilly_failed_queue_view( array(), $owner );
 $anon_view  = chilly_failed_queue_view( array(), $anon );
 $check( 'direct owner view forbidden and empty', 'forbidden' === $owner_view['state'] && array() === $owner_view['items'] );
