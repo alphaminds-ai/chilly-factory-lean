@@ -5090,6 +5090,764 @@ function chilly_failed_queue_marker(): void {
 add_action( 'wp_footer', 'chilly_failed_queue_marker', 38 );
 
 /**
+ * Story 168: customer usage summary and top-up requests on
+ * the Story 156 wallet and the Story 157 booking orders.
+ * Creating a request credits nothing; only an administrator
+ * approval credits the wallet, exactly once, through the
+ * wallet service under a deterministic idempotency key. A
+ * pending request may be cancelled by its owner or an
+ * administrator and expires after seven days. The only
+ * boundary is the internal service functions and their
+ * current-user wrappers: no REST route, no AJAX, no form.
+ * Test2 host only, dry-run ON, no real payment, payout,
+ * provisioning or supplier call.
+ *
+ * @return array{0:string,1:string} Requests and audit table names.
+ */
+function chilly_topup_tables(): array {
+	global $wpdb;
+	return array( $wpdb->prefix . 'chilly_topup_requests', $wpdb->prefix . 'chilly_topup_audit' );
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_topup_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	$requests_exists = $requests === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $requests ) ) );
+	$audit_exists    = $audit_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) );
+	if ( $requests_exists && $audit_exists
+		&& \ChillyLean\CustomerTopup::SCHEMA_VERSION === (int) get_option( 'chilly_topup_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\CustomerTopup::createSql( $requests, $audit_table, $wpdb->get_charset_collate() );
+	if ( 2 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	$requests_ok = $requests === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $requests ) ) );
+	$audit_ok    = $audit_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $audit_table ) ) );
+	if ( $requests_ok && $audit_ok ) {
+		update_option( 'chilly_topup_schema_version', \ChillyLean\CustomerTopup::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_topup_migrate', 12 );
+
+/**
+ * Append one audit row. Audit is insert-only: no update or
+ * delete path exists. Returns false when the row did not
+ * land, so callers fail closed instead of acting unaudited.
+ */
+function chilly_topup_audit( int $wallet_user_id, int $actor_user_id, string $operation, int $amount_cents, string $state, int $request_id, int $journal_id, string $idempotency_key ): bool {
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $requests );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (wallet_user_id, actor_user_id, operation, amount_cents, state, request_id, journal_id, idempotency_key) VALUES (%d, %d, %s, %d, %s, %d, %d, %s)",
+			$wallet_user_id,
+			$actor_user_id,
+			$operation,
+			$amount_cents,
+			$state,
+			$request_id,
+			$journal_id,
+			$idempotency_key
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/** Load one stored request row by id, or null. */
+function chilly_topup_load( int $request_id ): ?object {
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $audit_table );
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE id = %d", $request_id ) );
+	return is_object( $row ) ? $row : null;
+}
+
+/** Load one stored request row by idempotency key, or null. */
+function chilly_topup_load_by_key( string $idempotency_key ): ?object {
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $audit_table );
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE idempotency_key = %s", $idempotency_key ) );
+	return is_object( $row ) ? $row : null;
+}
+
+/**
+ * Allowlisted view of one stored request row, with stored
+ * values cast back to the types the core view validates.
+ *
+ * @return array{id:int,wallet_user_id:int,amount_cents:int,currency:string,state:string,journal_id:int,idempotency_key:string,created_at:string,updated_at:string,expires_at:string}
+ */
+function chilly_topup_view_of( object $row ): array {
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	return \ChillyLean\CustomerTopup::requestView(
+		array(
+			'id'              => (int) $row->id,
+			'wallet_user_id'  => (int) $row->wallet_user_id,
+			'amount_cents'    => (int) $row->amount_cents,
+			'currency'        => (string) $row->currency,
+			'state'           => (string) $row->state,
+			'journal_id'      => (int) $row->journal_id,
+			'idempotency_key' => (string) $row->idempotency_key,
+			'created_at'      => (string) $row->created_at,
+			'updated_at'      => (string) ( $row->updated_at ?? '' ),
+			'expires_at'      => (string) $row->expires_at,
+		)
+	);
+}
+
+/** Current available wallet balance for one user; 0 when no wallet row exists. */
+function chilly_topup_balance( int $wallet_user_id ): int {
+	global $wpdb;
+	$balance = $wpdb->get_var( $wpdb->prepare( "SELECT balance_cents FROM {$wpdb->prefix}chilly_wallets WHERE user_id = %d", $wallet_user_id ) );
+	return null === $balance ? 0 : (int) $balance;
+}
+
+/**
+ * Read one customer's usage summary. Internal code only.
+ *
+ * Actor keys: id, roles, can_manage. An administrator or
+ * the wallet owner themself may read it; anyone else is
+ * forbidden and sees only zeroed fields. Balance comes from
+ * the Story 156 wallet row, held money is the sum of held
+ * wallet holds, and captured usage is the count and sum of
+ * captured Story 157 booking orders. Reads append no audit.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,balance_cents:int,held_cents:int,captured_count:int,captured_cents:int}
+ */
+function chilly_topup_summary( int $owner_id, array $actor ): array {
+	$zeroed = array(
+		'state'          => 'failed',
+		'balance_cents'  => 0,
+		'held_cents'     => 0,
+		'captured_count' => 0,
+		'captured_cents' => 0,
+	);
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $zeroed;
+	}
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	if ( ! \ChillyLean\CustomerTopup::authorizeSummary( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$zeroed['state'] = 'forbidden';
+		return $zeroed;
+	}
+	global $wpdb;
+	list( $holds, $wallet_audit ) = chilly_wallet_service_tables();
+	unset( $wallet_audit );
+	list( $inventory, $bookings, $claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $claims, $booking_audit );
+	$held     = $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(amount_cents),0) FROM $holds WHERE wallet_user_id = %d AND state = 'held'", $owner_id ) );
+	$captured = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS captured_count, COALESCE(SUM(amount_cents),0) AS captured_cents FROM $bookings WHERE wallet_user_id = %d AND state = 'captured'", $owner_id ) );
+	return array(
+		'state'          => 'ok',
+		'balance_cents'  => chilly_topup_balance( $owner_id ),
+		'held_cents'     => (int) $held,
+		'captured_count' => is_object( $captured ) ? (int) $captured->captured_count : 0,
+		'captured_cents' => is_object( $captured ) ? (int) $captured->captured_cents : 0,
+	);
+}
+
+/**
+ * Create one top-up request. Internal code only.
+ *
+ * Request keys: wallet_user_id, amount_cents, currency,
+ * idempotency_key. Actor keys: id, roles, can_manage. Only
+ * the wallet owner themself may create a request for their
+ * own wallet: an administrator creating for someone else is
+ * forbidden, because administrators only approve. Creating
+ * credits nothing. The unique idempotency key settles
+ * replays: the same key with the same payload returns the
+ * first request as a duplicate, and the same key with a
+ * different payload is a mismatch. Every outcome is audited.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,request:array<string,mixed>}
+ */
+function chilly_topup_create( array $request, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'request' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	$raw_wallet = $request['wallet_user_id'] ?? null;
+	$raw_amount = $request['amount_cents'] ?? null;
+	$raw_key    = $request['idempotency_key'] ?? null;
+	$actor_id   = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$audit_wallet = is_int( $raw_wallet ) && $raw_wallet > 0 ? $raw_wallet : 0;
+	$audit_amount = is_int( $raw_amount ) ? $raw_amount : 0;
+	$audit_key    = is_string( $raw_key ) && 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/', $raw_key ) ? $raw_key : '';
+	$valid = \ChillyLean\CustomerTopup::validateCreate( $raw_wallet, $raw_amount, $request['currency'] ?? null, $raw_key );
+	if ( ! $valid->isOk() ) {
+		$audited = chilly_topup_audit( $audit_wallet, $actor_id, 'create', $audit_amount, 'invalid', 0, 0, $audit_key );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'request' => array() );
+	}
+	$clean          = $valid->value();
+	$wallet_user_id = (int) $clean['wallet_user_id'];
+	$amount_cents   = (int) $clean['amount_cents'];
+	$currency       = (string) $clean['currency'];
+	$key            = (string) $clean['idempotency_key'];
+	$is_owner       = isset( $actor['id'] ) && is_int( $actor['id'] ) && $actor['id'] === $wallet_user_id;
+	if ( ! $is_owner
+		|| ! \ChillyLean\CustomerTopup::authorizeSummary( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $wallet_user_id ) ) {
+		$audited = chilly_topup_audit( $wallet_user_id, $actor_id, 'create', $amount_cents, 'forbidden', 0, 0, $key );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'request' => array() );
+	}
+	$hash      = \ChillyLean\CustomerTopup::payloadHash( $wallet_user_id, $amount_cents, $currency );
+	$expires_at = gmdate( 'Y-m-d H:i:s', time() + \ChillyLean\CustomerTopup::EXPIRY_DAYS * 86400 );
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $audit_table );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO $requests (wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at) VALUES (%d, %d, %s, 'pending', %s, %s, 0, %s)",
+			$wallet_user_id,
+			$amount_cents,
+			$currency,
+			$key,
+			$hash,
+			$expires_at
+		)
+	);
+	if ( 1 !== (int) $inserted ) {
+		$existing = chilly_topup_load_by_key( $key );
+		if ( null === $existing ) {
+			return $failed;
+		}
+		$existing_id = (int) $existing->id;
+		if ( hash_equals( (string) $existing->payload_hash, $hash ) ) {
+			$audited = chilly_topup_audit( $wallet_user_id, $actor_id, 'create', $amount_cents, 'duplicate', $existing_id, (int) $existing->journal_id, $key );
+			return array( 'state' => $audited ? 'duplicate' : 'failed', 'request' => chilly_topup_view_of( $existing ) );
+		}
+		$audited = chilly_topup_audit( $wallet_user_id, $actor_id, 'create', $amount_cents, 'mismatch', $existing_id, (int) $existing->journal_id, $key );
+		return array( 'state' => $audited ? 'mismatch' : 'failed', 'request' => array() );
+	}
+	$request_id = (int) $wpdb->insert_id;
+	$row        = chilly_topup_load( $request_id );
+	$audited    = chilly_topup_audit( $wallet_user_id, $actor_id, 'create', $amount_cents, 'pending', $request_id, 0, $key );
+	if ( ! $audited ) {
+		return $failed;
+	}
+	return array(
+		'state'   => 'pending',
+		'request' => null !== $row ? chilly_topup_view_of( $row ) : array(
+			'id'              => $request_id,
+			'wallet_user_id'  => $wallet_user_id,
+			'amount_cents'    => $amount_cents,
+			'currency'        => $currency,
+			'state'           => 'pending',
+			'journal_id'      => 0,
+			'idempotency_key' => $key,
+			'created_at'      => '',
+			'updated_at'      => '',
+			'expires_at'      => $expires_at,
+		),
+	);
+}
+
+/**
+ * Cancel one pending top-up request. Internal code only.
+ *
+ * Only the owner themself or an administrator may cancel.
+ * The conditional update settles races: only a request
+ * still pending can become cancelled, and every other
+ * stored state is refused. Every outcome is audited.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,request:array<string,mixed>}
+ */
+function chilly_topup_cancel( int $request_id, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'request' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	$actor_id = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$row      = $request_id > 0 ? chilly_topup_load( $request_id ) : null;
+	if ( null === $row ) {
+		$audited = chilly_topup_audit( 0, $actor_id, 'cancel', 0, 'invalid', $request_id > 0 ? $request_id : 0, 0, '' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'request' => array() );
+	}
+	$owner_id     = (int) $row->wallet_user_id;
+	$amount_cents = (int) $row->amount_cents;
+	$key          = (string) $row->idempotency_key;
+	if ( ! \ChillyLean\CustomerTopup::authorizeCancel( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'cancel', $amount_cents, 'forbidden', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'request' => chilly_topup_view_of( $row ) );
+	}
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $audit_table );
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'cancelled' WHERE id = %d AND state = 'pending'", $request_id ) );
+	$after   = chilly_topup_load( $request_id );
+	$view    = null !== $after ? chilly_topup_view_of( $after ) : chilly_topup_view_of( $row );
+	if ( 1 === (int) $updated ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'cancel', $amount_cents, 'cancelled', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'cancelled' : 'failed', 'request' => $view );
+	}
+	$audited = chilly_topup_audit( $owner_id, $actor_id, 'cancel', $amount_cents, 'refused', $request_id, (int) $row->journal_id, $key );
+	return array( 'state' => $audited ? 'refused' : 'failed', 'request' => $view );
+}
+
+/**
+ * Approve one pending top-up request. Internal code only.
+ *
+ * Administrator only: the owner can never approve their own
+ * top-up. An already approved request returns duplicate and
+ * credits nothing again; a cancelled or expired request is
+ * refused; a request already being approved elsewhere
+ * fails. A pending request past its expiry is first moved
+ * to expired and refused. The claim update moves pending
+ * to approving, then the wallet is credited through
+ * chilly_wallet_service_apply under the deterministic key
+ * story168-topup-<request id>: an applied or duplicate
+ * credit settles the request as approved with that journal
+ * id, and any other credit outcome moves the request back
+ * to pending and fails, so a later approval can retry.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,request:array<string,mixed>,journal_id:int,balance_cents:int}
+ */
+function chilly_topup_approve( int $request_id, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'request' => array(), 'journal_id' => 0, 'balance_cents' => -1 );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	$actor_id = isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+	$row      = $request_id > 0 ? chilly_topup_load( $request_id ) : null;
+	if ( null === $row ) {
+		$audited = chilly_topup_audit( 0, $actor_id, 'approve', 0, 'invalid', $request_id > 0 ? $request_id : 0, 0, '' );
+		$failed['state'] = $audited ? 'invalid' : 'failed';
+		return $failed;
+	}
+	$owner_id     = (int) $row->wallet_user_id;
+	$amount_cents = (int) $row->amount_cents;
+	$key          = (string) $row->idempotency_key;
+	$view         = chilly_topup_view_of( $row );
+	if ( ! \ChillyLean\CustomerTopup::authorizeApprove( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null ) ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'forbidden', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'request' => $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	$state = (string) $row->state;
+	if ( 'approved' === $state ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'duplicate', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'duplicate' : 'failed', 'request' => $view, 'journal_id' => (int) $row->journal_id, 'balance_cents' => chilly_topup_balance( $owner_id ) );
+	}
+	if ( 'cancelled' === $state || 'expired' === $state ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'refused', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	if ( 'approving' === $state ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'failed', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'failed' : 'failed', 'request' => $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	if ( 'pending' !== $state ) {
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'refused', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	unset( $audit_table );
+	if ( \ChillyLean\CustomerTopup::isExpired( (string) $row->expires_at, gmdate( 'Y-m-d H:i:s' ) ) ) {
+		$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'expired' WHERE id = %d AND state = 'pending'", $request_id ) );
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'expired', $request_id, 0, $key );
+		$after   = chilly_topup_load( $request_id );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	$claimed = $wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'approving' WHERE id = %d AND state = 'pending'", $request_id ) );
+	if ( 1 !== (int) $claimed ) {
+		$after = chilly_topup_load( $request_id );
+		if ( null !== $after && 'approved' === (string) $after->state ) {
+			$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'duplicate', $request_id, (int) $after->journal_id, $key );
+			return array( 'state' => $audited ? 'duplicate' : 'failed', 'request' => chilly_topup_view_of( $after ), 'journal_id' => (int) $after->journal_id, 'balance_cents' => chilly_topup_balance( $owner_id ) );
+		}
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'refused', $request_id, (int) $row->journal_id, $key );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	}
+	$credit = chilly_wallet_service_apply(
+		array(
+			'operation'            => 'credit',
+			'wallet_user_id'       => $owner_id,
+			'amount_cents'         => $amount_cents,
+			'currency'             => 'USD',
+			'idempotency_key'      => 'story168-topup-' . $request_id,
+			'hold_id'              => 0,
+			'reference_journal_id' => 0,
+		),
+		$actor
+	);
+	if ( 'applied' === ( $credit['state'] ?? '' ) || 'duplicate' === ( $credit['state'] ?? '' ) ) {
+		$journal_id = (int) ( $credit['journal_id'] ?? 0 );
+		$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'approved', journal_id = %d WHERE id = %d AND state = 'approving'", $journal_id, $request_id ) );
+		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'approved', $request_id, $journal_id, $key );
+		$after   = chilly_topup_load( $request_id );
+		return array(
+			'state'         => $audited ? 'approved' : 'failed',
+			'request'       => null !== $after ? chilly_topup_view_of( $after ) : $view,
+			'journal_id'    => $journal_id,
+			'balance_cents' => (int) ( $credit['balance_cents'] ?? -1 ),
+		);
+	}
+	$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'pending' WHERE id = %d AND state = 'approving'", $request_id ) );
+	$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'failed', $request_id, 0, $key );
+	$after   = chilly_topup_load( $request_id );
+	return array( 'state' => $audited ? 'failed' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+}
+
+/**
+ * WordPress boundary helpers: the actor comes from the
+ * current user and capability, never from request data.
+ *
+ * @return array{state:string,balance_cents:int,held_cents:int,captured_count:int,captured_cents:int}
+ */
+function chilly_topup_summary_current_user( int $owner_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_topup_summary( $owner_id, $actor );
+}
+
+/**
+ * @param array<string,mixed> $request Untrusted request, shape enforced by create.
+ * @return array{state:string,request:array<string,mixed>}
+ */
+function chilly_topup_create_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_topup_create( $request, $actor );
+}
+
+/** @return array{state:string,request:array<string,mixed>} */
+function chilly_topup_cancel_current_user( int $request_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_topup_cancel( $request_id, $actor );
+}
+
+/** @return array{state:string,request:array<string,mixed>,journal_id:int,balance_cents:int} */
+function chilly_topup_approve_current_user( int $request_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_topup_approve( $request_id, $actor );
+}
+
+/**
+ * Story 168 proof, once, test2 only, throwaway wallet
+ * 999060, administrator 999061 and other customer 999062.
+ * The wallet is seeded through the real wallet service
+ * (credit 10000, hold 2000) and two captured booking rows
+ * are inserted directly, so the summary must read balance
+ * 8000, held 2000 and captured 2 / 4500. A created request
+ * credits nothing until an administrator approves it, the
+ * approval credits exactly once, a cancel settles a second
+ * request, an expired pending request is refused and moved
+ * to expired, and every outcome for the fixture wallet is
+ * audited: the expected audit delta is 16, derived as
+ * create pending 1, duplicate 1, mismatch 1, invalid 4,
+ * approve forbidden 1, approve approved 1, approve
+ * duplicate 1, second create 1, cancel forbidden 1, cancel
+ * cancelled 1, cancel refused 1, approve-after-cancel
+ * refused 1 and expired approve 1.
+ *
+ * Failure-safe (Story 166 lesson): the wrapper guards the
+ * whole proof, a failure records diagnostics in the proof
+ * record and never breaks the site, and a failed record
+ * does not block a retry: only a record with complete = 1
+ * makes later loads skip the proof.
+ */
+function chilly_topup_proof(): void {
+	$recorded = get_option( 'chilly_topup_proof_v1' );
+	if ( is_array( $recorded ) && 1 === (int) ( $recorded['complete'] ?? 0 ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	try {
+		chilly_topup_proof_run();
+	} catch ( \Throwable $error ) {
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', get_class( $error ) . ': ' . $error->getMessage() );
+		update_option(
+			'chilly_topup_proof_v1',
+			array(
+				'complete'         => 0,
+				'diagnostics'      => substr( $diagnostics, 0, 200 ),
+				'summary'          => 0,
+				'balance'          => 0,
+				'held'             => 0,
+				'captured_count'   => 0,
+				'captured_cents'   => 0,
+				'created'          => 0,
+				'duplicate'        => 0,
+				'mismatch'         => 0,
+				'invalid'          => 0,
+				'forbidden'        => 0,
+				'approved_balance' => 0,
+				'approve_duplicate' => 0,
+				'cancelled'        => 0,
+				'refused'          => 0,
+				'expired'          => 0,
+				'redacted'         => 0,
+				'audit'            => 0,
+				'migration'        => 0,
+				'downgrade'        => 0,
+				'schema'           => (int) get_option( 'chilly_topup_schema_version', 0 ),
+			)
+		);
+	}
+}
+
+/** Story 168 proof body; the wrapper above owns the failure guard. */
+function chilly_topup_proof_run(): void {
+	require_once __DIR__ . '/src/CustomerTopup.php';
+	global $wpdb;
+	list( $requests, $audit_table ) = chilly_topup_tables();
+	list( $inventory, $bookings, $claims, $booking_audit ) = chilly_order_booking_tables();
+	unset( $inventory, $claims, $booking_audit );
+	$user  = 999060;
+	$admin = array( 'id' => 999061, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$owner = array( 'id' => $user, 'roles' => array( 'customer' ), 'can_manage' => false );
+	$other = array( 'id' => 999062, 'roles' => array( 'customer' ), 'can_manage' => false );
+	$anon  = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
+	$audit_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE wallet_user_id = %d", $user ) );
+	// Seed through the real wallet service: a 10000 credit by
+	// the administrator and a 2000 hold by the owner leave
+	// balance 8000 with 2000 held.
+	$seed_credit = chilly_wallet_service_apply(
+		array( 'operation' => 'credit', 'wallet_user_id' => $user, 'amount_cents' => 10000, 'currency' => 'USD', 'idempotency_key' => 'story168-proof-seed-credit', 'hold_id' => 0, 'reference_journal_id' => 0 ),
+		$admin
+	);
+	$seed_hold = chilly_wallet_service_apply(
+		array( 'operation' => 'hold', 'wallet_user_id' => $user, 'amount_cents' => 2000, 'currency' => 'USD', 'idempotency_key' => 'story168-proof-seed-hold', 'hold_id' => 0, 'reference_journal_id' => 0 ),
+		$owner
+	);
+	unset( $seed_credit, $seed_hold );
+	// Two captured booking rows, inserted directly with the
+	// Story 157 booking shape; no booking operation runs.
+	foreach ( array( array( 1, 3000 ), array( 2, 1500 ) ) as $booking_seed ) {
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO $bookings (idempotency_key, payload_hash, wallet_user_id, product_id, quantity, amount_cents, currency, state, hold_id, reserve_journal_id, capture_journal_id, release_journal_id) VALUES (%s, %s, %d, 1, 1, %d, 'USD', 'captured', 0, 0, 0, 0)",
+				'story168-proof-booking-' . $booking_seed[0],
+				hash( 'sha256', 'story168-proof|booking-' . $booking_seed[0] ),
+				$user,
+				$booking_seed[1]
+			)
+		);
+	}
+	$summary_owner = chilly_topup_summary( $user, $owner );
+	$summary_other = chilly_topup_summary( $user, $other );
+	$summary_anon  = chilly_topup_summary( $user, $anon );
+	$summary_ok = 'ok' === $summary_owner['state'] && 8000 === $summary_owner['balance_cents']
+		&& 2000 === $summary_owner['held_cents'] && 2 === $summary_owner['captured_count']
+		&& 4500 === $summary_owner['captured_cents'] ? 1 : 0;
+	$forbidden_count = 0;
+	if ( 'forbidden' === $summary_other['state'] && 0 === $summary_other['balance_cents'] ) { ++$forbidden_count; }
+	if ( 'forbidden' === $summary_anon['state'] && 0 === $summary_anon['balance_cents'] ) { ++$forbidden_count; }
+	$make_request = static fn( int $amount, string $key ): array => array(
+		'wallet_user_id'  => $user,
+		'amount_cents'    => $amount,
+		'currency'        => 'USD',
+		'idempotency_key' => $key,
+	);
+	$create1  = chilly_topup_create( $make_request( 5000, 'story168-proof-topup-1' ), $owner );
+	$request1_id = (int) ( $create1['request']['id'] ?? 0 );
+	$created_ok = 'pending' === $create1['state'] && $request1_id > 0 && 8000 === chilly_topup_balance( $user ) ? 1 : 0;
+	$duplicate_create = chilly_topup_create( $make_request( 5000, 'story168-proof-topup-1' ), $owner );
+	$rows_for_key1 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $requests WHERE idempotency_key = %s", 'story168-proof-topup-1' ) );
+	$duplicate_ok = 'duplicate' === $duplicate_create['state'] && 1 === $rows_for_key1
+		&& $request1_id === (int) ( $duplicate_create['request']['id'] ?? 0 ) ? 1 : 0;
+	$mismatch_create = chilly_topup_create( $make_request( 5001, 'story168-proof-topup-1' ), $owner );
+	$mismatch_ok = 'mismatch' === $mismatch_create['state'] ? 1 : 0;
+	$invalid_results = array(
+		chilly_topup_create( $make_request( 0, 'story168-proof-invalid-1' ), $owner ),
+		chilly_topup_create( $make_request( -5, 'story168-proof-invalid-2' ), $owner ),
+		chilly_topup_create( array( 'wallet_user_id' => $user, 'amount_cents' => 10.5, 'currency' => 'USD', 'idempotency_key' => 'story168-proof-invalid-3' ), $owner ),
+		chilly_topup_create( $make_request( \ChillyLean\CustomerTopup::MAX_CENTS + 1, 'story168-proof-invalid-4' ), $owner ),
+	);
+	$invalid_count = 0;
+	foreach ( $invalid_results as $invalid_result ) {
+		if ( 'invalid' === $invalid_result['state'] ) { ++$invalid_count; }
+	}
+	$approve_by_owner = chilly_topup_approve( $request1_id, $owner );
+	if ( 'forbidden' === $approve_by_owner['state'] ) { ++$forbidden_count; }
+	$approve1 = chilly_topup_approve( $request1_id, $admin );
+	$approved_balance = chilly_topup_balance( $user );
+	$approved_ok = 'approved' === $approve1['state'] && (int) $approve1['journal_id'] > 0 && 13000 === $approved_balance ? 1 : 0;
+	$approve_again = chilly_topup_approve( $request1_id, $admin );
+	$approve_duplicate_ok = 'duplicate' === $approve_again['state'] && 13000 === chilly_topup_balance( $user ) ? 1 : 0;
+	$create2 = chilly_topup_create( $make_request( 3000, 'story168-proof-topup-2' ), $owner );
+	$request2_id = (int) ( $create2['request']['id'] ?? 0 );
+	$cancel_by_other = chilly_topup_cancel( $request2_id, $other );
+	if ( 'forbidden' === $cancel_by_other['state'] ) { ++$forbidden_count; }
+	$cancel_by_owner = chilly_topup_cancel( $request2_id, $owner );
+	$cancelled_ok = 'cancelled' === $cancel_by_owner['state'] ? 1 : 0;
+	$refused_count = 0;
+	$cancel_again = chilly_topup_cancel( $request2_id, $owner );
+	if ( 'refused' === $cancel_again['state'] ) { ++$refused_count; }
+	$approve_after_cancel = chilly_topup_approve( $request2_id, $admin );
+	if ( 'refused' === $approve_after_cancel['state'] ) { ++$refused_count; }
+	$balance_after_cancel = chilly_topup_balance( $user );
+	// Expired fixture: a pending request whose expiry is in
+	// the past must be refused and stored as expired.
+	$wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO $requests (wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at) VALUES (%d, 1000, 'USD', 'pending', %s, %s, 0, '2020-01-01 00:00:00')",
+			$user,
+			'story168-proof-topup-expired',
+			\ChillyLean\CustomerTopup::payloadHash( $user, 1000, 'USD' )
+		)
+	);
+	$expired_row = chilly_topup_load_by_key( 'story168-proof-topup-expired' );
+	$expired_id  = null !== $expired_row ? (int) $expired_row->id : 0;
+	$approve_expired = chilly_topup_approve( $expired_id, $admin );
+	$expired_stored  = $wpdb->get_var( $wpdb->prepare( "SELECT state FROM $requests WHERE id = %d", $expired_id ) );
+	$expired_ok = 'refused' === $approve_expired['state'] && 'expired' === (string) $expired_stored ? 1 : 0;
+	// Redaction proof: no forbidden marker or field name
+	// appears in any returned surface.
+	$surfaces = (string) wp_json_encode( array( $summary_owner, $summary_other, $summary_anon, $create1, $duplicate_create, $mismatch_create, $invalid_results, $approve_by_owner, $approve1, $approve_again, $create2, $cancel_by_other, $cancel_by_owner, $cancel_again, $approve_after_cancel, $approve_expired ) );
+	$redacted = 1;
+	foreach ( array( 'syn-p1', 'secret', 'cost', 'activation', 'payload_hash', 'email' ) as $needle ) {
+		if ( false !== stripos( $surfaces, $needle ) ) {
+			$redacted = 0;
+		}
+	}
+	$audit_after = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE wallet_user_id = %d", $user ) );
+	$audit_delta = $audit_after - $audit_before;
+	$audit_ok    = 16 === $audit_delta ? 1 : 0;
+	// Migration repeat changes nothing.
+	$rows_before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $requests" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_topup_migrate();
+	chilly_topup_migrate();
+	$rows_after = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $requests" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $rows_before === $rows_after
+		&& \ChillyLean\CustomerTopup::SCHEMA_VERSION === (int) get_option( 'chilly_topup_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_requests = $wpdb->prefix . 'chilly_topup_requests_shadow168';
+	$shadow_audit    = $wpdb->prefix . 'chilly_topup_audit_shadow168';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\CustomerTopup::dropSql( $shadow_requests, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\CustomerTopup::createSql( $shadow_requests, $shadow_audit, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\CustomerTopup::dropSql( $shadow_requests, $shadow_audit ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$downgrade_ok = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_requests ) ) )
+		&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_audit ) ) ) ? 1 : 0;
+	$record = array(
+		'complete'          => 1,
+		'diagnostics'       => '',
+		'summary'           => $summary_ok,
+		'balance'           => (int) $summary_owner['balance_cents'],
+		'held'              => (int) $summary_owner['held_cents'],
+		'captured_count'    => (int) $summary_owner['captured_count'],
+		'captured_cents'    => (int) $summary_owner['captured_cents'],
+		'created'           => $created_ok,
+		'duplicate'         => $duplicate_ok,
+		'mismatch'          => $mismatch_ok,
+		'invalid'           => $invalid_count,
+		'forbidden'         => $forbidden_count,
+		'approved_balance'  => $approved_balance,
+		'approve_duplicate' => $approve_duplicate_ok,
+		'cancelled'         => $cancelled_ok,
+		'refused'           => $refused_count,
+		'expired'           => $expired_ok,
+		'redacted'          => $redacted,
+		'audit'             => $audit_delta,
+		'migration'         => $migration_ok,
+		'downgrade'         => $downgrade_ok,
+		'schema'            => (int) get_option( 'chilly_topup_schema_version', 0 ),
+	);
+	if ( 1 !== $summary_ok || 1 !== $created_ok || 1 !== $duplicate_ok || 1 !== $mismatch_ok
+		|| 4 !== $invalid_count || 4 !== $forbidden_count || 1 !== $approved_ok
+		|| 13000 !== $approved_balance || 1 !== $approve_duplicate_ok || 1 !== $cancelled_ok
+		|| 2 !== $refused_count || 13000 !== $balance_after_cancel || 1 !== $expired_ok
+		|| 1 !== $redacted || 1 !== $audit_ok || 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		$failed_checks = array();
+		foreach ( array(
+			'summary'           => $summary_ok,
+			'created'           => $created_ok,
+			'duplicate'         => $duplicate_ok,
+			'mismatch'          => $mismatch_ok,
+			'invalid'           => 4 === $invalid_count ? 1 : 0,
+			'forbidden'         => 4 === $forbidden_count ? 1 : 0,
+			'approved'          => $approved_ok,
+			'approve_duplicate' => $approve_duplicate_ok,
+			'cancelled'         => $cancelled_ok,
+			'refused'           => 2 === $refused_count && 13000 === $balance_after_cancel ? 1 : 0,
+			'expired'           => $expired_ok,
+			'redacted'          => $redacted,
+			'audit'             => $audit_ok,
+			'migration'         => $migration_ok,
+			'downgrade'         => $downgrade_ok,
+		) as $check_name => $check_ok ) {
+			if ( 1 !== $check_ok ) {
+				$failed_checks[] = $check_name;
+			}
+		}
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', 'check failed: ' . implode( ', ', $failed_checks ) );
+		$record['complete']    = 0;
+		$record['diagnostics'] = substr( $diagnostics, 0, 200 );
+		update_option( 'chilly_topup_proof_v1', $record );
+		return;
+	}
+	update_option( 'chilly_topup_proof_v1', $record );
+}
+add_action( 'plugins_loaded', 'chilly_topup_proof', 32 );
+
+/** Story 168 proof marker for smoke; unknown renders fail values. */
+function chilly_topup_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_topup_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-topup-proof="1" data-complete="' . esc_attr( $g( 'complete' ) )
+		. '" data-summary="' . esc_attr( $g( 'summary' ) )
+		. '" data-balance="' . esc_attr( $g( 'balance' ) )
+		. '" data-held="' . esc_attr( $g( 'held' ) )
+		. '" data-captured-count="' . esc_attr( $g( 'captured_count' ) )
+		. '" data-captured-cents="' . esc_attr( $g( 'captured_cents' ) )
+		. '" data-created="' . esc_attr( $g( 'created' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-mismatch="' . esc_attr( $g( 'mismatch' ) )
+		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-approved-balance="' . esc_attr( $g( 'approved_balance' ) )
+		. '" data-approve-duplicate="' . esc_attr( $g( 'approve_duplicate' ) )
+		. '" data-cancelled="' . esc_attr( $g( 'cancelled' ) )
+		. '" data-refused="' . esc_attr( $g( 'refused' ) )
+		. '" data-expired="' . esc_attr( $g( 'expired' ) )
+		. '" data-redacted="' . esc_attr( $g( 'redacted' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>customer topup proof</p>';
+}
+add_action( 'wp_footer', 'chilly_topup_marker', 39 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.

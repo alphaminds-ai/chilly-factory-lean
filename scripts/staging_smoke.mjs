@@ -141,6 +141,9 @@ try {
     const failedQueue = await page.evaluate(() => document.querySelector("[data-failed-queue-proof]")?.dataset || null);
     if (!failedQueue || failedQueue.complete !== "1" || failedQueue.total !== "6" || failedQueue.provisioning !== "4" || failedQueue.refund !== "2" || failedQueue.filtered !== "2" || failedQueue.page !== "3" || failedQueue.forbidden !== "2" || failedQueue.redacted !== "1" || failedQueue.unchanged !== "1" || failedQueue.audit !== "5" || failedQueue.reconciliation !== "1" || failedQueue.migration !== "1" || failedQueue.downgrade !== "1" || failedQueue.schema !== "1" || failedQueue.dryRun !== "1")
       throw new Error(`Smoke ${view.name}: failedQueueProof ${JSON.stringify(failedQueue)}`);
+    const topup = await page.evaluate(() => document.querySelector("[data-topup-proof]")?.dataset || null);
+    if (!topup || topup.complete !== "1" || topup.summary !== "1" || topup.balance !== "8000" || topup.held !== "2000" || topup.capturedCount !== "2" || topup.capturedCents !== "4500" || topup.created !== "1" || topup.duplicate !== "1" || topup.mismatch !== "1" || topup.invalid !== "4" || topup.forbidden !== "4" || topup.approvedBalance !== "13000" || topup.approveDuplicate !== "1" || topup.cancelled !== "1" || topup.refused !== "2" || topup.expired !== "1" || topup.redacted !== "1" || topup.audit !== "16" || topup.migration !== "1" || topup.downgrade !== "1" || topup.schema !== "1" || topup.dryRun !== "1")
+      throw new Error(`Smoke ${view.name}: topupProof ${JSON.stringify(topup)}`);
     const theme = await page.evaluate(() => document.querySelector("[data-chilly-theme]")?.dataset.chillyTheme || "");
     if (theme !== "chilly-vanilla") throw new Error(`Smoke ${view.name}: theme ${theme}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
