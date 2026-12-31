@@ -49,8 +49,8 @@ money moves. This story is that summary and that request.
   idempotency key built as story168-topup- plus the
   request id, so an approval credits exactly once: an
   applied or duplicate credit settles the request as
-  approved with that journal
-  id, any other credit outcome moves the request back to
+  approved with that journal id; any other credit outcome
+  moves the request back to
   pending and fails, an already approved request returns
   duplicate with no second credit, and a cancelled or
   expired request is refused.
