@@ -46,8 +46,9 @@ money moves. This story is that summary and that request.
   approve their own top-up. Approval claims the request
   (pending to approving), then credits the wallet through
   the Story 156 wallet service under the deterministic
-  idempotency key story168-topup-<request id>, so an
-  approval credits exactly once: an applied or duplicate
+  idempotency key built as story168-topup- plus the
+  request id, so an approval credits exactly once: an
+  applied or duplicate
   credit settles the request as approved with that journal
   id, any other credit outcome moves the request back to
   pending and fails, an already approved request returns
