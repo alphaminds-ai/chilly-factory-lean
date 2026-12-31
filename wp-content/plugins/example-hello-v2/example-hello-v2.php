@@ -5165,8 +5165,7 @@ function chilly_topup_load( int $request_id ): ?object {
 	global $wpdb;
 	list( $requests, $audit_table ) = chilly_topup_tables();
 	unset( $audit_table );
-	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE id = %d", $request_id ) );
-	return is_object( $row ) ? $row : null;
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE id = %d", $request_id ) );
 }
 
 /** Load one stored request row by idempotency key, or null. */
@@ -5174,8 +5173,7 @@ function chilly_topup_load_by_key( string $idempotency_key ): ?object {
 	global $wpdb;
 	list( $requests, $audit_table ) = chilly_topup_tables();
 	unset( $audit_table );
-	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE idempotency_key = %s", $idempotency_key ) );
-	return is_object( $row ) ? $row : null;
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, wallet_user_id, amount_cents, currency, state, idempotency_key, payload_hash, journal_id, expires_at, created_at, updated_at FROM $requests WHERE idempotency_key = %s", $idempotency_key ) );
 }
 
 /**
@@ -5200,6 +5198,22 @@ function chilly_topup_view_of( object $row ): array {
 			'expires_at'      => (string) $row->expires_at,
 		)
 	);
+}
+
+/**
+ * View of a reloaded request row, or the fallback view
+ * when the row no longer loads.
+ *
+ * @param array<string,mixed> $fallback Fallback view.
+ * @return array<string,mixed>
+ */
+function chilly_topup_view_after( ?object $after, array $fallback ): array {
+	return null === $after ? $fallback : chilly_topup_view_of( $after );
+}
+
+/** Stored state of a reloaded request row; empty when it no longer loads. */
+function chilly_topup_state_of( ?object $row ): string {
+	return null === $row ? '' : (string) $row->state;
 }
 
 /** Current available wallet balance for one user; 0 when no wallet row exists. */
@@ -5387,7 +5401,7 @@ function chilly_topup_cancel( int $request_id, array $actor ): array {
 	unset( $audit_table );
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'cancelled' WHERE id = %d AND state = 'pending'", $request_id ) );
 	$after   = chilly_topup_load( $request_id );
-	$view    = null !== $after ? chilly_topup_view_of( $after ) : chilly_topup_view_of( $row );
+	$view    = chilly_topup_view_after( $after, chilly_topup_view_of( $row ) );
 	if ( 1 === (int) $updated ) {
 		$audited = chilly_topup_audit( $owner_id, $actor_id, 'cancel', $amount_cents, 'cancelled', $request_id, (int) $row->journal_id, $key );
 		return array( 'state' => $audited ? 'cancelled' : 'failed', 'request' => $view );
@@ -5460,17 +5474,18 @@ function chilly_topup_approve( int $request_id, array $actor ): array {
 		$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'expired' WHERE id = %d AND state = 'pending'", $request_id ) );
 		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'expired', $request_id, 0, $key );
 		$after   = chilly_topup_load( $request_id );
-		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => chilly_topup_view_after( $after, $view ), 'journal_id' => 0, 'balance_cents' => -1 );
 	}
 	$claimed = $wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'approving' WHERE id = %d AND state = 'pending'", $request_id ) );
 	if ( 1 !== (int) $claimed ) {
-		$after = chilly_topup_load( $request_id );
-		if ( null !== $after && 'approved' === (string) $after->state ) {
+		$after       = chilly_topup_load( $request_id );
+		$after_state = chilly_topup_state_of( $after );
+		if ( 'approved' === $after_state ) {
 			$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'duplicate', $request_id, (int) $after->journal_id, $key );
 			return array( 'state' => $audited ? 'duplicate' : 'failed', 'request' => chilly_topup_view_of( $after ), 'journal_id' => (int) $after->journal_id, 'balance_cents' => chilly_topup_balance( $owner_id ) );
 		}
 		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'refused', $request_id, (int) $row->journal_id, $key );
-		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'request' => chilly_topup_view_after( $after, $view ), 'journal_id' => 0, 'balance_cents' => -1 );
 	}
 	$credit = chilly_wallet_service_apply(
 		array(
@@ -5484,22 +5499,22 @@ function chilly_topup_approve( int $request_id, array $actor ): array {
 		),
 		$actor
 	);
-	if ( 'applied' === ( $credit['state'] ?? '' ) || 'duplicate' === ( $credit['state'] ?? '' ) ) {
-		$journal_id = (int) ( $credit['journal_id'] ?? 0 );
+	if ( 'applied' === $credit['state'] || 'duplicate' === $credit['state'] ) {
+		$journal_id = (int) $credit['journal_id'];
 		$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'approved', journal_id = %d WHERE id = %d AND state = 'approving'", $journal_id, $request_id ) );
 		$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'approved', $request_id, $journal_id, $key );
 		$after   = chilly_topup_load( $request_id );
 		return array(
 			'state'         => $audited ? 'approved' : 'failed',
-			'request'       => null !== $after ? chilly_topup_view_of( $after ) : $view,
+			'request'       => chilly_topup_view_after( $after, $view ),
 			'journal_id'    => $journal_id,
-			'balance_cents' => (int) ( $credit['balance_cents'] ?? -1 ),
+			'balance_cents' => (int) $credit['balance_cents'],
 		);
 	}
 	$wpdb->query( $wpdb->prepare( "UPDATE $requests SET state = 'pending' WHERE id = %d AND state = 'approving'", $request_id ) );
 	$audited = chilly_topup_audit( $owner_id, $actor_id, 'approve', $amount_cents, 'failed', $request_id, 0, $key );
 	$after   = chilly_topup_load( $request_id );
-	return array( 'state' => $audited ? 'failed' : 'failed', 'request' => null !== $after ? chilly_topup_view_of( $after ) : $view, 'journal_id' => 0, 'balance_cents' => -1 );
+	return array( 'state' => 'failed', 'request' => chilly_topup_view_after( $after, $view ), 'journal_id' => 0, 'balance_cents' => -1 );
 }
 
 /**
