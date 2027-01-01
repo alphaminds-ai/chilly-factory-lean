@@ -5936,9 +5936,24 @@ function chilly_partner_keys_audit( int $owner_user_id, int $actor_user_id, int 
 	return 1 === (int) $inserted;
 }
 
-/** Actor id from a service-boundary actor array; 0 when malformed. */
+/**
+ * Actor id from a service-boundary actor array; 0 when malformed.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ */
 function chilly_partner_keys_actor_id( array $actor ): int {
 	return isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+}
+
+/**
+ * Whether a service result carries a secret field. A
+ * create result carries one exactly once; a reveal result
+ * must never carry one.
+ *
+ * @param array<string,mixed> $result Service result.
+ */
+function chilly_partner_keys_result_has_secret( array $result ): bool {
+	return isset( $result['secret'] );
 }
 
 /** Load one stored key row by id, or null. */
@@ -5986,6 +6001,17 @@ function chilly_partner_keys_view_of( object $row ): array {
 			'last_used_at'  => (string) ( $row->last_used_at ?? '' ),
 		)
 	);
+}
+
+/**
+ * View of a reloaded key row, or the fallback view when
+ * the row no longer loads.
+ *
+ * @param array<string,mixed> $fallback Fallback view.
+ * @return array<string,mixed>
+ */
+function chilly_partner_keys_view_after( ?object $after, array $fallback ): array {
+	return null === $after ? $fallback : chilly_partner_keys_view_of( $after );
 }
 
 /**
@@ -6178,7 +6204,7 @@ function chilly_partner_keys_revoke( int $key_id, array $actor ): array {
 	unset( $audit_table, $consent_table );
 	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $keys SET state = 'revoked', revoked_at = %s WHERE id = %d AND state = 'active'", gmdate( 'Y-m-d H:i:s' ), $key_id ) );
 	$after   = chilly_partner_keys_load( $key_id );
-	$view    = null !== $after ? chilly_partner_keys_view_of( $after ) : chilly_partner_keys_view_of( $row );
+	$view    = chilly_partner_keys_view_after( $after, chilly_partner_keys_view_of( $row ) );
 	if ( 1 === (int) $updated ) {
 		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'revoke', 'revoked' );
 		return array( 'state' => $audited ? 'revoked' : 'failed', 'key' => $view );
@@ -6639,7 +6665,7 @@ function chilly_partner_keys_proof_run(): void {
 	$reveal1 = chilly_partner_keys_reveal( $key1_id, $owner );
 	$reveal2 = chilly_partner_keys_reveal( $key1_id, $owner );
 	$reveal_ok = 'refused' === $reveal1['state'] && 'refused' === $reveal2['state']
-		&& ! isset( $reveal1['secret'] ) && ! isset( $reveal2['secret'] ) ? 1 : 0;
+		&& ! chilly_partner_keys_result_has_secret( $reveal1 ) && ! chilly_partner_keys_result_has_secret( $reveal2 ) ? 1 : 0;
 	// List isolation: the owner and an administrator see
 	// metadata; another partner and a customer are refused.
 	$list_owner = chilly_partner_keys_list( $user, $owner );
