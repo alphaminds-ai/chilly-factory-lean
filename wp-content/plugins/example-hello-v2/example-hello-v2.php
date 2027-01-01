@@ -5863,6 +5863,985 @@ function chilly_topup_marker(): void {
 add_action( 'wp_footer', 'chilly_topup_marker', 39 );
 
 /**
+ * Story 169: partner API keys and CSV price preview on the
+ * Story 147 reseller store. A partner (chilly_reseller
+ * role) creates API keys for their own store only; the
+ * secret is generated here with random_bytes, returned
+ * exactly once in the successful create result, and only
+ * its sha256 hash and a visible prefix are stored, so no
+ * later reveal can ever succeed. The CSV preview prices
+ * the partner's own published catalogue through
+ * ResellerStore::priceCents and a download is generated
+ * only after a one-time consent recorded for that owner
+ * and catalogue fingerprint. The only boundary is the
+ * internal service functions and their current-user
+ * wrappers: no REST route, no AJAX, no form. Test2 host
+ * only, dry-run ON, no real payment, payout, provisioning
+ * or supplier call.
+ *
+ * @return array{0:string,1:string,2:string} Keys, audit and consent table names.
+ */
+function chilly_partner_keys_tables(): array {
+	global $wpdb;
+	return array( $wpdb->prefix . 'chilly_partner_keys', $wpdb->prefix . 'chilly_partner_keys_audit', $wpdb->prefix . 'chilly_partner_csv_consents' );
+}
+
+/** Versioned, idempotent migration; repeat loads change nothing. */
+function chilly_partner_keys_migrate(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	$exists = static function ( string $table ) use ( $wpdb ): bool {
+		return $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	};
+	if ( $exists( $keys ) && $exists( $audit_table ) && $exists( $consent_table )
+		&& \ChillyLean\PartnerApiKeys::SCHEMA_VERSION === (int) get_option( 'chilly_partner_keys_schema_version', 0 ) ) {
+		return;
+	}
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$sql = \ChillyLean\PartnerApiKeys::createSql( $keys, $audit_table, $consent_table, $wpdb->get_charset_collate() );
+	if ( 3 !== count( $sql ) ) { return; }
+	foreach ( $sql as $statement ) {
+		dbDelta( $statement );
+	}
+	if ( $exists( $keys ) && $exists( $audit_table ) && $exists( $consent_table ) ) {
+		update_option( 'chilly_partner_keys_schema_version', \ChillyLean\PartnerApiKeys::SCHEMA_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'chilly_partner_keys_migrate', 12 );
+
+/**
+ * Append one audit row. Audit is insert-only and carries
+ * allowlist fields only: owner, actor, key id, operation,
+ * state and the row timestamp. No secret, hash, label,
+ * payload or catalogue data is ever written here. Returns
+ * false when the row did not land, so callers fail closed
+ * instead of acting unaudited.
+ */
+function chilly_partner_keys_audit( int $owner_user_id, int $actor_user_id, int $key_id, string $operation, string $state ): bool {
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $keys, $consent_table );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $audit_table (owner_user_id, actor_user_id, key_id, operation, state) VALUES (%d, %d, %d, %s, %s)",
+			$owner_user_id,
+			$actor_user_id,
+			$key_id,
+			$operation,
+			$state
+		)
+	);
+	return 1 === (int) $inserted;
+}
+
+/** Actor id from a service-boundary actor array; 0 when malformed. */
+function chilly_partner_keys_actor_id( array $actor ): int {
+	return isset( $actor['id'] ) && is_int( $actor['id'] ) ? $actor['id'] : 0;
+}
+
+/** Load one stored key row by id, or null. */
+function chilly_partner_keys_load( int $key_id ): ?object {
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, owner_user_id, label, prefix, secret_hash, state, idempotency_key, payload_hash, created_at, revoked_at, last_used_at FROM $keys WHERE id = %d", $key_id ) );
+}
+
+/** Load one stored key row by idempotency key, or null. */
+function chilly_partner_keys_load_by_idempotency( string $idempotency_key ): ?object {
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, owner_user_id, label, prefix, secret_hash, state, idempotency_key, payload_hash, created_at, revoked_at, last_used_at FROM $keys WHERE idempotency_key = %s", $idempotency_key ) );
+}
+
+/** Load one stored key row by visible prefix, or null. */
+function chilly_partner_keys_load_by_prefix( string $prefix ): ?object {
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, owner_user_id, label, prefix, secret_hash, state, idempotency_key, payload_hash, created_at, revoked_at, last_used_at FROM $keys WHERE prefix = %s", $prefix ) );
+}
+
+/**
+ * Allowlisted metadata view of one stored key row, with
+ * stored values cast back to the types the core view
+ * validates. The hash is never part of the view.
+ *
+ * @return array{id:int,owner_user_id:int,label:string,prefix:string,state:string,created_at:string,revoked_at:string,last_used_at:string}
+ */
+function chilly_partner_keys_view_of( object $row ): array {
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	return \ChillyLean\PartnerApiKeys::keyView(
+		array(
+			'id'            => (int) $row->id,
+			'owner_user_id' => (int) $row->owner_user_id,
+			'label'         => (string) $row->label,
+			'prefix'        => (string) $row->prefix,
+			'state'         => (string) $row->state,
+			'created_at'    => (string) $row->created_at,
+			'revoked_at'    => (string) ( $row->revoked_at ?? '' ),
+			'last_used_at'  => (string) ( $row->last_used_at ?? '' ),
+		)
+	);
+}
+
+/**
+ * Create one partner API key. Internal code only.
+ *
+ * Request keys: owner_user_id, label, idempotency_key.
+ * Actor keys: id, roles, can_manage. Only the partner
+ * owner themself in the chilly_reseller role may create a
+ * key; an administrator creating for someone else is
+ * forbidden. The secret is generated here with
+ * random_bytes; only its sha256 hash and visible prefix
+ * are stored, and the secret itself is returned exactly
+ * once, in this successful create result only. The unique
+ * idempotency key settles replays: the same key with the
+ * same payload returns the first key as a duplicate with
+ * metadata only and no secret, and the same key with a
+ * different payload is a mismatch. Every outcome is
+ * audited.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced here.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,key:array<string,mixed>,secret?:string}
+ */
+function chilly_partner_keys_create( array $request, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'key' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id   = chilly_partner_keys_actor_id( $actor );
+	$raw_owner  = $request['owner_user_id'] ?? null;
+	$audit_owner = is_int( $raw_owner ) && $raw_owner > 0 ? $raw_owner : 0;
+	$valid = \ChillyLean\PartnerApiKeys::validateCreate( $raw_owner, $request['label'] ?? null, $request['idempotency_key'] ?? null );
+	if ( ! $valid->isOk() ) {
+		$audited = chilly_partner_keys_audit( $audit_owner, $actor_id, 0, 'create', 'invalid' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'key' => array() );
+	}
+	$clean    = $valid->value();
+	$owner_id = (int) $clean['owner_user_id'];
+	$label    = (string) $clean['label'];
+	$key      = (string) $clean['idempotency_key'];
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeCreate( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'create', 'forbidden' );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'key' => array() );
+	}
+	$hash    = \ChillyLean\PartnerApiKeys::payloadHash( $owner_id, $label );
+	$prefix  = 'chk_' . bin2hex( random_bytes( 4 ) );
+	$secret  = $prefix . bin2hex( random_bytes( 24 ) );
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO $keys (owner_user_id, label, prefix, secret_hash, state, idempotency_key, payload_hash) VALUES (%d, %s, %s, %s, 'active', %s, %s)",
+			$owner_id,
+			$label,
+			$prefix,
+			\ChillyLean\PartnerApiKeys::secretHash( $secret ),
+			$key,
+			$hash
+		)
+	);
+	if ( 1 !== (int) $inserted ) {
+		$existing = chilly_partner_keys_load_by_idempotency( $key );
+		if ( null === $existing ) {
+			return $failed;
+		}
+		$existing_id = (int) $existing->id;
+		if ( hash_equals( (string) $existing->payload_hash, $hash ) ) {
+			$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $existing_id, 'create', 'duplicate' );
+			return array( 'state' => $audited ? 'duplicate' : 'failed', 'key' => chilly_partner_keys_view_of( $existing ) );
+		}
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $existing_id, 'create', 'mismatch' );
+		return array( 'state' => $audited ? 'mismatch' : 'failed', 'key' => array() );
+	}
+	$key_id  = (int) $wpdb->insert_id;
+	$row     = chilly_partner_keys_load( $key_id );
+	$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'create', 'active' );
+	if ( ! $audited ) {
+		return $failed;
+	}
+	return array(
+		'state'  => 'created',
+		'key'    => null !== $row ? chilly_partner_keys_view_of( $row ) : array(
+			'id'            => $key_id,
+			'owner_user_id' => $owner_id,
+			'label'         => $label,
+			'prefix'        => $prefix,
+			'state'         => 'active',
+			'created_at'    => '',
+			'revoked_at'    => '',
+			'last_used_at'  => '',
+		),
+		'secret' => $secret,
+	);
+}
+
+/**
+ * Reveal one partner API key secret. Internal code only.
+ *
+ * Always refused, for every actor, including the owner:
+ * no plaintext secret is stored anywhere, so there is
+ * nothing to reveal after creation. The refused attempt
+ * is audited. Metadata is returned only to an actor who
+ * may list that owner's keys.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,key:array<string,mixed>}
+ */
+function chilly_partner_keys_reveal( int $key_id, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'key' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id = chilly_partner_keys_actor_id( $actor );
+	$row      = $key_id > 0 ? chilly_partner_keys_load( $key_id ) : null;
+	$owner_id = null !== $row ? (int) $row->owner_user_id : 0;
+	$audited  = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id > 0 ? $key_id : 0, 'reveal', 'refused' );
+	if ( ! $audited ) {
+		return $failed;
+	}
+	$view = null !== $row
+		&& \ChillyLean\PartnerApiKeys::authorizeList( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id )
+		? chilly_partner_keys_view_of( $row ) : array();
+	return array( 'state' => 'refused', 'key' => $view );
+}
+
+/**
+ * List one partner's keys, metadata only. Internal code
+ * only. The partner owner themself, or an administrator
+ * viewing a named owner, may list; the result never
+ * contains a secret or a hash. Listing appends no audit.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,keys:array<int,array<string,mixed>>}
+ */
+function chilly_partner_keys_list( int $owner_id, array $actor ): array {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return array( 'state' => 'failed', 'keys' => array() );
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeList( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		return array( 'state' => 'forbidden', 'keys' => array() );
+	}
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, owner_user_id, label, prefix, secret_hash, state, idempotency_key, payload_hash, created_at, revoked_at, last_used_at FROM $keys WHERE owner_user_id = %d ORDER BY id ASC", $owner_id ) );
+	$views = array();
+	if ( is_array( $rows ) ) {
+		foreach ( $rows as $row ) {
+			$views[] = chilly_partner_keys_view_of( $row );
+		}
+	}
+	return array( 'state' => 'ok', 'keys' => $views );
+}
+
+/**
+ * Revoke one partner API key. Internal code only.
+ *
+ * Only the partner owner themself may revoke; an
+ * administrator is metadata-only here, so an administrator
+ * revoke is forbidden. The conditional update settles
+ * races: only a still active key can become revoked, and
+ * a repeat revoke is refused. Every outcome is audited.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,key:array<string,mixed>}
+ */
+function chilly_partner_keys_revoke( int $key_id, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'key' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id = chilly_partner_keys_actor_id( $actor );
+	$row      = $key_id > 0 ? chilly_partner_keys_load( $key_id ) : null;
+	if ( null === $row ) {
+		$audited = chilly_partner_keys_audit( 0, $actor_id, $key_id > 0 ? $key_id : 0, 'revoke', 'invalid' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'key' => array() );
+	}
+	$owner_id = (int) $row->owner_user_id;
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeRevoke( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'revoke', 'forbidden' );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'key' => chilly_partner_keys_view_of( $row ) );
+	}
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE $keys SET state = 'revoked', revoked_at = %s WHERE id = %d AND state = 'active'", gmdate( 'Y-m-d H:i:s' ), $key_id ) );
+	$after   = chilly_partner_keys_load( $key_id );
+	$view    = null !== $after ? chilly_partner_keys_view_of( $after ) : chilly_partner_keys_view_of( $row );
+	if ( 1 === (int) $updated ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'revoke', 'revoked' );
+		return array( 'state' => $audited ? 'revoked' : 'failed', 'key' => $view );
+	}
+	$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'revoke', 'refused' );
+	return array( 'state' => $audited ? 'refused' : 'failed', 'key' => $view );
+}
+
+/**
+ * Verify one presented partner API key secret. Internal
+ * code only: no public endpoint calls this in this story.
+ *
+ * The secret is parsed by the core, the key is found by
+ * its visible prefix, and the presented hash is compared
+ * with hash_equals against the stored hash. Only an
+ * active key verifies; a revoked key or a wrong secret
+ * fails. A successful verify stamps last_used_at. Every
+ * outcome is audited, with no secret or hash recorded.
+ *
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,key:array<string,mixed>}
+ */
+function chilly_partner_keys_verify( mixed $secret, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'key' => array() );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id = chilly_partner_keys_actor_id( $actor );
+	$parsed   = \ChillyLean\PartnerApiKeys::parseSecret( $secret );
+	if ( ! $parsed->isOk() ) {
+		$audited = chilly_partner_keys_audit( 0, $actor_id, 0, 'verify', 'invalid' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'key' => array() );
+	}
+	$clean  = $parsed->value();
+	$row    = chilly_partner_keys_load_by_prefix( (string) $clean['prefix'] );
+	if ( null === $row ) {
+		$audited = chilly_partner_keys_audit( 0, $actor_id, 0, 'verify', 'failed' );
+		return array( 'state' => $audited ? 'failed' : 'failed', 'key' => array() );
+	}
+	$key_id   = (int) $row->id;
+	$owner_id = (int) $row->owner_user_id;
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeVerify( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'verify', 'forbidden' );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'key' => array() );
+	}
+	if ( ! hash_equals( (string) $row->secret_hash, (string) $clean['hash'] ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'verify', 'failed' );
+		return array( 'state' => $audited ? 'failed' : 'failed', 'key' => array() );
+	}
+	if ( 'active' !== (string) $row->state ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'verify', 'refused' );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'key' => array() );
+	}
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $audit_table, $consent_table );
+	$stamped = $wpdb->query( $wpdb->prepare( "UPDATE $keys SET last_used_at = %s WHERE id = %d AND state = 'active'", gmdate( 'Y-m-d H:i:s' ), $key_id ) );
+	if ( 1 !== (int) $stamped ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'verify', 'refused' );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'key' => array() );
+	}
+	$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'verify', 'verified' );
+	$after   = chilly_partner_keys_load( $key_id );
+	return array(
+		'state' => $audited ? 'verified' : 'failed',
+		'key'   => null !== $after ? chilly_partner_keys_view_of( $after ) : chilly_partner_keys_view_of( $row ),
+	);
+}
+
+/**
+ * Preview one partner CSV export. Internal code only.
+ *
+ * Rows arrive from the catalogue gathering layer (the
+ * current-user wrapper reads the partner's own published
+ * catalogue and markup); the core validates and prices
+ * every row through ResellerStore. A successful preview
+ * records a one-time consent for this owner and the exact
+ * catalogue fingerprint, and returns the consent token
+ * once: no download exists before this step. Every
+ * outcome is audited.
+ *
+ * @param array<int,mixed> $rows Raw catalogue rows from the gathering layer.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,row_count:int,rows:array<int,array<string,mixed>>,fingerprint:string,consent_token:string}
+ */
+function chilly_partner_csv_preview( int $owner_id, array $rows, mixed $markup_percent, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'row_count' => 0, 'rows' => array(), 'fingerprint' => '', 'consent_token' => '' );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id = chilly_partner_keys_actor_id( $actor );
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeCsv( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id > 0 ? $owner_id : 0, $actor_id, 0, 'preview', 'forbidden' );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'row_count' => 0, 'rows' => array(), 'fingerprint' => '', 'consent_token' => '' );
+	}
+	$preview = \ChillyLean\PartnerApiKeys::buildPreview( $rows, $markup_percent );
+	if ( ! $preview->isOk() ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'preview', 'invalid' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'row_count' => 0, 'rows' => array(), 'fingerprint' => '', 'consent_token' => '' );
+	}
+	$clean       = $preview->value();
+	$fingerprint = (string) $clean['fingerprint'];
+	$token       = hash( 'sha256', 'partnercsv-consent|' . $owner_id . '|' . $fingerprint . '|' . bin2hex( random_bytes( 16 ) ) );
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $keys, $audit_table );
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO $consent_table (owner_user_id, fingerprint, token_hash, state) VALUES (%d, %s, %s, 'granted')",
+			$owner_id,
+			$fingerprint,
+			hash( 'sha256', $token )
+		)
+	);
+	if ( 1 !== (int) $inserted ) {
+		return $failed;
+	}
+	$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'preview', 'previewed' );
+	if ( ! $audited ) {
+		return $failed;
+	}
+	return array(
+		'state'         => 'preview',
+		'row_count'     => (int) $clean['row_count'],
+		'rows'          => $clean['rows'],
+		'fingerprint'   => $fingerprint,
+		'consent_token' => $token,
+	);
+}
+
+/** Load one stored consent row by token hash, or null. */
+function chilly_partner_csv_load_consent( string $token_hash ): ?object {
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $keys, $audit_table );
+	return $wpdb->get_row( $wpdb->prepare( "SELECT id, owner_user_id, fingerprint, token_hash, state, created_at, used_at FROM $consent_table WHERE token_hash = %s", $token_hash ) );
+}
+
+/**
+ * Download one partner CSV export. Internal code only.
+ *
+ * A download is generated only from a granted consent
+ * recorded by a preview for this owner: the catalogue is
+ * rebuilt and re-fingerprinted at download time, and any
+ * change since the preview, a missing or unknown token,
+ * or a replay of an already consumed consent is refused
+ * and a new preview is required. The consent is consumed
+ * by a conditional update before the CSV is built, so it
+ * can never download twice. The CSV itself is built by
+ * the core from allowlist columns only. Every outcome is
+ * audited.
+ *
+ * @param array<int,mixed> $rows Raw catalogue rows from the gathering layer.
+ * @param array<string,mixed> $actor Actor from the service boundary.
+ * @return array{state:string,row_count:int,csv:string}
+ */
+function chilly_partner_csv_download( int $owner_id, array $rows, mixed $markup_percent, mixed $consent_token, array $actor ): array {
+	$failed = array( 'state' => 'failed', 'row_count' => 0, 'csv' => '' );
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) {
+		return $failed;
+	}
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	$actor_id = chilly_partner_keys_actor_id( $actor );
+	if ( ! \ChillyLean\PartnerApiKeys::authorizeCsv( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
+		$audited = chilly_partner_keys_audit( $owner_id > 0 ? $owner_id : 0, $actor_id, 0, 'download', 'forbidden' );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'row_count' => 0, 'csv' => '' );
+	}
+	$preview = \ChillyLean\PartnerApiKeys::buildPreview( $rows, $markup_percent );
+	if ( ! $preview->isOk() ) {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'download', 'invalid' );
+		return array( 'state' => $audited ? 'invalid' : 'failed', 'row_count' => 0, 'csv' => '' );
+	}
+	$refuse = static function () use ( $owner_id, $actor_id ): array {
+		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'download', 'refused' );
+		return array( 'state' => $audited ? 'refused' : 'failed', 'row_count' => 0, 'csv' => '' );
+	};
+	if ( ! is_string( $consent_token ) || '' === $consent_token ) {
+		return $refuse();
+	}
+	$consent = chilly_partner_csv_load_consent( hash( 'sha256', $consent_token ) );
+	if ( null === $consent || (int) $consent->owner_user_id !== $owner_id ) {
+		return $refuse();
+	}
+	$fingerprint = (string) $preview->value()['fingerprint'];
+	if ( ! hash_equals( (string) $consent->fingerprint, $fingerprint ) ) {
+		return $refuse();
+	}
+	if ( 'granted' !== (string) $consent->state ) {
+		return $refuse();
+	}
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $keys, $audit_table );
+	$consumed = $wpdb->query( $wpdb->prepare( "UPDATE $consent_table SET state = 'consumed', used_at = %s WHERE id = %d AND state = 'granted'", gmdate( 'Y-m-d H:i:s' ), (int) $consent->id ) );
+	if ( 1 !== (int) $consumed ) {
+		return $refuse();
+	}
+	$csv = \ChillyLean\PartnerApiKeys::buildCsv( $rows, $markup_percent );
+	if ( ! $csv->isOk() ) {
+		return $refuse();
+	}
+	$audited = chilly_partner_keys_audit( $owner_id, $actor_id, 0, 'download', 'downloaded' );
+	return array(
+		'state'     => $audited ? 'downloaded' : 'failed',
+		'row_count' => (int) $preview->value()['row_count'],
+		'csv'       => (string) $csv->value(),
+	);
+}
+
+/**
+ * Gather one partner's own catalogue rows for the CSV
+ * services: published WooCommerce products only, through
+ * the existing chilly_store_catalogue query (which never
+ * reads supplier cost or key meta), with the owner's
+ * markup from the chilly_markup_percent user meta, the
+ * same source Story 147 uses.
+ *
+ * @return array{0:array<int,array<string,mixed>>,1:int} Rows and markup percent.
+ */
+function chilly_partner_csv_catalogue( int $owner_id ): array {
+	$markup = (int) get_user_meta( $owner_id, 'chilly_markup_percent', true );
+	$rows   = array();
+	foreach ( chilly_store_catalogue( 100 ) as $item ) {
+		$rows[] = array(
+			'product_id'  => (int) $item['product_id'],
+			'destination' => (string) $item['destination'],
+			'plan'        => (string) $item['plan'],
+			'base_cents'  => (int) $item['base_cents'],
+			'currency'    => 'USD',
+		);
+	}
+	return array( $rows, $markup );
+}
+
+/**
+ * WordPress boundary helpers: the actor comes from the
+ * current user and capability, never from request data.
+ *
+ * @param array<string,mixed> $request Untrusted request, shape enforced by create.
+ * @return array{state:string,key:array<string,mixed>,secret?:string}
+ */
+function chilly_partner_keys_create_current_user( array $request ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_partner_keys_create( $request, $actor );
+}
+
+/** @return array{state:string,keys:array<int,array<string,mixed>>} */
+function chilly_partner_keys_list_current_user( int $owner_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_partner_keys_list( $owner_id, $actor );
+}
+
+/** @return array{state:string,key:array<string,mixed>} */
+function chilly_partner_keys_reveal_current_user( int $key_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_partner_keys_reveal( $key_id, $actor );
+}
+
+/** @return array{state:string,key:array<string,mixed>} */
+function chilly_partner_keys_revoke_current_user( int $key_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_partner_keys_revoke( $key_id, $actor );
+}
+
+/** @return array{state:string,key:array<string,mixed>} */
+function chilly_partner_keys_verify_current_user( mixed $secret ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	return chilly_partner_keys_verify( $secret, $actor );
+}
+
+/** @return array{state:string,row_count:int,rows:array<int,array<string,mixed>>,fingerprint:string,consent_token:string} */
+function chilly_partner_csv_preview_current_user( int $owner_id ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	list( $rows, $markup ) = chilly_partner_csv_catalogue( $owner_id );
+	return chilly_partner_csv_preview( $owner_id, $rows, $markup, $actor );
+}
+
+/** @return array{state:string,row_count:int,csv:string} */
+function chilly_partner_csv_download_current_user( int $owner_id, mixed $consent_token ): array {
+	$user  = wp_get_current_user();
+	$actor = array(
+		'id'         => (int) $user->ID,
+		'roles'      => $user->roles,
+		'can_manage' => current_user_can( 'manage_options' ),
+	);
+	list( $rows, $markup ) = chilly_partner_csv_catalogue( $owner_id );
+	return chilly_partner_csv_download( $owner_id, $rows, $markup, $consent_token, $actor );
+}
+
+/**
+ * Story 169 proof, once, test2 only, throwaway partner
+ * 999070, other partner 999071, administrator 999072 and
+ * customer 999073. A key is created by the partner owner
+ * and its secret is returned once; a duplicate replay and
+ * two reveal attempts return no secret; list is isolated
+ * to the owner with administrator metadata access; a
+ * verify succeeds while the key is active, the owner
+ * revokes it, and a verify after revoke is refused. The
+ * CSV preview covers two fixture catalogue rows priced at
+ * markup 10 (1100 and 2200 cents through
+ * ResellerStore::priceCents); a download needs the
+ * preview consent, a replayed consent fails, and a
+ * download after the catalogue changed since preview is
+ * refused. Every audited outcome for the fixture owner is
+ * counted: the expected audit delta is 24, derived as
+ * create created 1, duplicate 1, mismatch 1, invalid 1,
+ * forbidden 3 (the customer-self forbidden create audits
+ * under the customer, not this owner), reveal refused 2,
+ * verify failed 1, verified 1, forbidden 1, refused 1 (the verify after revoke), revoke
+ * forbidden 2, revoked 1, refused 1, preview previewed 1,
+ * preview forbidden 1, download refused 3 (no consent,
+ * replay, changed fingerprint) and download downloaded 1.
+ * Listing appends no audit.
+ *
+ * Failure-safe (Story 166 lesson): the wrapper guards the
+ * whole proof, a failure records diagnostics in the proof
+ * record and never breaks the site, and a failed record
+ * does not block a retry: only a record with complete = 1
+ * makes later loads skip the proof.
+ */
+function chilly_partner_keys_proof(): void {
+	$recorded = get_option( 'chilly_partner_keys_proof_v1' );
+	if ( is_array( $recorded ) && 1 === (int) ( $recorded['complete'] ?? 0 ) ) { return; }
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	try {
+		chilly_partner_keys_proof_run();
+	} catch ( \Throwable $error ) {
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', get_class( $error ) . ': ' . $error->getMessage() );
+		update_option(
+			'chilly_partner_keys_proof_v1',
+			array(
+				'complete'         => 0,
+				'diagnostics'      => substr( $diagnostics, 0, 200 ),
+				'created'          => 0,
+				'secret_once'      => 0,
+				'duplicate'        => 0,
+				'mismatch'         => 0,
+				'invalid'          => 0,
+				'forbidden'        => 0,
+				'reveal'           => 0,
+				'list'             => 0,
+				'verify'           => 0,
+				'revoked'          => 0,
+				'csv_rows'         => 0,
+				'preview'          => 0,
+				'consent_required' => 0,
+				'download'         => 0,
+				'replay'           => 0,
+				'fingerprint'      => 0,
+				'redacted'         => 0,
+				'audit'            => 0,
+				'migration'        => 0,
+				'downgrade'        => 0,
+				'schema'           => (int) get_option( 'chilly_partner_keys_schema_version', 0 ),
+			)
+		);
+	}
+}
+
+/** Story 169 proof body; the wrapper above owns the failure guard. */
+function chilly_partner_keys_proof_run(): void {
+	require_once __DIR__ . '/src/PartnerApiKeys.php';
+	global $wpdb;
+	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
+	unset( $consent_table );
+	$user     = 999070;
+	$owner    = array( 'id' => $user, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$other    = array( 'id' => 999071, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+	$admin    = array( 'id' => 999072, 'roles' => array( 'administrator' ), 'can_manage' => true );
+	$customer = array( 'id' => 999073, 'roles' => array( 'customer' ), 'can_manage' => false );
+	$anon     = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
+	$audit_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE owner_user_id = %d", $user ) );
+	$make_key = static fn( int $owner_id, string $label, string $idem ): array => array(
+		'owner_user_id'   => $owner_id,
+		'label'           => $label,
+		'idempotency_key' => $idem,
+	);
+	// Create: the secret comes back exactly once, here.
+	$create1 = chilly_partner_keys_create( $make_key( $user, 'Proof key', 'story169-proof-key-1' ), $owner );
+	$key1_id = (int) ( $create1['key']['id'] ?? 0 );
+	$secret  = (string) ( $create1['secret'] ?? '' );
+	$stored  = $key1_id > 0 ? chilly_partner_keys_load( $key1_id ) : null;
+	$created_ok = 'created' === $create1['state'] && $key1_id > 0 ? 1 : 0;
+	$secret_once_ok = 1 === $created_ok && '' !== $secret
+		&& \ChillyLean\PartnerApiKeys::parseSecret( $secret )->isOk()
+		&& null !== $stored
+		&& hash_equals( (string) $stored->secret_hash, hash( 'sha256', $secret ) )
+		&& (string) $stored->prefix === (string) ( $create1['key']['prefix'] ?? '' )
+		&& (string) $stored->prefix === \ChillyLean\PartnerApiKeys::prefixOf( $secret ) ? 1 : 0;
+	$stored_hash = null !== $stored ? (string) $stored->secret_hash : '';
+	// Replay with the same payload: duplicate, metadata only.
+	$duplicate_create = chilly_partner_keys_create( $make_key( $user, 'Proof key', 'story169-proof-key-1' ), $owner );
+	$rows_for_key1 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $keys WHERE idempotency_key = %s", 'story169-proof-key-1' ) );
+	$duplicate_ok = 'duplicate' === $duplicate_create['state'] && 1 === $rows_for_key1
+		&& $key1_id === (int) ( $duplicate_create['key']['id'] ?? 0 )
+		&& ! isset( $duplicate_create['secret'] ) ? 1 : 0;
+	// Same key, different label: mismatch, no secret.
+	$mismatch_create = chilly_partner_keys_create( $make_key( $user, 'Other label', 'story169-proof-key-1' ), $owner );
+	$mismatch_ok = 'mismatch' === $mismatch_create['state'] && ! isset( $mismatch_create['secret'] ) ? 1 : 0;
+	// One invalid create: an empty label never passes.
+	$invalid_create = chilly_partner_keys_create( $make_key( $user, '', 'story169-proof-invalid-1' ), $owner );
+	$invalid_count = 'invalid' === $invalid_create['state'] ? 1 : 0;
+	// Forbidden creates: another partner, an administrator
+	// and an anonymous actor for this owner, plus a customer
+	// creating for themself in the wrong role.
+	$forbidden_count = 0;
+	foreach ( array(
+		chilly_partner_keys_create( $make_key( $user, 'Proof key', 'story169-proof-forbidden-1' ), $other ),
+		chilly_partner_keys_create( $make_key( $user, 'Proof key', 'story169-proof-forbidden-2' ), $admin ),
+		chilly_partner_keys_create( $make_key( $user, 'Proof key', 'story169-proof-forbidden-3' ), $anon ),
+		chilly_partner_keys_create( $make_key( 999073, 'Proof key', 'story169-proof-forbidden-4' ), $customer ),
+	) as $forbidden_result ) {
+		if ( 'forbidden' === $forbidden_result['state'] ) { ++$forbidden_count; }
+	}
+	// Double reveal: both attempts refused, no secret ever.
+	$reveal1 = chilly_partner_keys_reveal( $key1_id, $owner );
+	$reveal2 = chilly_partner_keys_reveal( $key1_id, $owner );
+	$reveal_ok = 'refused' === $reveal1['state'] && 'refused' === $reveal2['state']
+		&& ! isset( $reveal1['secret'] ) && ! isset( $reveal2['secret'] ) ? 1 : 0;
+	// List isolation: the owner and an administrator see
+	// metadata; another partner and a customer are refused.
+	$list_owner = chilly_partner_keys_list( $user, $owner );
+	$list_other = chilly_partner_keys_list( $user, $other );
+	$list_admin = chilly_partner_keys_list( $user, $admin );
+	$list_customer = chilly_partner_keys_list( 999073, $customer );
+	$list_ok = 'ok' === $list_owner['state'] && 1 === count( $list_owner['keys'] )
+		&& $key1_id === (int) ( $list_owner['keys'][0]['id'] ?? 0 )
+		&& 'forbidden' === $list_other['state'] && array() === $list_other['keys']
+		&& 'ok' === $list_admin['state'] && 1 === count( $list_admin['keys'] )
+		&& 'forbidden' === $list_customer['state'] ? 1 : 0;
+	// Verify: a wrong secret fails, the real secret verifies
+	// and stamps last_used_at, another partner is forbidden.
+	$wrong_secret = substr( $secret, 0, -1 ) . ( str_ends_with( $secret, 'a' ) ? 'b' : 'a' );
+	$verify_wrong = chilly_partner_keys_verify( $wrong_secret, $owner );
+	$verify_ok_result = chilly_partner_keys_verify( $secret, $owner );
+	$verify_other = chilly_partner_keys_verify( $secret, $other );
+	if ( 'forbidden' === $verify_other['state'] ) { ++$forbidden_count; }
+	$verify_ok = 'failed' === $verify_wrong['state']
+		&& 'verified' === $verify_ok_result['state']
+		&& '' !== (string) ( $verify_ok_result['key']['last_used_at'] ?? '' ) ? 1 : 0;
+	// Revoke: another partner and an administrator are
+	// forbidden, the owner revokes, a repeat is refused and
+	// the revoked key no longer verifies.
+	$revoke_other = chilly_partner_keys_revoke( $key1_id, $other );
+	if ( 'forbidden' === $revoke_other['state'] ) { ++$forbidden_count; }
+	$revoke_admin = chilly_partner_keys_revoke( $key1_id, $admin );
+	if ( 'forbidden' === $revoke_admin['state'] ) { ++$forbidden_count; }
+	$revoke_owner = chilly_partner_keys_revoke( $key1_id, $owner );
+	$revoke_again = chilly_partner_keys_revoke( $key1_id, $owner );
+	$verify_revoked = chilly_partner_keys_verify( $secret, $owner );
+	$revoked_ok = 'revoked' === $revoke_owner['state'] && 'refused' === $revoke_again['state']
+		&& 'refused' === $verify_revoked['state'] ? 1 : 0;
+	// CSV: two fixture catalogue rows at markup 10, priced
+	// by ResellerStore::priceCents to 1100 and 2200. The
+	// second plan name starts with an equals sign so the
+	// spreadsheet formula guard is exercised.
+	$csv_rows = array(
+		array( 'product_id' => 501, 'destination' => 'Japan', 'plan' => 'Japan 5GB 30 days', 'base_cents' => 1000, 'currency' => 'USD' ),
+		array( 'product_id' => 502, 'destination' => 'France', 'plan' => '=SUM(A1:A2) promo', 'base_cents' => 2000, 'currency' => 'USD' ),
+	);
+	$preview1 = chilly_partner_csv_preview( $user, $csv_rows, 10, $owner );
+	$preview_ok = 'preview' === $preview1['state'] && 2 === (int) $preview1['row_count']
+		&& 1100 === (int) ( $preview1['rows'][0]['price_cents'] ?? 0 )
+		&& 2200 === (int) ( $preview1['rows'][1]['price_cents'] ?? 0 )
+		&& '' !== (string) $preview1['consent_token'] ? 1 : 0;
+	$csv_row_count = (int) $preview1['row_count'];
+	$preview_other = chilly_partner_csv_preview( $user, $csv_rows, 10, $other );
+	if ( 'forbidden' === $preview_other['state'] ) { ++$forbidden_count; }
+	// No download without a real consent.
+	$download_no_consent = chilly_partner_csv_download( $user, $csv_rows, 10, 'story169-bogus-token', $owner );
+	$consent_required_ok = 'refused' === $download_no_consent['state'] && '' === $download_no_consent['csv'] ? 1 : 0;
+	// Download after consent: own rows only, allowlist
+	// columns, formula guard applied, no supplier markers.
+	$token1 = (string) $preview1['consent_token'];
+	$download1 = chilly_partner_csv_download( $user, $csv_rows, 10, $token1, $owner );
+	$csv_text = (string) $download1['csv'];
+	$download_ok = 'downloaded' === $download1['state'] && 2 === (int) $download1['row_count']
+		&& str_starts_with( $csv_text, "product_id,destination,plan,price_cents,currency\n" )
+		&& str_contains( $csv_text, "501,Japan,Japan 5GB 30 days,1100,USD\n" )
+		&& str_contains( $csv_text, "'=SUM(A1:A2) promo,2200,USD" )
+		&& ! str_contains( $csv_text, 'base_cents' )
+		&& ! str_contains( $csv_text, 'supplier' ) ? 1 : 0;
+	// A replayed consent can never download twice.
+	$download_replay = chilly_partner_csv_download( $user, $csv_rows, 10, $token1, $owner );
+	$replay_ok = 'refused' === $download_replay['state'] && '' === $download_replay['csv'] ? 1 : 0;
+	// A changed catalogue since preview refuses the
+	// download and requires a new preview.
+	$preview2 = chilly_partner_csv_preview( $user, $csv_rows, 10, $owner );
+	$changed_rows = $csv_rows;
+	$changed_rows[0]['plan'] = 'Japan 10GB 30 days';
+	$download_changed = chilly_partner_csv_download( $user, $changed_rows, 10, (string) $preview2['consent_token'], $owner );
+	$fingerprint_ok = 'preview' === $preview2['state'] && 'refused' === $download_changed['state']
+		&& '' === $download_changed['csv'] ? 1 : 0;
+	// Redaction proof: no secret, hash or forbidden field
+	// appears in any returned surface after creation.
+	$surfaces = (string) wp_json_encode( array( $duplicate_create, $mismatch_create, $reveal1, $reveal2, $list_owner, $list_admin, $verify_ok_result, $revoke_owner, $preview1, $download1 ) );
+	$redacted = 1;
+	foreach ( array( $secret, $stored_hash, 'secret_hash', 'payload_hash', 'supplier', 'activation', 'base_cents' ) as $needle ) {
+		if ( '' !== $needle && false !== stripos( $surfaces, $needle ) ) {
+			$redacted = 0;
+		}
+	}
+	$audit_after = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE owner_user_id = %d", $user ) );
+	$audit_delta = $audit_after - $audit_before;
+	$audit_ok    = 24 === $audit_delta ? 1 : 0;
+	// Migration repeat changes nothing.
+	list( $keys_again, $audit_again, $consent_again ) = chilly_partner_keys_tables();
+	unset( $keys_again, $audit_again, $consent_again );
+	$rows_before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $keys" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	chilly_partner_keys_migrate();
+	chilly_partner_keys_migrate();
+	$rows_after = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $keys" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $audit_table" );
+	$migration_ok = $rows_before === $rows_after
+		&& \ChillyLean\PartnerApiKeys::SCHEMA_VERSION === (int) get_option( 'chilly_partner_keys_schema_version', 0 ) ? 1 : 0;
+	// Downgrade proof on shadow tables from the same DDL.
+	$shadow_keys    = $wpdb->prefix . 'chilly_partner_keys_shadow169';
+	$shadow_audit   = $wpdb->prefix . 'chilly_partner_keys_audit_shadow169';
+	$shadow_consent = $wpdb->prefix . 'chilly_partner_csv_consents_shadow169';
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	foreach ( \ChillyLean\PartnerApiKeys::dropSql( $shadow_keys, $shadow_audit, $shadow_consent ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	foreach ( \ChillyLean\PartnerApiKeys::createSql( $shadow_keys, $shadow_audit, $shadow_consent, $wpdb->get_charset_collate() ) as $statement ) {
+		dbDelta( $statement );
+	}
+	foreach ( \ChillyLean\PartnerApiKeys::dropSql( $shadow_keys, $shadow_audit, $shadow_consent ) as $statement ) {
+		$wpdb->query( $statement );
+	}
+	$downgrade_ok = null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_keys ) ) )
+		&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_audit ) ) )
+		&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $shadow_consent ) ) ) ? 1 : 0;
+	$record = array(
+		'complete'         => 1,
+		'diagnostics'      => '',
+		'created'          => $created_ok,
+		'secret_once'      => $secret_once_ok,
+		'duplicate'        => $duplicate_ok,
+		'mismatch'         => $mismatch_ok,
+		'invalid'          => $invalid_count,
+		'forbidden'        => $forbidden_count,
+		'reveal'           => $reveal_ok,
+		'list'             => $list_ok,
+		'verify'           => $verify_ok,
+		'revoked'          => $revoked_ok,
+		'csv_rows'         => $csv_row_count,
+		'preview'          => $preview_ok,
+		'consent_required' => $consent_required_ok,
+		'download'         => $download_ok,
+		'replay'           => $replay_ok,
+		'fingerprint'      => $fingerprint_ok,
+		'redacted'         => $redacted,
+		'audit'            => $audit_delta,
+		'migration'        => $migration_ok,
+		'downgrade'        => $downgrade_ok,
+		'schema'           => (int) get_option( 'chilly_partner_keys_schema_version', 0 ),
+	);
+	if ( 1 !== $created_ok || 1 !== $secret_once_ok || 1 !== $duplicate_ok || 1 !== $mismatch_ok
+		|| 1 !== $invalid_count || 8 !== $forbidden_count || 1 !== $reveal_ok
+		|| 1 !== $list_ok || 1 !== $verify_ok || 1 !== $revoked_ok
+		|| 2 !== $csv_row_count || 1 !== $preview_ok || 1 !== $consent_required_ok
+		|| 1 !== $download_ok || 1 !== $replay_ok || 1 !== $fingerprint_ok
+		|| 1 !== $redacted || 1 !== $audit_ok || 1 !== $migration_ok || 1 !== $downgrade_ok ) {
+		$failed_checks = array();
+		foreach ( array(
+			'created'          => $created_ok,
+			'secret_once'      => $secret_once_ok,
+			'duplicate'        => $duplicate_ok,
+			'mismatch'         => $mismatch_ok,
+			'invalid'          => 1 === $invalid_count ? 1 : 0,
+			'forbidden'        => 8 === $forbidden_count ? 1 : 0,
+			'reveal'           => $reveal_ok,
+			'list'             => $list_ok,
+			'verify'           => $verify_ok,
+			'revoked'          => $revoked_ok,
+			'csv_rows'         => 2 === $csv_row_count ? 1 : 0,
+			'preview'          => $preview_ok,
+			'consent_required' => $consent_required_ok,
+			'download'         => $download_ok,
+			'replay'           => $replay_ok,
+			'fingerprint'      => $fingerprint_ok,
+			'redacted'         => $redacted,
+			'audit'            => $audit_ok,
+			'migration'        => $migration_ok,
+			'downgrade'        => $downgrade_ok,
+		) as $check_name => $check_ok ) {
+			if ( 1 !== $check_ok ) {
+				$failed_checks[] = $check_name;
+			}
+		}
+		$diagnostics = (string) preg_replace( '/[^A-Za-z0-9 _.:-]/', '', 'check failed: ' . implode( ', ', $failed_checks ) );
+		$record['complete']    = 0;
+		$record['diagnostics'] = substr( $diagnostics, 0, 200 );
+		update_option( 'chilly_partner_keys_proof_v1', $record );
+		return;
+	}
+	update_option( 'chilly_partner_keys_proof_v1', $record );
+}
+add_action( 'plugins_loaded', 'chilly_partner_keys_proof', 33 );
+
+/** Story 169 proof marker for smoke; unknown renders fail values. */
+function chilly_partner_keys_marker(): void {
+	if ( ! function_exists( 'chilly_catalogue_host_ok' ) || ! chilly_catalogue_host_ok() ) { return; }
+	$p = get_option( 'chilly_partner_keys_proof_v1', array() );
+	$g = static fn( string $k ): string => is_array( $p ) && isset( $p[ $k ] ) ? (string) (int) $p[ $k ] : 'unknown';
+	echo '<p data-partner-keys-proof="1" data-complete="' . esc_attr( $g( 'complete' ) )
+		. '" data-created="' . esc_attr( $g( 'created' ) )
+		. '" data-secret-once="' . esc_attr( $g( 'secret_once' ) )
+		. '" data-duplicate="' . esc_attr( $g( 'duplicate' ) )
+		. '" data-mismatch="' . esc_attr( $g( 'mismatch' ) )
+		. '" data-invalid="' . esc_attr( $g( 'invalid' ) )
+		. '" data-forbidden="' . esc_attr( $g( 'forbidden' ) )
+		. '" data-reveal="' . esc_attr( $g( 'reveal' ) )
+		. '" data-list="' . esc_attr( $g( 'list' ) )
+		. '" data-verify="' . esc_attr( $g( 'verify' ) )
+		. '" data-revoked="' . esc_attr( $g( 'revoked' ) )
+		. '" data-csv-rows="' . esc_attr( $g( 'csv_rows' ) )
+		. '" data-preview="' . esc_attr( $g( 'preview' ) )
+		. '" data-consent-required="' . esc_attr( $g( 'consent_required' ) )
+		. '" data-download="' . esc_attr( $g( 'download' ) )
+		. '" data-replay="' . esc_attr( $g( 'replay' ) )
+		. '" data-fingerprint="' . esc_attr( $g( 'fingerprint' ) )
+		. '" data-redacted="' . esc_attr( $g( 'redacted' ) )
+		. '" data-audit="' . esc_attr( $g( 'audit' ) )
+		. '" data-migration="' . esc_attr( $g( 'migration' ) )
+		. '" data-downgrade="' . esc_attr( $g( 'downgrade' ) )
+		. '" data-schema="' . esc_attr( $g( 'schema' ) )
+		. '" data-dry-run="1" hidden>partner keys proof</p>';
+}
+add_action( 'wp_footer', 'chilly_partner_keys_marker', 40 );
+
+/**
  * Story 10 concurrency proof, once per schema, test user 999001 only.
  * Parallel mysqli connections race conditional debits + duplicate
  * idempotency inserts against live MySQL row locks / unique key.
