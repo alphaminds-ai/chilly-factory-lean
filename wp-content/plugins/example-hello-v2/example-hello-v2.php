@@ -6171,7 +6171,7 @@ function chilly_partner_keys_revoke( int $key_id, array $actor ): array {
 	$owner_id = (int) $row->owner_user_id;
 	if ( ! \ChillyLean\PartnerApiKeys::authorizeRevoke( $actor['id'] ?? null, $actor['roles'] ?? null, $actor['can_manage'] ?? null, $owner_id ) ) {
 		$audited = chilly_partner_keys_audit( $owner_id, $actor_id, $key_id, 'revoke', 'forbidden' );
-		return array( 'state' => $audited ? 'forbidden' : 'failed', 'key' => chilly_partner_keys_view_of( $row ) );
+		return array( 'state' => $audited ? 'forbidden' : 'failed', 'key' => array() );
 	}
 	global $wpdb;
 	list( $keys, $audit_table, $consent_table ) = chilly_partner_keys_tables();
@@ -6515,15 +6515,25 @@ function chilly_partner_csv_download_current_user( int $owner_id, mixed $consent
  * preview consent, a replayed consent fails, and a
  * download after the catalogue changed since preview is
  * refused. Every audited outcome for the fixture owner is
- * counted: the expected audit delta is 24, derived as
- * create created 1, duplicate 1, mismatch 1, invalid 1,
- * forbidden 3 (the customer-self forbidden create audits
- * under the customer, not this owner), reveal refused 2,
- * verify failed 1, verified 1, forbidden 1, refused 1 (the verify after revoke), revoke
- * forbidden 2, revoked 1, refused 1, preview previewed 1,
- * preview forbidden 1, download refused 3 (no consent,
- * replay, changed fingerprint) and download downloaded 1.
- * Listing appends no audit.
+ * counted: the expected audit delta is 25, derived row
+ * by row in execution order as create active 1, create
+ * duplicate 1, create mismatch 1, create invalid 1,
+ * create forbidden 3 (another partner, an administrator
+ * and an anonymous actor creating for this owner; the
+ * customer-self forbidden create audits under the
+ * customer, not this owner), reveal refused 2, verify
+ * failed 1 (the wrong secret), verify verified 1, verify
+ * forbidden 1 (another partner), revoke forbidden 3
+ * (another partner, an administrator and an anonymous
+ * actor), revoke revoked 1, revoke refused 1 (the repeat
+ * revoke), verify refused 1 (the verify after revoke),
+ * preview previewed 2 (the first preview and the second
+ * preview taken before the changed-catalogue download),
+ * preview forbidden 1 (another partner), download
+ * refused 3 (no consent, replayed consent, changed
+ * fingerprint) and download downloaded 1. That is
+ * 7 create + 2 reveal + 4 verify + 5 revoke + 3 preview
+ * + 4 download = 25. Listing appends no audit.
  *
  * Failure-safe (Story 166 lesson): the wrapper guards the
  * whole proof, a failure records diagnostics in the proof
@@ -6651,18 +6661,24 @@ function chilly_partner_keys_proof_run(): void {
 	$verify_ok = 'failed' === $verify_wrong['state']
 		&& 'verified' === $verify_ok_result['state']
 		&& '' !== (string) ( $verify_ok_result['key']['last_used_at'] ?? '' ) ? 1 : 0;
-	// Revoke: another partner and an administrator are
-	// forbidden, the owner revokes, a repeat is refused and
+	// Revoke: another partner, an administrator and an
+	// anonymous actor are forbidden and receive an empty
+	// key, the owner revokes, a repeat is refused and
 	// the revoked key no longer verifies.
 	$revoke_other = chilly_partner_keys_revoke( $key1_id, $other );
 	if ( 'forbidden' === $revoke_other['state'] ) { ++$forbidden_count; }
 	$revoke_admin = chilly_partner_keys_revoke( $key1_id, $admin );
 	if ( 'forbidden' === $revoke_admin['state'] ) { ++$forbidden_count; }
+	$revoke_anon = chilly_partner_keys_revoke( $key1_id, $anon );
+	if ( 'forbidden' === $revoke_anon['state'] ) { ++$forbidden_count; }
 	$revoke_owner = chilly_partner_keys_revoke( $key1_id, $owner );
 	$revoke_again = chilly_partner_keys_revoke( $key1_id, $owner );
 	$verify_revoked = chilly_partner_keys_verify( $secret, $owner );
 	$revoked_ok = 'revoked' === $revoke_owner['state'] && 'refused' === $revoke_again['state']
-		&& 'refused' === $verify_revoked['state'] ? 1 : 0;
+		&& 'refused' === $verify_revoked['state']
+		&& 'forbidden' === $revoke_other['state'] && array() === $revoke_other['key']
+		&& 'forbidden' === $revoke_admin['state'] && array() === $revoke_admin['key']
+		&& 'forbidden' === $revoke_anon['state'] && array() === $revoke_anon['key'] ? 1 : 0;
 	// CSV: two fixture catalogue rows at markup 10, priced
 	// by ResellerStore::priceCents to 1100 and 2200. The
 	// second plan name starts with an equals sign so the
@@ -6706,7 +6722,7 @@ function chilly_partner_keys_proof_run(): void {
 		&& '' === $download_changed['csv'] ? 1 : 0;
 	// Redaction proof: no secret, hash or forbidden field
 	// appears in any returned surface after creation.
-	$surfaces = (string) wp_json_encode( array( $duplicate_create, $mismatch_create, $reveal1, $reveal2, $list_owner, $list_admin, $verify_ok_result, $revoke_owner, $preview1, $download1 ) );
+	$surfaces = (string) wp_json_encode( array( $duplicate_create, $mismatch_create, $reveal1, $reveal2, $list_owner, $list_admin, $verify_ok_result, $revoke_other, $revoke_admin, $revoke_anon, $revoke_owner, $preview1, $download1 ) );
 	$redacted = 1;
 	foreach ( array( $secret, $stored_hash, 'secret_hash', 'payload_hash', 'supplier', 'activation', 'base_cents' ) as $needle ) {
 		if ( '' !== $needle && false !== stripos( $surfaces, $needle ) ) {
@@ -6715,7 +6731,7 @@ function chilly_partner_keys_proof_run(): void {
 	}
 	$audit_after = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $audit_table WHERE owner_user_id = %d", $user ) );
 	$audit_delta = $audit_after - $audit_before;
-	$audit_ok    = 24 === $audit_delta ? 1 : 0;
+	$audit_ok    = 25 === $audit_delta ? 1 : 0;
 	// Migration repeat changes nothing.
 	list( $keys_again, $audit_again, $consent_again ) = chilly_partner_keys_tables();
 	unset( $keys_again, $audit_again, $consent_again );
@@ -6768,7 +6784,7 @@ function chilly_partner_keys_proof_run(): void {
 		'schema'           => (int) get_option( 'chilly_partner_keys_schema_version', 0 ),
 	);
 	if ( 1 !== $created_ok || 1 !== $secret_once_ok || 1 !== $duplicate_ok || 1 !== $mismatch_ok
-		|| 1 !== $invalid_count || 8 !== $forbidden_count || 1 !== $reveal_ok
+		|| 1 !== $invalid_count || 9 !== $forbidden_count || 1 !== $reveal_ok
 		|| 1 !== $list_ok || 1 !== $verify_ok || 1 !== $revoked_ok
 		|| 2 !== $csv_row_count || 1 !== $preview_ok || 1 !== $consent_required_ok
 		|| 1 !== $download_ok || 1 !== $replay_ok || 1 !== $fingerprint_ok
@@ -6780,7 +6796,7 @@ function chilly_partner_keys_proof_run(): void {
 			'duplicate'        => $duplicate_ok,
 			'mismatch'         => $mismatch_ok,
 			'invalid'          => 1 === $invalid_count ? 1 : 0,
-			'forbidden'        => 8 === $forbidden_count ? 1 : 0,
+			'forbidden'        => 9 === $forbidden_count ? 1 : 0,
 			'reveal'           => $reveal_ok,
 			'list'             => $list_ok,
 			'verify'           => $verify_ok,

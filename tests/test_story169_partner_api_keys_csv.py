@@ -90,13 +90,13 @@ class T(unittest.TestCase):
 
     def test_secret_shape_hash_and_payload(self):
         code = (
-            "$secret = 'chk_0123abcd' . str_repeat('ef', 24);"
-            "echo 60 === T::SECRET_LENGTH && T::SECRET_LENGTH === strlen($secret) ? 'len;' : 'bad;';"
-            "$p = T::parseSecret($secret);"
+            "$sample = 'chk_0123abcd' . str_repeat('ef', 24);"
+            "echo 60 === T::SECRET_LENGTH && T::SECRET_LENGTH === strlen($sample) ? 'len;' : 'bad;';"
+            "$p = T::parseSecret($sample);"
             "echo $p->isOk() && 'chk_0123abcd' === $p->value()['prefix'] ? 'prefix;' : 'bad;';"
-            "echo $p->value()['hash'] === hash('sha256', $secret) ? 'hash;' : 'bad;';"
-            "echo T::secretHash($secret) === hash('sha256', $secret) ? 'sechash;' : 'bad;';"
-            "echo T::prefixOf($secret) === 'chk_0123abcd' ? 'prefixof;' : 'bad;';"
+            "echo $p->value()['hash'] === hash('sha256', $sample) ? 'hash;' : 'bad;';"
+            "echo T::secretHash($sample) === hash('sha256', $sample) ? 'sechash;' : 'bad;';"
+            "echo T::prefixOf($sample) === 'chk_0123abcd' ? 'prefixof;' : 'bad;';"
             # Malformed secrets never parse: wrong marker,
             # uppercase hex, short, long and non-strings.
             "foreach (['xxx_0123abcd' . str_repeat('ef', 24), 'chk_0123ABCD' . str_repeat('ef', 24),"
@@ -354,7 +354,7 @@ class T(unittest.TestCase):
         self.assertIn("'check failed: '", body)
         self.assertIn("$failed_checks", body)
         for s in ["story169-proof-key-1", "story169-proof-invalid-1",
-                  "story169-proof-forbidden-", "24 === $audit_delta",
+                  "story169-proof-forbidden-", "25 === $audit_delta",
                   "999070", "999071", "999072", "999073"]:
             self.assertIn(s, body)
 
@@ -363,13 +363,13 @@ class T(unittest.TestCase):
                   'partnerKeys.complete !== "1"', 'partnerKeys.created !== "1"',
                   'partnerKeys.secretOnce !== "1"', 'partnerKeys.duplicate !== "1"',
                   'partnerKeys.mismatch !== "1"', 'partnerKeys.invalid !== "1"',
-                  'partnerKeys.forbidden !== "8"', 'partnerKeys.reveal !== "1"',
+                  'partnerKeys.forbidden !== "9"', 'partnerKeys.reveal !== "1"',
                   'partnerKeys.list !== "1"', 'partnerKeys.verify !== "1"',
                   'partnerKeys.revoked !== "1"', 'partnerKeys.csvRows !== "2"',
                   'partnerKeys.preview !== "1"', 'partnerKeys.consentRequired !== "1"',
                   'partnerKeys.download !== "1"', 'partnerKeys.replay !== "1"',
                   'partnerKeys.fingerprint !== "1"', 'partnerKeys.redacted !== "1"',
-                  'partnerKeys.audit !== "24"', 'partnerKeys.migration !== "1"',
+                  'partnerKeys.audit !== "25"', 'partnerKeys.migration !== "1"',
                   'partnerKeys.downgrade !== "1"', 'partnerKeys.schema !== "1"',
                   'partnerKeys.dryRun !== "1"']:
             self.assertIn(s, SMOKE + PLUGIN)

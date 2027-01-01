@@ -122,7 +122,7 @@ service layer only.
   failed proof is retryable because only a record with
   complete = 1 makes later loads skip the proof; there is
   no truthy failed option blocking a retry. The proof's
-  expected audit count for its fixture owner is 24,
+  expected audit count for its fixture owner is 25,
   derived in the proof docblock from its exact sequence
   of audited outcomes.
 - Library-first note: this story reuses Result.php for
@@ -162,11 +162,11 @@ service layer only.
   contracted, with a replayed download failing.
 - Test2 proof marker data-partner-keys-proof asserted by
   staging smoke: created, secret once, duplicate,
-  mismatch, invalid 1, forbidden 8, reveal refused, list
+  mismatch, invalid 1, forbidden 9, reveal refused, list
   isolation with administrator metadata, verify, revoked
   with revoked verify refused, CSV rows 2, preview,
   consent required, download, replay refused, changed
-  fingerprint refused, redaction, audit 24, migration
+  fingerprint refused, redaction, audit 25, migration
   repeat and downgrade shadow drop.
 - Independent reviewer and security verdicts on the exact
   head, green checks (php-wpcs-and-unit,

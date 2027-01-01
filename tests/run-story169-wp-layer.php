@@ -394,7 +394,7 @@ $expected = array(
 	'duplicate'        => 1,
 	'mismatch'         => 1,
 	'invalid'          => 1,
-	'forbidden'        => 8,
+	'forbidden'        => 9,
 	'reveal'           => 1,
 	'list'             => 1,
 	'verify'           => 1,
@@ -406,7 +406,7 @@ $expected = array(
 	'replay'           => 1,
 	'fingerprint'      => 1,
 	'redacted'         => 1,
-	'audit'            => 24,
+	'audit'            => 25,
 	'migration'        => 1,
 	'downgrade'        => 1,
 	'schema'           => 1,
@@ -423,6 +423,8 @@ $check( 'partner keys schema version recorded', 1 === (int) get_option( 'chilly_
 // download run in order while a replayed download fails.
 $owner = array( 'id' => 999070, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
 $other = array( 'id' => 999071, 'roles' => array( 'chilly_reseller' ), 'can_manage' => false );
+$admin = array( 'id' => 999072, 'roles' => array( 'administrator' ), 'can_manage' => true );
+$anon  = array( 'id' => 0, 'roles' => array(), 'can_manage' => false );
 $direct_create = chilly_partner_keys_create( array( 'owner_user_id' => 999070, 'label' => 'Direct key', 'idempotency_key' => 'story169-direct-key-1' ), $owner );
 $check( 'direct create returns a one-time secret', 'created' === $direct_create['state'] && '' !== (string) ( $direct_create['secret'] ?? '' ) );
 $direct_id     = (int) ( $direct_create['key']['id'] ?? 0 );
@@ -431,6 +433,12 @@ $direct_verify = chilly_partner_keys_verify( $direct_secret, $owner );
 $check( 'direct verify succeeds while active', 'verified' === $direct_verify['state'] && '' !== (string) ( $direct_verify['key']['last_used_at'] ?? '' ) );
 $direct_list_other = chilly_partner_keys_list( 999070, $other );
 $check( 'direct other partner list forbidden', 'forbidden' === $direct_list_other['state'] && array() === $direct_list_other['keys'] );
+$direct_revoke_other = chilly_partner_keys_revoke( $direct_id, $other );
+$check( 'direct other partner revoke forbidden with empty key', 'forbidden' === $direct_revoke_other['state'] && array() === $direct_revoke_other['key'] );
+$direct_revoke_admin = chilly_partner_keys_revoke( $direct_id, $admin );
+$check( 'direct admin revoke forbidden with empty key', 'forbidden' === $direct_revoke_admin['state'] && array() === $direct_revoke_admin['key'] );
+$direct_revoke_anon = chilly_partner_keys_revoke( $direct_id, $anon );
+$check( 'direct anonymous revoke forbidden with empty key', 'forbidden' === $direct_revoke_anon['state'] && array() === $direct_revoke_anon['key'] );
 $direct_revoke = chilly_partner_keys_revoke( $direct_id, $owner );
 $check( 'direct revoke succeeds', 'revoked' === $direct_revoke['state'] );
 $direct_verify_revoked = chilly_partner_keys_verify( $direct_secret, $owner );
